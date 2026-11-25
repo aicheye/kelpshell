@@ -237,11 +237,12 @@ export default class Kelpshell extends Extension {
         // the sidebar, which has a card for it.
         this.privacy = new Privacy(this.config);
         this.privacy.enable();
-        this.shot = new Shot(this.backdrop, this.privacy);
+        this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
 
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
+        this.shot.sidebar = this.sidebar;
         this.sidebar.enable(kept?.sidebar);
         // The sidebar has its own strut now.
         kept?.hold.releaseStrut();
@@ -401,6 +402,7 @@ export default class Kelpshell extends Extension {
         this.sidebar.reposition(true);
         this.tiling.ring.restyle();
         this.privacy.sync();
+        this.shot.sync();
         this.decorations.apply();
         this._syncFrames();
     }

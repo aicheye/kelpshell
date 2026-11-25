@@ -305,6 +305,20 @@
 .kelp-win.urgent {
   box-shadow: inset 0 0 0 1px -st-accent-color;
 }
+/* A window that is recorded or shared: a dot in the corner of its icon, in
+   the colour of the outline on the window. */
+.kelp-win-cast {
+  width: 7px;
+  height: 7px;
+  border-radius: 4px;
+  margin: 1px;
+}
+.kelp-win-cast-record {
+  background-color: #e01b24;
+}
+.kelp-win-cast-cast {
+  background-color: #c061cb; /* light: #9141ac */
+}
 .kelp-win-add {
   color: rgba(255, 255, 255, 0.40);
 }
@@ -1498,18 +1512,18 @@
   color: #f4f4f6;
   font-size: 12px;
 }
-/* The selected area: a 1px line on its edge, and an angle around each
-   corner (lib/shot.js) in place of the shell's disc. The shell's handle
-   keeps its 24px, which is where a corner can be taken. */
+/* The selected area and the chosen window have the ring of lib/shot.js,
+   and the area has no handles: a corner or a side is taken where the shell
+   has it. The darkening around them is SELECT_SHADE there. */
+.kelp-shot .screenshot-ui-area-selector .screenshot-ui-area-indicator-shade {
+  background-color: rgba(0, 0, 0, 0.5);
+}
 .kelp-shot .screenshot-ui-area-selector .screenshot-ui-area-indicator-selection {
-  border: 1px solid rgba(255, 255, 255, 0.85); /* light: keep */
+  border: 0 transparent;
 }
 .kelp-shot .screenshot-ui-area-selector-handle {
   background-color: transparent;
   box-shadow: none;
-}
-.kelp-shot-angle {
-  background-color: #ffffff; /* light: keep */
 }
 /* A screen that is chosen is the one that is not darkened. */
 .kelp-shot .screenshot-ui-screen-selector:checked {

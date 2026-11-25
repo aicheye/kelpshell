@@ -25,6 +25,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
+import {CAST_PLACE} from './castplace.js';
 import {Spring, rubberBand} from './spring.js';
 import {Corners, surfaceOf} from './corners.js';
 import {EdgeFade} from './edgefade.js';
@@ -190,8 +191,20 @@ const CLIP_EFFECT = 'kelp-clip';
 const PassEffect = GObject.registerClass(
 class KelpPassEffect extends Clutter.Effect {});
 
-/** top: the y the clip starts at, negative for a title bar above the buffer. */
+/**
+ * top: the y the clip starts at, negative for a title bar above the buffer.
+ * A window that is recorded has the clip in its effect, which leaves the
+ * recording whole (lib/castplace.js).
+ */
 function setClip(actor, clip, top, height) {
+    const held = actor.get_effect(CAST_PLACE);
+    if (held) {
+        held.clip = clip ? [clip[0], top, clip[1], height - top] : null;
+        if (actor.has_clip)
+            actor.remove_clip();
+        actor.queue_redraw();
+        return;
+    }
     if (clip) {
         actor.set_clip(clip[0], top, clip[1], height - top);
         if (!actor.get_effect(CLIP_EFFECT))
@@ -202,6 +215,9 @@ function setClip(actor, clip, top, height) {
 }
 
 function clearClip(actor) {
+    const held = actor.get_effect(CAST_PLACE);
+    if (held)
+        held.clip = null;
     actor.remove_clip();
     if (actor.get_effect(CLIP_EFFECT))
         actor.remove_effect_by_name(CLIP_EFFECT);
@@ -765,11 +781,13 @@ class Tile {
     /**
      * The current tile is drawn at the size of its place. Every other tile
      * is drawn smaller by windows.unfocusedScale, around its middle, so it
-     * keeps its place and the windows next to it do not move.
+     * keeps its place and the windows next to it do not move. A window
+     * that is kept at full size (setFullSize) is drawn as the current one.
      */
     setCurrent(current, animate) {
         const scale = clamp(Number(this.wm.config.values.windows.unfocusedScale) || 1, 0.5, 1);
-        const target = current ? 0 : (1 - scale) * 1000;
+        const full = current || this.wm.fullSize.has(this.win);
+        const target = full ? 0 : (1 - scale) * 1000;
         if (this.shrink.target === target)
             return;
         if (!this.placed || !animate || !this.wm.animator.enabled) {
@@ -3380,6 +3398,10 @@ class FocusRing {
             return false;
         if (win.is_fullscreen() || win.minimized || this._held())
             return false;
+        // A window that is recorded has the outline of lib/privacy.js on
+        // it, with the focus and without.
+        if (this.wm.fullSize.has(win))
+            return false;
         const type = win.get_window_type();
         return type === Meta.WindowType.NORMAL || type === Meta.WindowType.DIALOG ||
             type === Meta.WindowType.MODAL_DIALOG || type === Meta.WindowType.UTILITY;
@@ -3392,11 +3414,7 @@ class FocusRing {
             return;
         }
         const tile = this.wm.tiles.get(this.win);
-        // A window on no strip that a key is moving, see Floater.
-        const floater = tile ? null : this.wm.floaters.get(this.win);
-        let frame = tile && tile.target && !tile.grabbed
-            ? tile.drawn()
-            : tile?.heldRect() ?? floater?.drawn() ?? visibleRect(this.wm.config, this.win);
+        let frame = this.wm.drawnRect(this.win);
         // An attached dialog is drawn away from its frame, see
         // Tile._syncDialogs.
         const moved = !tile && this.wm.hostOf(this.win) ? this.win.get_compositor_private() : null;
@@ -3598,6 +3616,9 @@ export class Tiling {
         // The tile drawn at full size: the one that last had focus. It stays
         // while focus is on the launcher or on a floating window.
         this.currentTile = null;
+        // Windows that are drawn at full size without the focus too.
+        this.fullSize = new Set();
+        this._middleId = 0;      // see focusInMiddle
         this.ring = new FocusRing(this);
         this.dropHint = new DropHint();
         // this.glass: the Glass of lib/glass.js, set by extension.js before
@@ -3746,6 +3767,9 @@ export class Tiling {
                     win.unmake_above();
             }
         }
+        if (this._middleId)
+            global.display.disconnect(this._middleId);
+        this._middleId = 0;
         this.ring.destroy();
         this.dropHint.destroy();
         this.fade.disable();
@@ -4512,6 +4536,69 @@ export class Tiling {
             return;
         }
         this.focusMonitor(monitor);
+    }
+
+    /**
+     * Keep a window drawn as the one with the focus while it has none (on),
+     * or let it be drawn smaller again. A recording of a window shows the
+     * window as it is drawn, so a recorded window is kept at full size, and
+     * the ring leaves it to the outline that marks it.
+     */
+    setFullSize(win, on) {
+        if (on)
+            this.fullSize.add(win);
+        else
+            this.fullSize.delete(win);
+        const tile = this.tiles.get(win);
+        tile?.setCurrent(tile === this.currentTile, true);
+        // The clip of the tile's actor is with the recording while it runs.
+        tile?.sync();
+        this.ring.sync();
+    }
+
+    /**
+     * Give a window the focus, and slide its column to the middle of the
+     * view as center-column does. The column is placed once the focus is on
+     * it: the view follows a focus that goes to another column. A window on
+     * no strip has the focus and stays where it is.
+     */
+    focusInMiddle(win) {
+        const middle = () => {
+            const tile = this.tiles.get(win);
+            if (!tile?.strip)
+                return;
+            tile.strip.place(tile.column, 'middle');
+            tile.strip.layout(true);
+            this._changed();
+        };
+        if (this._middleId)
+            global.display.disconnect(this._middleId);
+        this._middleId = 0;
+        if (global.display.focus_window === win) {
+            middle();
+            return;
+        }
+        // After the handler of this class, which was connected first.
+        this._middleId = global.display.connect('notify::focus-window', () => {
+            global.display.disconnect(this._middleId);
+            this._middleId = 0;
+            if (global.display.focus_window === win)
+                middle();
+        });
+        win.activate(global.get_current_time());
+    }
+
+    /**
+     * Where a window is drawn now, {x, y, width, height}: its place on the
+     * strip with its scale if it is tiled, else its frame.
+     */
+    drawnRect(win) {
+        const tile = this.tiles.get(win);
+        if (tile?.target && !tile.grabbed)
+            return tile.drawn();
+        // A window on no strip that a key is moving has a Floater.
+        return tile?.heldRect() ?? this.floaters.get(win)?.drawn() ??
+            visibleRect(this.config, win);
     }
 
     /**
