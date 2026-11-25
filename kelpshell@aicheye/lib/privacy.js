@@ -16,13 +16,17 @@
 // microphone.
 //
 // While the screen is recorded or shared, what is shown to others is marked
-// on the screen itself: a glow along the edges of a monitor, a line around
-// an area, an outline on a window. Red is a recording, purple is sharing.
-// The marks are for the person at the screen and are not in the recording:
+// on the screen itself: a glow along the edges of a monitor, an outline on a
+// window, and everything around an area is darkened. Red is a recording,
+// purple is sharing. The marks are for the person at the screen and are not
+// in the recording:
 //
-// - The glow and the line are painted by the native module after Mutter has
-//   made the picture for every cast (native/capture.c). Without the module
-//   they are not drawn at all, because a cast of a monitor would show them.
+// - The glow is painted by the native module after Mutter has made the
+//   picture for every cast (native/capture.c). Without the module it is not
+//   drawn at all, because a cast of a monitor would show it.
+// - The darkening is around the area, and a cast of the area shows the
+//   area. It is as the shell's own, which it takes the place of so that it
+//   can come and go over MARK_MS.
 // - The outline of a window is a child of the window's actor, so it is under
 //   whatever covers the window. A cast of that window paints the actor again
 //   into a buffer of its own, and the outline leaves itself out of every
@@ -54,11 +58,11 @@ const TONES = {
     cast: [192, 97, 203],
 };
 
-// The glow of a monitor reaches GLOW px in from each edge, the one around an
-// area HALO px out from its line of LINE px.
+// The glow of a monitor reaches GLOW px in from each edge.
 const GLOW = 40;
-const HALO = 14;
-const LINE = 2;
+// How dark everything around a recorded or shared area is: black at 30%,
+// as the shell has it.
+const SHADE = new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 77});
 // The outline of a window, px.
 const OUTLINE = 3;
 
@@ -84,8 +88,7 @@ const contents = new Map();   // key -> St.ImageContent
 /**
  * A picture of one colour whose alpha falls from `peak` to 0 over `size` px.
  * shape 'column': from the top row down, one px wide. 'row': from the left
- * column on, one px high. 'corner': by the distance from the lower right
- * corner, size px square. Two samples for each px.
+ * column on, one px high. Two samples for each px.
  */
 function glow(tone, shape, size, peak, power) {
     const key = `${tone}:${shape}:${size}`;
@@ -93,27 +96,27 @@ function glow(tone, shape, size, peak, power) {
     if (content)
         return content;
     const n = size * 2;
-    const [w, h] = {column: [1, n], row: [n, 1], corner: [n, n]}[shape];
+    const [w, h] = shape === 'column' ? [1, n] : [n, 1];
     const [r, g, b] = TONES[tone];
     const data = new Uint8Array(w * h * 4);
     for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
-            let d;
-            if (shape === 'column')
-                d = y + 0.5;
-            else if (shape === 'row')
-                d = x + 0.5;
-            else
-                d = Math.hypot(n - x - 0.5, n - y - 0.5);
+            const d = shape === 'column' ? y + 0.5 : x + 0.5;
             const a = peak * Math.max(0, 1 - d / n) ** power;
             // Premultiplied.
             data.set([r * a, g * a, b * a, 255 * a].map(Math.round), (y * w + x) * 4);
         }
     }
-    content = St.ImageContent.new_with_preferred_size(w, h);
+    content = picture(data, w, h);
+    contents.set(key, content);
+    return content;
+}
+
+/** Premultiplied RGBA bytes as a content. */
+function picture(data, w, h) {
+    const content = St.ImageContent.new_with_preferred_size(w, h);
     content.set_bytes(global.stage.context.get_backend().get_cogl_context(),
         new GLib.Bytes(data), Cogl.PixelFormat.RGBA_8888_PRE, w, h, w * 4);
-    contents.set(key, content);
     return content;
 }
 
@@ -145,41 +148,20 @@ function monitorMark(monitor, tone) {
     return actor;
 }
 
-/**
- * A line around an area with a glow outside it. Nothing of it is on another
- * monitor: a side of the area that is on the edge of its monitor has its
- * line on the area's own last pixels.
- */
-function areaMark(monitor, rect, tone) {
-    const actor = new Clutter.Actor({
-        x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
-        clip_to_allocation: true,
-    });
-    // The outer edge of the line, in the monitor.
-    const x1 = Math.max(0, rect.x - monitor.x - LINE);
-    const y1 = Math.max(0, rect.y - monitor.y - LINE);
-    const x2 = Math.min(monitor.width, rect.x - monitor.x + rect.width + LINE);
-    const y2 = Math.min(monitor.height, rect.y - monitor.y + rect.height + LINE);
-    const [w, h] = [x2 - x1, y2 - y1];
-    const [r, g, b] = TONES[tone];
-    const color = new Cogl.Color({red: r, green: g, blue: b, alpha: 255});
-    for (const [x, y, width, height] of [
-        [x1, y1, w, LINE], [x1, y2 - LINE, w, LINE],
-        [x1, y1 + LINE, LINE, h - 2 * LINE], [x2 - LINE, y1 + LINE, LINE, h - 2 * LINE],
-    ])
-        actor.add_child(new Clutter.Actor({x, y, width, height, background_color: color}));
-
-    const column = glow(tone, 'column', HALO, 0.55, 2);
-    const row = glow(tone, 'row', HALO, 0.55, 2);
-    const corner = glow(tone, 'corner', HALO, 0.55, 2);
-    actor.add_child(piece(column, x1, y1 - HALO, w, HALO, false, true));
-    actor.add_child(piece(column, x1, y2, w, HALO));
-    actor.add_child(piece(row, x1 - HALO, y1, HALO, h, true, false));
-    actor.add_child(piece(row, x2, y1, HALO, h));
-    actor.add_child(piece(corner, x1 - HALO, y1 - HALO, HALO, HALO));
-    actor.add_child(piece(corner, x2, y1 - HALO, HALO, HALO, true, false));
-    actor.add_child(piece(corner, x1 - HALO, y2, HALO, HALO, false, true));
-    actor.add_child(piece(corner, x2, y2, HALO, HALO, true, true));
+/** The whole stage but an area (x, y, width, height), darkened. */
+function areaMark(rect) {
+    const [width, height] = global.stage.get_size();
+    const actor = new Clutter.Actor();
+    const [x1, y1] = [Math.max(0, rect.x), Math.max(0, rect.y)];
+    const [x2, y2] = [Math.min(width, rect.x + rect.width), Math.min(height, rect.y + rect.height)];
+    for (const [x, y, w, h] of [
+        [0, 0, width, y1], [0, y2, width, height - y2],
+        [0, y1, x1, y2 - y1], [x2, y1, width - x2, y2 - y1],
+    ]) {
+        if (w > 0 && h > 0)
+            actor.add_child(new Clutter.Actor({x, y, width: w, height: h, background_color: SHADE}));
+    }
+    Shell.util_set_hidden_from_pick(actor, true);
     return actor;
 }
 
@@ -263,14 +245,13 @@ export class Privacy {
         this._root = null;
         this._painted = 0;       // children of the root, fading ones included
         this._held = false;      // the compositor is kept from unredirecting
+        this._pending = null;    // the area of a recording that starts (handOff)
         this._checking = false;
         global.display.connectObject('window-created', () => this._syncMarks(), this);
         Main.layoutManager.connectObject('monitors-changed', () => this._syncMarks(true), this);
-        // The shell darkens everything around a recorded area. The line
-        // around the area takes its place.
-        this._shade = this._native ? Main.screenshotUI._screencastAreaIndicator ?? null : null;
-        if (this._shade)
-            this._shade.opacity = 0;
+        // The shell's darkening around a recorded area, which is there
+        // and gone in one frame. areaMark() takes its place.
+        this._shade = Main.screenshotUI._screencastAreaIndicator ?? null;
 
         this._syncRecording();
         this._syncMic();
@@ -325,6 +306,10 @@ export class Privacy {
         this._syncMarks(true);
     }
 
+    get _marksOn() {
+        return !!this._config.values.privacy.marks;
+    }
+
     // ------------------------------------------------------------ recording
 
     get recording() {
@@ -356,6 +341,8 @@ export class Privacy {
             GLib.source_remove(this._tickId);
             this._tickId = 0;
         }
+        if (!on)
+            this._pending = null;
         this._changed();
         this._syncMarks();
     }
@@ -463,7 +450,7 @@ export class Privacy {
     /** What is to be marked: key -> {kind, tone, monitor, rect, win}. */
     _wanted() {
         const wanted = new Map();
-        if (!this._config.values.privacy.marks)
+        if (!this._marksOn)
             return wanted;
         const monitors = Main.layoutManager.monitors;
         const manager = global.backend.get_monitor_manager();
@@ -472,7 +459,12 @@ export class Privacy {
             if (wanted.get(key)?.tone !== 'record')
                 wanted.set(key, mark);
         };
-        for (const s of this._streams()) {
+        const streams = this._streams();
+        // A recording that the shell has started and whose cast is not
+        // there yet (handOff).
+        if (this._pending && this.recording)
+            streams.push({kind: 'area', recording: true, ...this._pending});
+        for (const s of streams) {
             const tone = s.recording ? 'record' : 'cast';
             // A stream whose end was missed marks nothing once the shell
             // says that no recording or cast is left.
@@ -508,39 +500,73 @@ export class Privacy {
     _syncMarks(rebuild = false) {
         if (!this._marks)
             return;
+        if (this._shade)
+            this._shade.opacity = this._marksOn ? 0 : 255;
         const wanted = this._wanted();
         for (const [key, mark] of this._marks) {
-            if (!rebuild && wanted.get(key)?.tone === mark.tone)
+            // The darkening is the same for a recording and for sharing.
+            if (!rebuild && wanted.has(key) &&
+                (!mark.painted || wanted.get(key).tone === mark.tone))
                 continue;
             this._marks.delete(key);
             mark.win?.disconnectObject(this);
-            if (mark.win)
-                fadeOut(mark.actor);
-            else
+            if (mark.painted)
                 fadeOut(mark.actor, () => this._rootLeft());
+            else
+                fadeOut(mark.actor);
         }
         for (const [key, want] of wanted) {
             if (this._marks.has(key))
                 continue;
             let actor = null;
-            if (want.kind === 'window')
+            const painted = this._native && want.kind === 'monitor';
+            if (want.kind === 'window') {
                 actor = this._windowMark(want.win, want.tone);
-            else if (this._native && want.kind === 'monitor')
+            } else if (painted) {
                 actor = monitorMark(want.monitor, want.tone);
-            else if (this._native)
-                actor = areaMark(want.monitor, want.rect, want.tone);
-            if (!actor)
-                continue;
-            if (want.kind !== 'window') {
                 this._ensureRoot().add_child(actor);
                 this._painted++;
+            } else if (want.kind === 'area') {
+                // Over everything the stage has, and under what the native
+                // module paints.
+                actor = areaMark(want.rect);
+                global.stage.add_child(actor);
+                if (this._root)
+                    global.stage.set_child_above_sibling(this._root, null);
             }
+            if (!actor)
+                continue;
             fadeIn(actor);
-            this._marks.set(key, {actor, tone: want.tone, win: want.win ?? null});
+            this._marks.set(key, {actor, tone: want.tone, win: want.win ?? null, painted});
         }
         // A window that is shown alone on its monitor is otherwise shown
         // without the compositor, and nothing is painted over it.
         this._hold(this._painted > 0);
+    }
+
+    /**
+     * The shell starts a recording from its panel, and the panel is gone in
+     * the next frame, so that the recording does not show it going. Here
+     * the last picture of the screen with the panel (pictures: content, x,
+     * y, width, height, one for each monitor) fades out over what is on the
+     * screen now, where the native module paints, which is not recorded.
+     * The mark of what is recorded (rect: x, y, width, height) is made
+     * from now on, before the cast is there, so it comes as the panel goes.
+     */
+    handOff(rect, pictures) {
+        if (!this._marks)
+            return;
+        this._pending = rect;
+        if (!this._native || !this._marksOn || !St.Settings.get().enable_animations)
+            return;
+        const group = new Clutter.Actor();
+        for (const props of pictures)
+            group.add_child(new Clutter.Actor(props));
+        this._ensureRoot().add_child(group);
+        this._painted++;
+        this._hold(true);
+        group.connect('destroy', () => (group.kelpGone = true));
+        fadeOut(group, () => this._rootLeft());
     }
 
     /** The actor the native module paints after the casts have their picture. */
