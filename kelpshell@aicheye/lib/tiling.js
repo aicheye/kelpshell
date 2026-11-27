@@ -1530,6 +1530,8 @@ class Strip {
         this._shift = 0;              // see _shiftFor, as of the last layout()
         this._room = 0;               // see room, as of the last _measure()
         this._coverAt = -1;           // index of the fullscreen window's column, see _coverSide
+        this.left = false;            // its workspace was left since it was last at rest, see unpeek()
+        this.usedAt = 0;              // the latest time one of its windows was used, when it was left
         this._coverLast = null;       // the last swipe over a fullscreen window that counted, see _coverAgain
     }
 
@@ -3226,6 +3228,81 @@ class Strip {
     }
 
     /**
+     * The fullscreen window took the focus without a swipe or a focus key:
+     * a click on it, the switcher, the minimap. The windows over it leave
+     * the way they came, those of each side by the same distance, and are
+     * under it after that. Returns false when no window is over it.
+     *
+     * Mutter has the fullscreen window over every other one from the
+     * moment it has the focus, and the compositor puts the actors in that
+     * order before the next frame: the windows over it would be gone in
+     * that frame. Their actors are put over it again after the compositor
+     * has done that, for as long as they are on their way.
+     */
+    coverClear() {
+        const cover = this.cover;
+        if (!cover || this.focus !== cover || this._swipe || !this.wm.animator.enabled)
+            return false;
+        const over = this.tiles.filter(t => t !== cover && !t.fullscreen && t.target &&
+            !t.dead && !this._under(t, cover));
+        if (over.length === 0)
+            return false;
+        this._settle?.finish();
+        const laters = global.compositor.get_laters();
+        const group = cover.actor?.get_parent();
+        const stack = above => {
+            for (const tile of over) {
+                if (tile.dead || !group || tile.actor?.get_parent() !== group || cover.dead)
+                    continue;
+                if (above)
+                    group.set_child_above_sibling(tile.actor, cover.actor);
+                else
+                    group.set_child_below_sibling(tile.actor, cover.actor);
+            }
+        };
+        global.compositor.disable_unredirect();
+        // Laters of this kind run after the one the compositor orders its
+        // actors in.
+        let laterId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            laterId = 0;
+            stack(true);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._coverSendOut(cover, over, () => {
+            if (laterId)
+                laters.remove(laterId);
+            laterId = 0;
+            stack(false);
+            for (const tile of this.tiles)
+                tile.cameFrom = null;
+            this.layout(false);
+            global.compositor.enable_unredirect();
+        });
+        return true;
+    }
+
+    /**
+     * Send the windows over the fullscreen one (over) out the way they
+     * came, each to its side of that window, those of one side by the same
+     * distance: as far as takes the one that is furthest in past the edge
+     * of the monitor. done() runs when they are out.
+     */
+    _coverSendOut(cover, over, done) {
+        const at = this.columns.indexOf(cover.column);
+        const [left, right] = this._view;
+        const sideOf = t => Math.sign(this.columns.indexOf(t.column) - at) || 1;
+        const reach = side => Math.max(0, ...over.filter(t => sideOf(t) === side)
+            .map(t => side > 0 ? right - t.x.value : t.x.value + t.target.width - left));
+        for (const tile of over) {
+            const side = sideOf(tile);
+            tile.cameFrom = null;
+            tile.x.target = tile.x.value + side * reach(side);
+            tile.x.velocity = 0;
+        }
+        this._settleWhen(over, done);
+    }
+
+    /**
      * A window that came in over the fullscreen one is gone from the
      * strip: closed, minimized, moved away. to is the window that is in
      * view now, before the scroll the strip had before the other came in.
@@ -3246,6 +3323,77 @@ class Strip {
         if (hi > lo) {
             this.scroll = clamp(this._scrollFor(to.column, viewW, before), lo, hi);
             this.freeScroll = false;
+        }
+    }
+
+    /**
+     * The workspace of this strip was left and has come back into view.
+     * The windows over the fullscreen one slide out the way they came and
+     * go under it again, the strip has the scroll from before the first of
+     * them came in, and the fullscreen window takes the focus.
+     *
+     * They leave here, with the workspace at rest, and not while it slid
+     * away or behind it: there the way out is over in the first 100 ms of
+     * the slide, or not seen at all, and the windows are missed on the way
+     * back. Left over the fullscreen window, they would stay while the
+     * sidebar that was shown with them has gone: its cards belong to the
+     * monitor, and the workspace shown in between has them at their place.
+     *
+     * animate false: at once. For a strip that is not shown.
+     */
+    unpeek(animate = true) {
+        const cover = this.cover;
+        // A swipe on the strip has begun: the fingers have the windows.
+        if (!cover || this._swipe)
+            return;
+        // Windows that are on their way out arrive now.
+        this._settle?.finish();
+        const at = this.columns.indexOf(cover.column);
+        const away = t => Math.abs(this.columns.indexOf(t.column) - at);
+        // The nearest to the fullscreen window came in first.
+        const over = this.tiles
+            .filter(t => t !== cover && !t.fullscreen && t.target && !t.dead &&
+                !this._under(t, cover))
+            .sort((a, b) => away(a) - away(b));
+        if (over.length === 0 && this.focus === cover)
+            return;
+        const before = over.find(t => t.cameFrom !== null)?.cameFrom ?? null;
+        const moving = animate && over.length > 0 && this.wm.animator.enabled;
+        const under = () => {
+            if (moving)
+                global.compositor.enable_unredirect();
+            if (cover.dead || cover.strip !== this)
+                return;
+            // The keyboard was in one of these windows: it goes to the
+            // fullscreen one. Not from a window of another monitor.
+            const had = this.wm.isActiveStrip(this) && this.tiles.some(t => t.win.has_focus());
+            if (before !== null) {
+                this.scroll = before;
+                this.freeScroll = false;
+            }
+            for (const tile of over) {
+                if (tile.dead || tile.strip !== this)
+                    continue;
+                // As in _coverLeave(): the compositor follows the stack of
+                // the windows a frame later, so the actor is put there too.
+                tile.win.lower();
+                const group = tile.actor?.get_parent();
+                if (group && cover.actor?.get_parent() === group)
+                    group.set_child_below_sibling(tile.actor, cover.actor);
+            }
+            for (const tile of this.tiles)
+                tile.cameFrom = null;
+            this.focus = cover;
+            cover.column.active = cover;
+            this.layout(false);
+            if (had && !cover.win.has_focus())
+                cover.win.activate(global.get_current_time());
+        };
+        if (moving) {
+            global.compositor.disable_unredirect();
+            this._coverSendOut(cover, over, under);
+        } else {
+            under();
         }
     }
 
@@ -3824,11 +3972,23 @@ export class Tiling {
                 // Read before Mutter gives the focus to a window of the new
                 // workspace, see _onWorkspaceSwitched().
                 this._switchedOn = this.activeMonitor;
+                this._switching = true;
                 this.ring.sync();
                 this._leaveCurrent();
                 this._changed();
             },
-            'workspace-switched', () => this._onWorkspaceSwitched(),
+            'workspace-switched', () => {
+                this._switching = false;
+                // Before a window is activated from here.
+                this._noteLeft();
+                // See _onFocus().
+                const cover = this._refocus;
+                this._refocus = null;
+                if (cover && this.tiles.has(cover) && cover.is_fullscreen())
+                    cover.activate(global.get_current_time());
+                this._onWorkspaceSwitched();
+                this._unpeekSoon();
+            },
             this);
         Main.layoutManager.connectObject('monitors-changed', () => {
             for (const win of [...this.tiles.keys()])
@@ -3929,6 +4089,12 @@ export class Tiling {
         if (this._afterId)
             GLib.source_remove(this._afterId);
         this._afterId = 0;
+        if (this._unpeekId)
+            global.compositor.get_laters().remove(this._unpeekId);
+        this._unpeekId = 0;
+        this._slide = null;
+        this._switching = false;
+        this._refocus = null;
         this._wantCurrent = null;
         this._currentPending = false;
         for (const strip of this.strips.values())
@@ -4092,7 +4258,77 @@ export class Tiling {
                 return;
             this._slide = null;
             this.setBetween('workspaces', null);
+            // The workspace that was entered is at rest now. After a
+            // swipe the shell changes the workspace when the slide is
+            // over, right before this: _unpeekSoon() is waiting then, and
+            // looks once Mutter knows which monitor is in fullscreen.
+            if (!this._unpeekId)
+                this._unpeekBack();
         });
+    }
+
+    /**
+     * The workspace has changed. What was shown over a fullscreen window
+     * is put away, so that a workspace with a fullscreen window is that
+     * window alone again after it was left: the sidebar leaves now, if
+     * the workspace that is entered has a fullscreen window too, and the
+     * windows over the fullscreen one of a workspace that was left slide
+     * out when that workspace is back and at rest (Strip.unpeek).
+     *
+     * Before the next frame: the shell has made the slide by then, if
+     * there is one, and Mutter has looked at which monitor is in
+     * fullscreen, so the sidebar knows whether it is still over a
+     * fullscreen window.
+     */
+    _unpeekSoon() {
+        this._unpeekId ||= global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._unpeekId = 0;
+            if (this.peekSink?.held())
+                this.peekSink.end(0);
+            // The slide ends in _followSlide().
+            if (!this._slide)
+                this._unpeekBack();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * The workspace has changed: which strips have been left, for
+     * _unpeekBack().
+     *
+     * A workspace that comes back because one of its windows was
+     * activated, from the sidebar or the switcher, is not one that was
+     * left and returned to: the window was chosen, and stays over the
+     * fullscreen one. Mutter sets the time a window was last used when it
+     * is activated, and not when it gives the focus to the window used
+     * last on a workspace that is entered, so a time later than the ones
+     * the strip had when it was left tells the two apart.
+     */
+    _noteLeft() {
+        const active = global.workspace_manager.get_active_workspace();
+        const used = strip => Math.max(0, ...strip.tiles.map(t => t.win.get_user_time()));
+        for (const strip of this.strips.values()) {
+            if (!strip.workspace)
+                continue;
+            if (strip.workspace !== active) {
+                if (!strip.left)
+                    strip.usedAt = used(strip);
+                strip.left = true;
+            } else if (strip.left && used(strip) > strip.usedAt) {
+                strip.left = false;
+            }
+        }
+    }
+
+    /** The workspace that is shown is at rest, see _unpeekSoon(). */
+    _unpeekBack() {
+        const active = global.workspace_manager.get_active_workspace();
+        for (const strip of this.strips.values()) {
+            if (strip.workspace !== active || !strip.left)
+                continue;
+            strip.left = false;
+            strip.unpeek();
+        }
     }
 
     // ---- strips ----
@@ -4568,9 +4804,23 @@ export class Tiling {
             'notify::maximized-horizontally', () => this._onMaximized(win),
             'notify::maximized-vertically', () => this._onMaximized(win),
             'notify::above', () => this._retile(win),
+            'raised', () => this._onRaised(win),
             'notify::resizeable', () => this._onResizeable(win),
             'notify::title', () => this._onTitle(win),
             this);
+    }
+
+    /**
+     * A window was raised: by a click on it, also when it has the focus
+     * and is on top already, or because it was activated. The sidebar that
+     * was brought in over a fullscreen window leaves then: the work goes
+     * on in the window. The stage is not told of a press that goes to a
+     * window, so this signal is what there is for a click.
+     */
+    _onRaised(win) {
+        const peek = this.peekSink;
+        if (peek?.held() && peek.available(win.get_monitor()))
+            peek.end(0);
     }
 
     /**
@@ -5209,6 +5459,22 @@ export class Tiling {
         // so the ring and the minimap stay where they are.
         if (win && isHelper(win))
             return;
+        // Mutter gives the focus to the window used last on the workspace
+        // that is entered. That can be one that went under the fullscreen
+        // window while its workspace was not shown (Strip.unpeek, on its
+        // way out when the workspace was left again), with nothing of it
+        // to see: the fullscreen window takes the focus once the workspace
+        // has changed. A window that was activated on that workspace was
+        // raised first, and keeps the focus.
+        if (win && this._switching) {
+            const tile = this.tiles.get(win);
+            const cover = tile?.strip?.tiles.find(t => t.fullscreen);
+            if (cover && cover !== tile &&
+                global.display.sort_windows_by_stacking([win, cover.win])[0] === win) {
+                this._refocus = cover.win;
+                return;
+            }
+        }
         // A new window takes focus before Mutter has moved it to the monitor
         // it was given, so its strip or its pending monitor comes first.
         if (win) {
@@ -5254,6 +5520,10 @@ export class Tiling {
                     if (!tile.dead && tile.strip === strip)
                         strip.coverFocus(tile);
                 });
+            } else if (!own && tile === strip.cover) {
+                // Now, and not when the button is up: Mutter has the
+                // fullscreen window over the others from this moment.
+                strip.coverClear();
             }
         }
         const fade = !this._resumed;
