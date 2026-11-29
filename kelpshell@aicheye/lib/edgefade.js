@@ -81,6 +81,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {setShade} from './corners.js';
 import {HAVE_GLASS, blurSigma} from './glass.js';
+import {liveBlurOn} from './saver.js';
 
 const SLICE = 2;        // px, fallback only
 // theme.shadeRamp when the configuration gives no number: where the blur
@@ -255,7 +256,7 @@ export class EdgeFade {
         let band = null;
         const theme = this._wm.config.values.theme;
         // HAVE_GLASS: the windows have the shader that darkens them.
-        const live = HAVE_GLASS && theme.liveBlur === true;
+        const live = HAVE_GLASS && liveBlurOn(this._wm.config.values);
         const set = Number(theme.shadeRamp);
         const rampAt = Number.isFinite(set) ? Math.max(0, Math.min(0.999, set)) : RAMP_AT;
         if (monitor && (HAVE_GLASS || source) && !global.display.get_monitor_in_fullscreen(index)) {

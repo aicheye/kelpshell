@@ -18,6 +18,7 @@ Kelpshell changes how the GNOME desktop is laid out and keeps GNOME's apps, sett
 - **Lock screen**: the same look as the desktop
 - **One look for the shell**: everything the shell draws (cards, popups, menus, prompts, the volume popup, the input switcher) has the card material, with no grey from the GNOME theme. App windows keep their own look.
 - **Light and dark**: follows the style chosen in Settings
+- **Power saver**: in the power saver profile the cards stop blurring the windows under them and animations take 0.6 of their time (`powerSaver` in the config)
 
 It needs GNOME Shell 51 on Wayland.
 

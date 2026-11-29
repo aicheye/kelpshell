@@ -39,6 +39,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isLight} from './config.js';
 import {Glass, HAVE_GLASS} from './glass.js';
+import {liveBlurOn} from './saver.js';
 
 const BASE_DIVISOR = 4;   // the stored image is 1/4 of the monitor size
 const CACHE_KEEP = 6;     // pictures kept in the cache that are not shown now
@@ -522,7 +523,7 @@ export class Backdrop {
             number(theme.liveBlurTint, 0, 1, 0.7),
             number(theme.saturation, 0, 4, 1));
         const was = this.glass.active;
-        this.glass.setActive(this._liveAllowed && theme.liveBlur === true);
+        this.glass.setActive(this._liveAllowed && liveBlurOn(this._config.values));
         if (this.glass.active !== was) {
             for (const bin of this._liveBins)
                 this._syncLiveBin(bin);
@@ -888,7 +889,7 @@ export class Backdrop {
      */
     _plain() {
         return HAVE_GLASS && this._liveAllowed &&
-            this._config.values.theme.liveBlur !== true;
+            !liveBlurOn(this._config.values);
     }
 
     _removeFile(path) {

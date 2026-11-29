@@ -8,6 +8,8 @@
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
+import {springTime} from './saver.js';
+
 const REST_DISTANCE = 0.4;   // px
 const REST_VELOCITY = 4;     // px/s
 
@@ -97,7 +99,7 @@ export class Animator {
     }
 
     get omega() {
-        return Math.sqrt(Math.max(1, this._config.values.animation.stiffness));
+        return Math.sqrt(Math.max(1, this._config.values.animation.stiffness)) / springTime();
     }
 
     get zeta() {
