@@ -35,6 +35,7 @@ import {Outputs} from './lib/outputs.js';
 import {Privacy} from './lib/privacy.js';
 import {Shot} from './lib/shot.js';
 import {X11Size} from './lib/x11size.js';
+import {PowerSaver} from './lib/saver.js';
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
@@ -265,6 +266,12 @@ export default class Kelpshell extends Extension {
         this.blank = new Blank();
         this.blank.enable();
 
+        this.saver = new PowerSaver(this.config, () => {
+            this.backdrop.refresh();
+            this.tiling.fade.sync();
+        });
+        this.saver.enable();
+
         this.keys = new Keybindings(this.config, this._actions());
         this.keys.enable();
 
@@ -363,6 +370,7 @@ export default class Kelpshell extends Extension {
             // The sidebar gives the status icons back to the top bar, so it
             // goes before the tweaks that show the bar again.
             () => this.keys?.disable(),
+            () => this.saver?.disable(),
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
             () => this.shot?.disable(),
@@ -403,7 +411,7 @@ export default class Kelpshell extends Extension {
         }
         this._kept = kept;
         this.rehearsal = null;
-        this.keys = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
+        this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
         this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
@@ -428,6 +436,7 @@ export default class Kelpshell extends Extension {
         this.tiling.ring.restyle();
         this.privacy.sync();
         this.shot.sync();
+        this.saver.sync();
         this.decorations.apply();
         this._syncFrames();
     }

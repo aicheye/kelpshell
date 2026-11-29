@@ -95,6 +95,10 @@ export const DEFAULTS = {
     notifications: {
         bannerPosition: 'right',   // 'left' | 'center' | 'right'
     },
+    powerSaver: {
+        liveBlur: false,      // in the power saver profile the cards keep blurring the windows under them (theme.liveBlur)
+        animationTime: 0.6,   // in the power saver profile animations take this share of their time; 1 = as long as always
+    },
     privacy: {
         marks: true,          // a glow on a monitor, a line around an area and an outline on a window that is recorded or shared
     },
