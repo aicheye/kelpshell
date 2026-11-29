@@ -87,6 +87,11 @@ const LATE_TITLE_MS = 2000;
 // A new window of a class that has a float rule keeps its column pending for
 // this long after it is first shown, see Column.pending.
 const PENDING_MS = 400;
+// A new window has its column from its first configure, and the shell draws
+// it once the client has drawn its first frame: Spotify 85 ms later, GNOME
+// Settings 70 ms. The other windows of its strip keep still until then, or
+// for this long at most, see Tiling._holdStrip.
+const HOLD_OPEN_MS = 1000;
 // At the end of that time, a window narrower or lower than this share of
 // the place its column gave it did not take the size, see _refusedSize.
 const REFUSED_SIZE = 0.75;
@@ -1225,6 +1230,10 @@ class Tile {
     tick(dt, omega, zeta) {
         if (this.dead)
             return false;
+        // A new window on this strip is not drawn yet, see Tiling._holdStrip.
+        const wait = this.strip?.waitFor;
+        if (wait && wait !== this)
+            return true;
         // The sidebar's animation writes the place and the width of a tile
         // that goes with it, see Tiling.glideStep.
         const glide = this._glide;
@@ -1519,6 +1528,7 @@ class Strip {
         this.scroll = 0;
         this.focus = null;
         this.freeScroll = false;      // the view was placed by a key or for a new window: it does not follow the focus
+        this.waitFor = null;          // a new tile not drawn yet, see Tiling._holdStrip
         this._swipe = null;
         this._settle = null;          // what waits for a swipe over a fullscreen window to end
         this._room = 0;               // see room, as of the last _measure()
@@ -4053,6 +4063,7 @@ export class Tiling {
         // The apps of the windows closed last, newest last: {id, monitor}.
         this._closed = [];
         this._wantOpen = new WeakSet();   // mapped without the shell's animation, not faded in yet
+        this._holds = new Map();          // tile -> id of its HOLD_OPEN_MS timeout, see _holdStrip
         this._centred = new WeakSet(); // new floating windows already centred
         this._expected = null;         // {monitor, until}: where the launcher wants the next new window
         this._activeMonitor = -1;      // monitor of the last click or focus change
@@ -4279,6 +4290,8 @@ export class Tiling {
         this.refused.clear();
         this.forced.clear();
         this._born.clear();
+        for (const tile of [...this._holds.keys()])
+            this._releaseStrip(tile);
         this._closed = [];
         this._home.clear();
         this._expected = null;
@@ -5361,6 +5374,8 @@ export class Tiling {
         }
         strip.addColumn(tile, index, proportion ?? this._rememberedWidth(win));
         tile.column.pending = pending;
+        if (!apply && this._unmapped.has(win))
+            this._holdStrip(tile);
         if (!apply) {
             // Inside the configure handler: compute places, leave this
             // window's frame to the configure result.
@@ -5437,6 +5452,7 @@ export class Tiling {
         const tile = this.tiles.get(win);
         if (!tile)
             return;
+        this._releaseStrip(tile);
         const strip = tile.strip;
         if (!closing && tile.column)
             this._lastWidth.set(win, tile.column.proportion);
@@ -6532,6 +6548,38 @@ export class Tiling {
         this._unmapped.delete(win);
         const tile = this.tiles.get(win);
         tile?.open(this._wantOpen.delete(win));
+        if (tile)
+            this._releaseStrip(tile);
+    }
+
+    /**
+     * A new window has a column from its first configure, before it is
+     * drawn. The other windows of its strip keep still until it is: they
+     * moved over for the new column at once, and the view moved again when
+     * the window took the focus, about 10 ms after it was drawn. That was
+     * two moves, the second starting partway through the first.
+     */
+    _holdStrip(tile) {
+        if (!tile.strip || tile.strip.waitFor || this._holds.has(tile))
+            return;
+        tile.strip.waitFor = tile;
+        this._holds.set(tile, GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOLD_OPEN_MS, () => {
+            this._holds.delete(tile);
+            this._releaseStrip(tile);
+            return GLib.SOURCE_REMOVE;
+        }));
+    }
+
+    /** The other windows of the strip go on to their places, see _holdStrip. */
+    _releaseStrip(tile) {
+        const id = this._holds.get(tile);
+        if (id)
+            GLib.source_remove(id);
+        this._holds.delete(tile);
+        for (const strip of this.strips.values()) {
+            if (strip.waitFor === tile)
+                strip.waitFor = null;
+        }
     }
 
     _unpatchWorkspaceAnimation() {
