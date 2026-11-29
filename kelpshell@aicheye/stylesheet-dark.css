@@ -735,11 +735,11 @@
 /* ---------- controls ---------- */
 
 .kelp-controls {
-  padding: 7px 6px;
-  spacing: 4px;
+  padding: 6px;
+  spacing: 2px;
 }
 .kelp-status {
-  padding: 10px 6px;
+  padding: 8px 6px;
 }
 .kelp-status .system-status-icon {
   icon-size: 16px;
@@ -756,7 +756,7 @@
   spacing: 2px;
 }
 .kelp-control-buttons .kelp-icon-button {
-  padding: 9px 7px;
+  padding: 7px;
 }
 .kelp-status-box {
   spacing: 0;
@@ -782,7 +782,7 @@
   padding: 0 8px 0 0;
 }
 .kelp-volume-mute {
-  padding: 8px 7px;
+  padding: 6px 7px;
 }
 .kelp-volume-slider {
   color: #ffffff;
@@ -850,65 +850,107 @@
   color: rgba(255, 255, 255, 0.80);
 }
 
-/* ---------- background apps ---------- */
+/* ---------- window menu ---------- */
 
-/* The row in the controls card. The 4px over it are the spacing of the
-   card's rows: they close with the row. */
-.kelp-bg-slot {
-  padding-top: 4px;
+.kelp-win-menu {
+  min-width: 170px;
+  padding: 4px;
 }
-.kelp-bg {
-  padding: 8px 6px;
+/* Rows as close as in a context menu. */
+.kelp-win-menu .kelp-side-row {
+  padding: 6px 10px;
 }
-.kelp-bg-icons {
+.kelp-win-menu-label {
+  font-size: 13px;
+}
+.kelp-side-separator {
+  height: 1px;
+  margin: 4px 8px;
+  background-color: rgba(255, 255, 255, 0.10);
+}
+.kelp-win-menu-kill {
+  color: #ff7b72; /* light: #c01c28 */
+}
+.kelp-win-menu-kill:hover,
+.kelp-win-menu-kill:selected {
+  background-color: rgba(224, 27, 36, 0.20); /* light: rgba(224, 27, 36, 0.12) */
+}
+.kelp-win-menu-kill:active {
+  background-color: rgba(224, 27, 36, 0.30); /* light: rgba(224, 27, 36, 0.20) */
+}
+
+/* ---------- tray: background apps and drives ---------- */
+
+/* The row in the controls card, close under the status icons: the two
+   read as one block. */
+.kelp-tray-slot {
+  padding: 0;
+}
+.kelp-tray {
+  spacing: 2px;
+}
+.kelp-tray-group {
+  padding: 5px 8px;
+}
+.kelp-tray-icons {
   spacing: 8px;
 }
-.kelp-bg-icon {
+.kelp-tray-icon {
   icon-size: 16px;
 }
-.kelp-bg-more {
+.kelp-tray-more {
   font-size: 11.5px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.62);
 }
-.collapsed .kelp-bg-more {
+.collapsed .kelp-tray-more {
   font-size: 10px;
 }
-/* The list. The 2px between two rows are 1px over and under each, so a row
-   that closes takes its spacing with it. */
-.kelp-bg-menu {
+.collapsed .kelp-tray-group {
+  padding: 5px 2px;
+}
+
+/* The list of either. The 2px between two rows are 1px over and under
+   each, so a row that closes takes its spacing with it. */
+.kelp-item-menu {
   min-width: 250px;
 }
-.kelp-bg-menu .kelp-side-list {
+.kelp-item-menu .kelp-side-list {
   spacing: 0;
 }
-.kelp-bg-caption {
+.kelp-item-caption {
   padding: 5px 10px 6px 10px;
 }
-.kelp-bg-row-slot {
+.kelp-item-row-slot {
   padding: 1px 0;
 }
 /* 32px: the height of a name with a line under it, so every row is as high. */
-.kelp-bg-row {
+.kelp-item-row {
   padding: 7px 6px 7px 10px;
 }
-.kelp-bg-row .kelp-side-row-box {
+.kelp-item-row .kelp-side-row-box {
   min-height: 32px;
 }
-.kelp-bg-app-icon {
+.kelp-item-app-icon {
   icon-size: 24px;
 }
-.kelp-bg-name {
+.kelp-item-name {
   font-size: 13px;
 }
-.kelp-bg-message {
+.kelp-item-message {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.55);
 }
 /* 7px: behind the 6px padding of the row, whose corners are 9px. */
-.kelp-bg-quit {
+.kelp-item-quit {
   border-radius: 7px;
   padding: 6px;
+}
+
+/* ---------- blank screen ---------- */
+
+.kelp-blank {
+  background-color: #000000; /* light: keep */
 }
 
 /* ---------- launcher ---------- */
@@ -1408,6 +1450,163 @@
 }
 .kelp-menu .message-media-control:active {
   background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* ---------- the rest of the shell's surfaces (lib/stock.js) ---------- */
+
+/* What the shell draws is in kelpshell's look: a surface that floats has the
+   card material, and on it there are only white fills at a low opacity
+   (black in the light style) and the accent colour. The shell theme's greys
+   (#2e2e33 to #5a5a5e) are made for its own grey popups and are given again
+   here for every state, since a declaration here replaces the shell's
+   whatever the selectors. Fills: 0.08 at rest, 0.12 under the pointer, 0.16
+   pressed, as on the calendar popup above. */
+.kelp-shadow-popup,
+.kelp-shadow-osd,
+.kelp-shadow-switcher {
+  background-color: transparent;
+  box-shadow: none;
+  -kelp-shadow-y: 12px;
+  -kelp-shadow-blur: 36px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.42);
+}
+.kelp-shadow-popup,
+.kelp-menu.popup-menu-content,
+.kelp-menu.candidate-popup-content {
+  border-radius: 14px;
+}
+/* The OSD is a pill in the shell. The material's corners are drawn one
+   radius in size, so the radius is half its height and not 999px. Its
+   distance from the monitor's lower edge moves from the box to the wrapper,
+   or the material would cover it. */
+.kelp-shadow-osd {
+  border-radius: 29px;
+  margin-bottom: 4em;
+}
+.kelp-osd {
+  margin: 0;
+  border-radius: 29px;
+  background-color: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: none;
+  color: #f4f4f6;
+}
+.kelp-osd .level {
+  -barlevel-background-color: rgba(255, 255, 255, 0.12);
+  -barlevel-active-background-color: #ffffff;
+}
+.kelp-shadow-switcher,
+.kelp-menu.switcher-list {
+  border-radius: 28px;
+}
+
+/* Menu rows: the window menu, the submenus of quick settings. */
+.kelp-menu .popup-menu-item,
+.kelp-menu .popup-menu-item:insensitive {
+  background-color: transparent;
+}
+.kelp-menu .popup-menu-item:hover,
+.kelp-menu .popup-menu-item:selected,
+.kelp-menu .popup-menu-item:checked {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-menu .popup-menu-item:active,
+.kelp-menu .popup-menu-item:active:hover,
+.kelp-menu .popup-menu-item:active:focus {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+.kelp-menu .popup-sub-menu {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Quick settings: the toggles, the buttons of the top row, the submenus.
+   A submenu has the material itself (lib/stock.js). */
+.kelp-menu .quick-toggle,
+.kelp-menu .quick-toggle-menu-button,
+.kelp-menu .quick-settings-system-item .icon-button,
+.kelp-menu .message-list-clear-button {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+.kelp-menu .quick-toggle:hover,
+.kelp-menu .quick-toggle:focus,
+.kelp-menu .quick-toggle-menu-button:hover,
+.kelp-menu .quick-toggle-menu-button:focus,
+.kelp-menu .quick-settings-system-item .icon-button:hover,
+.kelp-menu .quick-settings-system-item .icon-button:focus,
+.kelp-menu .message-list-clear-button:hover,
+.kelp-menu .message-list-clear-button:focus {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-menu .quick-toggle:active,
+.kelp-menu .quick-toggle-menu-button:active,
+.kelp-menu .quick-settings-system-item .icon-button:active,
+.kelp-menu .message-list-clear-button:active {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+.kelp-menu .quick-toggle:checked,
+.kelp-menu .quick-toggle:checked:focus {
+  background-color: -st-accent-color;
+}
+.kelp-menu .quick-toggle:checked:hover,
+.kelp-menu .quick-toggle-menu-button:checked,
+.kelp-menu .quick-toggle-menu-button:checked:focus {
+  background-color: st-lighten(-st-accent-color, 4%);
+}
+.kelp-menu .quick-toggle:checked:active,
+.kelp-menu .quick-toggle-menu-button:checked:hover {
+  background-color: st-lighten(-st-accent-color, 8%);
+}
+.kelp-menu .quick-toggle-menu-button:checked:active {
+  background-color: st-lighten(-st-accent-color, 12%);
+}
+.kelp-menu .quick-toggle-menu .header .icon {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-menu .quick-toggle-menu .header .icon.active {
+  background-color: -st-accent-color;
+}
+
+/* Scroll bars: the calendar popup's notifications and clocks. */
+.kelp-menu StScrollBar > .vhandle,
+.kelp-menu StScrollBar > .hhandle {
+  background-color: rgba(255, 255, 255, 0.25);
+}
+.kelp-menu StScrollBar > .vhandle:hover,
+.kelp-menu StScrollBar > .hhandle:hover {
+  background-color: rgba(255, 255, 255, 0.35);
+}
+.kelp-menu StScrollBar > .vhandle:active,
+.kelp-menu StScrollBar > .hhandle:active {
+  background-color: rgba(255, 255, 255, 0.45);
+}
+
+/* Input source switcher. */
+.kelp-menu.switcher-list,
+.kelp-menu .item-box,
+.kelp-menu .item-box:selected,
+.kelp-menu .item-box:hover {
+  color: #f4f4f6;
+}
+.kelp-menu .item-box {
+  background-color: transparent;
+}
+.kelp-menu .item-box:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+.kelp-menu .item-box:selected,
+.kelp-menu .item-box:highlighted,
+.kelp-menu .item-box:checked,
+.kelp-menu .item-box:selected:hover {
+  background-color: rgba(255, 255, 255, 0.16);
+}
+
+/* IBus candidates: the chosen one keeps the accent colour. */
+.kelp-menu .candidate-box:hover {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-menu .candidate-box:selected,
+.kelp-menu .candidate-box:selected:hover {
+  background-color: -st-accent-color;
 }
 
 /* ---------- screenshot and recording panel ---------- */

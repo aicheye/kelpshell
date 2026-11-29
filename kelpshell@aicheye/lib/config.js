@@ -144,6 +144,7 @@ export const DEFAULTS = {
         'minimize-window': ['<Super><Shift>s'],
         'toggle-float': ['<Super>t'],
         'close-window': ['<Super>q'],
+        'blank-screen': [],
         'reopen-closed': ['<Super><Shift>t'],
         'workspace-up': ['<Super>Page_Up'],
         'workspace-down': ['<Super>Page_Down'],

@@ -177,6 +177,7 @@
     "minimize-window": ["<Super><Shift>s"],
     "toggle-float": ["<Super>t"],
     "close-window": ["<Super>q"],
+    "blank-screen": [],                // black and the displays off, no lock. Any input wakes
     "reopen-closed": ["<Super><Shift>t"],   // a new window of the app closed last
 
     "workspace-up": ["<Super>Page_Up"],

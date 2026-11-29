@@ -85,7 +85,7 @@ export class BackgroundApps {
                 const app = system.lookup_app(`${id}.desktop`);
                 if (!app)
                     continue;
-                item = {id, app, name: app.get_name(), message: ''};
+                item = {id, app, name: app.get_name(), message: '', gicon: app.get_icon()};
                 byId.set(id, item);
             }
             if (typeof entry.message === 'string' && entry.message)
@@ -101,6 +101,20 @@ export class BackgroundApps {
         this.apps = apps;
         for (const fn of this._listeners)
             fn(seen);
+    }
+
+    /** The list as the menu of lib/sidebar.js reads it. */
+    get items() {
+        return this.apps;
+    }
+
+    activate(id) {
+        this.apps.find(a => a.id === id)?.app.activate();
+    }
+
+    /** For the menu: quit the app. The menu gives up waiting by itself. */
+    end(id) {
+        this.quit(id);
     }
 
     /**

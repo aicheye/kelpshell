@@ -54,6 +54,13 @@ export class Tweaks {
     }
 
     enable() {
+        // The shell closes these popups only through their top bar buttons,
+        // and does nothing while the bar is hidden. The items of quick
+        // settings call them (Suspend, Restart, an app's settings, ...): the
+        // popup stayed open under the lock screen or the dialog.
+        for (const [method, role] of [['closeQuickSettings', 'quickSettings'], ['closeCalendar', 'dateMenu']])
+            Main.panel[method] = () => Main.panel.statusArea[role]?.menu?.close();
+
         // A hidden chrome actor still reserves its screen edge, and the shell
         // shows the panel again after every fullscreen change. Turn both off
         // in the layout manager's record for the panel.
@@ -591,6 +598,8 @@ export class Tweaks {
     }
 
     disable() {
+        delete Main.panel.closeQuickSettings;
+        delete Main.panel.closeCalendar;
         // The popups go back to their top bar buttons first. Showing the bar
         // further down makes each popup look at its source actor, and the
         // sidebar card it was anchored to is already destroyed.
