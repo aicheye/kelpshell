@@ -28,6 +28,18 @@
 // the session is locked. The lock itself is reported to logind (LockedHint)
 // at once.
 //
+// A suspend does not wait for the animation. logind waits at most 5 s for
+// the shell (its InhibitDelayMaxSec) and then suspends with the display on.
+// The first lock after a login can take longer than that to come down,
+// with the real prompt and fingerprint reader, so at a suspend the lock
+// screen is put in place at once and reported.
+//
+// The shell starts a timer before its fade to black, and an unlock does not
+// stop it. A fingerprint unlock right after a resume can come first, and the
+// fade then runs on the desktop, reports the screen saver as active and the
+// display goes off. A fade to black is only started while the lock screen
+// is shown.
+//
 // This runs for as long as the extension is enabled, in the session and on
 // the lock screen: the lock starts in the session.
 
@@ -44,6 +56,7 @@ export class LockPower {
         const shield = Main.screenShield;
         if (typeof shield?._lockScreenShown !== 'function' ||
             typeof shield._activateFade !== 'function' ||
+            !shield._lockDialogGroup ||
             typeof shield._setActive !== 'function' ||
             !shield._shortLightbox || !shield._longLightbox)
             return;
@@ -54,6 +67,7 @@ export class LockPower {
         // The shell calls this._lockScreenShown() by name, so the one put on
         // the object is called in place of the class's.
         shield._lockScreenShown = params => this._shown(params);
+        shield._activateFade = (lightbox, time) => this._fade(lightbox, time);
         shield.connectObject(
             'active-changed', () => this._sync(),
             'locked-changed', () => this._sync(), this);
@@ -67,6 +81,7 @@ export class LockPower {
             return;
         this._shield = null;
         delete shield._lockScreenShown;
+        delete shield._activateFade;
         shield.disconnectObject(this);
         shield._loginManager?.disconnectObject(this);
         this._disarm();
@@ -116,6 +131,17 @@ export class LockPower {
         this._arm();
     }
 
+    /** In place of the shell's _activateFade(). */
+    _fade(lightbox, time) {
+        const shield = this._shield;
+        // The short fade is the end of a lock. Once the lock screen has
+        // gone, or while it goes, it is not started.
+        if (lightbox === shield._shortLightbox &&
+            shield._lockScreenState !== MessageTray.State.SHOWN)
+            return;
+        Object.getPrototypeOf(shield)._activateFade.call(shield, lightbox, time);
+    }
+
     _arm() {
         if (this._watch)
             return;
@@ -150,14 +176,26 @@ export class LockPower {
 
     /**
      * The shell holds the suspend back until the screen saver is reported
-     * active. Its own handler of this signal runs first and locks; a lock
-     * screen that was already up and waiting here is reported now.
+     * active. Its own handler of this signal runs first and locks. A lock
+     * screen that is still coming down is put in place now, and one that
+     * was already up and waiting here is reported now.
      */
     _onSleep(about) {
         this._sleeping = about;
         const shield = this._shield;
-        if (about && shield && this._waits(shield)) {
-            this._disarm();
+        if (!about || !shield || !shield._isLocked || shield._isActive)
+            return;
+        this._disarm();
+        if (shield._lockScreenState === MessageTray.State.SHOWING) {
+            // The animation's end is what calls _lockScreenShown(). Its
+            // transitions are removed, so it is not called a second time.
+            const group = shield._lockDialogGroup;
+            group.remove_all_transitions();
+            group.translation_y = 0;
+            group.opacity = 255;
+            // The shell's own, with _sleeping set: black and reported at once.
+            shield._lockScreenShown({fadeToBlack: true, animateFade: false});
+        } else if (this._waits(shield)) {
             this._report(shield);
         }
     }
