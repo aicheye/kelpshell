@@ -5943,6 +5943,17 @@ export class Tiling {
             return GLib.SOURCE_REMOVE;
         });
         tile._request = null;
+        // A window that is still opening asks for the maximized state it
+        // had when it last closed. GNOME Settings sends 10 such requests in
+        // the 8 ms after its first configure. Each toggled the column, so
+        // the window drew at one width and moved to another 70 ms later,
+        // and an odd count changed the width stored for the app. The
+        // column keeps the width it opened with, and the frame is asked
+        // for again because the unmaximize above dropped the request.
+        if (tile.opening) {
+            tile.applyFrame(true);
+            return;
+        }
         if (flags === Meta.MaximizeFlags.BOTH)
             this._toggleMaximizeColumn(tile);
         else
