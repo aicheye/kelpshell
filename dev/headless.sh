@@ -41,14 +41,44 @@ shell_eval() {
     gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Eval "$1"
 }
 
+# Every process of a test session has XDG_RUNTIME_DIR=<root>/run in its
+# environment. This finds them even when the session was started under a
+# different runtime dir than the caller's, and finds D-Bus activated services
+# that left the process group when they were reparented to systemd --user.
+session_pids() {
+    local p
+    for p in /proc/[0-9]*; do
+        p="${p#/proc/}"
+        [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
+        [[ -O "/proc/$p" ]] || continue
+        { tr '\0' '\n' < "/proc/$p/environ"; } 2>/dev/null \
+            | grep -qx 'XDG_RUNTIME_DIR=.*/kelpshell-test/run' && echo "$p"
+    done
+    return 0
+}
+
 stop() {
     if [[ -f "$ROOT/pid" ]]; then
-        local pid
-        pid="$(cat "$ROOT/pid")"
-        kill -TERM -- "-$pid" 2>/dev/null || true
-        sleep 0.5
-        kill -KILL -- "-$pid" 2>/dev/null || true
+        kill -TERM -- "-$(cat "$ROOT/pid")" 2>/dev/null || true
     fi
+    local pids
+    pids="$(session_pids)"
+    if [[ -n "$pids" ]]; then
+        # shellcheck disable=SC2086
+        kill -TERM $pids 2>/dev/null || true
+        for _ in $(seq 1 20); do
+            pids="$(session_pids)"
+            [[ -z "$pids" ]] && break
+            sleep 0.1
+        done
+        # shellcheck disable=SC2086
+        [[ -n "$pids" ]] && kill -KILL $pids 2>/dev/null || true
+    fi
+    # gvfsd-fuse and the document portal leave FUSE mounts that rm cannot remove.
+    local m
+    awk '$2 ~ /\/kelpshell-test\/run\// {print $2}' /proc/self/mounts | while read -r m; do
+        fusermount -uz "$m" 2>/dev/null || true
+    done
     command rm -rf "$ROOT"
 }
 
