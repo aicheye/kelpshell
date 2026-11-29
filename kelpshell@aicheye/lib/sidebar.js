@@ -5669,7 +5669,7 @@ export class Sidebar {
         this._covered = covered;
         this._placeStrut();
         this._peek = peek;
-        this._hold(covered);
+        this._hold(peek);
         const shown = !covered || peek;
         const shift = -(this._margin() + this._cardWidth());
         if (peek)
@@ -5713,11 +5713,8 @@ export class Sidebar {
 
     /**
      * Over a fullscreen window the compositor can give the display that
-     * window alone and skip everything else drawn on it. It is told not to
-     * for as long as the monitor of the cards is in fullscreen. A switch
-     * between the two ways of drawing drops a frame of a playing video, so
-     * it is not made when the cards come in or go out, only when the window
-     * enters or leaves fullscreen and changes size anyway.
+     * window alone and skip everything else drawn on it. While the cards
+     * are shown there, it is told not to.
      */
     _hold(on) {
         if (on === this._held)
@@ -5745,6 +5742,7 @@ export class Sidebar {
         const width = this._margin() + this._cardWidth();
         this._peekStop();
         this._peek = true;
+        this._hold(true);
         actor.remove_transition('translation-x');
         actor.show();
         this._peekPos.set(Math.max(0, Math.min(px, width)));
@@ -5785,6 +5783,7 @@ export class Sidebar {
         if (!this._peek)
             this._peekPos.set(0);
         this._peek = true;
+        this._hold(true);
         actor.remove_transition('translation-x');
         this._peekDraw();
         actor.show();
@@ -5821,6 +5820,7 @@ export class Sidebar {
             return;
         this._peek = false;
         this.actor.hide();
+        this._hold(false);
     }
 
     /** Stop the spring. */
