@@ -16,6 +16,7 @@ import {Backdrop} from './lib/backdrop.js';
 import {setServes} from './lib/crop.js';
 import {Decorations} from './lib/decorations.js';
 import {Dialogs} from './lib/dialogs.js';
+import {StockStyle} from './lib/stock.js';
 import {Tweaks} from './lib/tweaks.js';
 import {Sidebar} from './lib/sidebar.js';
 import {Launcher} from './lib/launcher.js';
@@ -27,6 +28,7 @@ import {LockPicture, LockScreen, findFingerprintReader} from './lib/lockscreen.j
 import {Rehearsal} from './lib/warm.js';
 import {Scroll} from './lib/scroll.js';
 import {LockPower} from './lib/lockpower.js';
+import {Blank} from './lib/blank.js';
 import {LockHold} from './lib/lockhold.js';
 import {LidLock} from './lib/lidlock.js';
 import {Outputs} from './lib/outputs.js';
@@ -193,6 +195,8 @@ export default class Kelpshell extends Extension {
 
         this.dialogs = new Dialogs(this.backdrop);
         this.dialogs.enable();
+        this.stock = new StockStyle(this.backdrop);
+        this.stock.enable();
 
         // Before the tiling: it asks which windows have no frame to cut.
         this.decorations = new Decorations(this.config, this.path);
@@ -257,6 +261,9 @@ export default class Kelpshell extends Extension {
         // With the work area and the room of the sidebar as they stay.
         this.tiling.adopt();
         this.sidebar.windowsAdopted();
+
+        this.blank = new Blank();
+        this.blank.enable();
 
         this.keys = new Keybindings(this.config, this._actions());
         this.keys.enable();
@@ -356,6 +363,7 @@ export default class Kelpshell extends Extension {
             // The sidebar gives the status icons back to the top bar, so it
             // goes before the tweaks that show the bar again.
             () => this.keys?.disable(),
+            () => this.blank?.disable(),
             () => this.sidebar?.disable(),
             () => this.shot?.disable(),
             () => this.privacy?.disable(),
@@ -378,6 +386,7 @@ export default class Kelpshell extends Extension {
             () => this.scroll?.disable(),
             () => this.decorations?.disable(),
             () => this.dialogs?.disable(),
+            () => this.stock?.disable(),
             () => this.tweaks?.disable(),
             () => kept?.hold.take(kept.strut),
             () => this.lockPicture?.disable(),
@@ -394,10 +403,10 @@ export default class Kelpshell extends Extension {
         }
         this._kept = kept;
         this.rehearsal = null;
-        this.keys = this.sidebar = this.launcher = this.tiling = this.switcher = null;
+        this.keys = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.scroll = this.privacy = this.shot = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
     }
 
     _reportConfigError() {
@@ -508,6 +517,7 @@ export default class Kelpshell extends Extension {
                 modes: Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP,
             },
             'toggle-sidebar': {run: () => this.sidebar.toggleCollapsed(), modes: ANY},
+            'blank-screen': {run: () => this.blank.start()},
             'shortcuts': {run: () => this.cheatsheet.toggle(), modes: ANY | Shell.ActionMode.POPUP},
         };
     }

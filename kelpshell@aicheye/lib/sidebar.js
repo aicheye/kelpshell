@@ -26,6 +26,7 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {BackgroundApps} from './bgapps.js';
+import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
@@ -1337,6 +1338,15 @@ class Minimap {
         this._monitorCards = new Map();   // monitor index -> {actor, surface, row}
 
         this._preview = new Preview(sidebar);
+        this._menu = new WindowMenu(sidebar, this);
+        // Delete is taken from the windows only while the pointer is on an
+        // icon: {win, cell, action} of that icon.
+        this._deleteKey = null;
+        global.display.connectObject('accelerator-activated', (_d, action) => {
+            const held = this._deleteKey;
+            if (held && action === held.action)
+                this._menu.openFor(held.win, held.cell, true);
+        }, this);
         this._tiling.onChanged(() => this.queueRebuild());
         // A window that is recorded or shared has a fill behind its icon.
         sidebar.privacy?.onChanged(() => this.queueRebuild());
@@ -2094,9 +2104,20 @@ class Minimap {
      * click on a minimized window brings it back.
      */
     _onCellClicked(win, cell) {
-        // The shell animates a window that is minimized or brought back to
-        // and from this rectangle. Without one it uses the top left corner
-        // of the monitor.
+        if (win === global.display.focus_window && !win.minimized && win.can_minimize())
+            this.minimize(win, cell);
+        else
+            this._activate(win, cell);
+    }
+
+    /**
+     * The shell animates a window that is minimized or brought back to and
+     * from this rectangle. Without one it uses the top left corner of the
+     * monitor.
+     */
+    _toIcon(win, cell) {
+        if (!cell?.mapped)
+            return;
         const [x, y] = cell.get_transformed_position();
         const [width, height] = cell.get_transformed_size();
         this._iconGeometry.add(win);
@@ -2104,10 +2125,36 @@ class Minimap {
             x: Math.round(x), y: Math.round(y),
             width: Math.round(width), height: Math.round(height),
         }));
-        if (win === global.display.focus_window && !win.minimized && win.can_minimize())
-            win.minimize();
-        else
-            Main.activateWindow(win);
+    }
+
+    /** Minimize win into its icon. */
+    minimize(win, cell) {
+        this._toIcon(win, cell);
+        win.minimize();
+    }
+
+    _activate(win, cell) {
+        this._toIcon(win, cell);
+        Main.activateWindow(win);
+    }
+
+    /** Delete is taken while the pointer is on the icon of win, see WindowMenu. */
+    _holdDelete(win, cell, hold) {
+        const held = this._deleteKey;
+        if (!hold) {
+            if (held?.cell !== cell)
+                return;
+            global.display.ungrab_accelerator(held.action);
+            this._deleteKey = null;
+            return;
+        }
+        if (held)
+            this._holdDelete(held.win, held.cell, false);
+        const action = global.display.grab_accelerator('Delete', Meta.KeyBindingFlags.IGNORE_AUTOREPEAT);
+        if (action === Meta.KeyBindingAction.NONE)
+            return;
+        Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NORMAL);
+        this._deleteKey = {win, cell, action};
     }
 
     /** A square cell with the icon of the window's app. It can be dragged. */
@@ -2125,6 +2172,7 @@ class Minimap {
             style_class: 'kelp-win',
             child: icon,
             can_focus: true,
+            button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.SECONDARY,
         });
         // A window that is recorded or shared has a fill behind its icon,
         // in the colour of the outline on the window itself.
@@ -2142,13 +2190,23 @@ class Minimap {
             cell.add_style_class_name('urgent');
         if (win.minimized)
             icon.opacity = MINIMIZED_OPACITY;
-        cell.connect('clicked', () => this._onCellClicked(win, cell));
+        cell.connect('clicked', (_b, button) => {
+            if (button === Clutter.BUTTON_SECONDARY) {
+                this._hidePreview();
+                this._menu.openFor(win, cell);
+            } else {
+                this._onCellClicked(win, cell);
+            }
+        });
         cell.connect('notify::hover', () => {
             if (cell.hover)
                 this._queuePreview(win, cell);
             else
                 this._hidePreview();
+            this._holdDelete(win, cell, cell.hover);
         });
+        // The rows are built again often, with the pointer on an icon.
+        cell.connect('destroy', () => this._holdDelete(win, cell, false));
         cell.track_hover = true;
 
         // The dragged icon is DRAG_ICON px for every row, whatever the size
@@ -2387,6 +2445,11 @@ class Minimap {
         }
         this._iconGeometry.clear();
         Main.layoutManager.disconnectObject(this);
+        global.display.disconnectObject(this);
+        if (this._deleteKey)
+            global.display.ungrab_accelerator(this._deleteKey.action);
+        this._deleteKey = null;
+        this._menu.destroy();
         this._preview.destroy();
     }
 }
@@ -3593,7 +3656,7 @@ const STATUS_FILLS = {
 };
 
 class ControlsCard {
-    /** background: the row of the background apps before a lock, see BackgroundRow.state. */
+    /** background: the row of the background apps before a lock, see TrayRow.state. */
     constructor(sidebar, background = null) {
         this._sidebar = sidebar;
 
@@ -3689,7 +3752,7 @@ class ControlsCard {
         // only while that row is hidden.
         this._volume = new VolumeRow(sidebar);
         this._volume.actor.connect('notify::visible', () => this._syncStatus());
-        this._background = new BackgroundRow(sidebar, background);
+        this._background = new TrayRow(sidebar, background);
         // After the battery group and the volume row exist: the count of
         // the places looks at both.
         this._fillTries = 0;
@@ -4131,14 +4194,23 @@ class SideMenu {
 
         this._box.remove_all_transitions();
         this._box.opacity = 0;
-        this._box.translation_x = -8 * scaleFactor();
+        const [property, offset, duration] = this._entrance();
+        this._box[property] = offset * scaleFactor();
         // Once the first frame is drawn, see settle.js.
         easeSettled(this._box, {
             opacity: 255,
-            translation_x: 0,
-            duration: 160,
+            [property]: 0,
+            duration,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
+    }
+
+    /**
+     * How the menu comes in: [the translation it moves along, where it
+     * starts in logical px, ms]. Out of the sidebar, here.
+     */
+    _entrance() {
+        return ['translation_x', -8, 160];
     }
 
     close(animate = true) {
@@ -4357,26 +4429,30 @@ class OutputMenu extends SideMenu {
     }
 }
 
-// A quit that has not ended an app after this long has failed: its row
-// shows the close button again.
-const QUIT_TIMEOUT_MS = 5000;
-
 /**
- * The apps that run without a window (lib/bgapps.js), shown next to the
- * sidebar on a click on their icons in the controls card. A click on one
- * opens it, its close button asks it to quit, and so does Delete for the
- * chosen one. A row comes and goes over CARD_MS, and the menu closes with
- * the last one.
+ * A list of things next to the sidebar, opened from their icons in the
+ * controls card: the apps that run without a window (lib/bgapps.js) and
+ * the drives that are plugged in (lib/drives.js). A click on a row opens
+ * what it stands for, and the button at its end, or Delete on the chosen
+ * row, ends it: quits the app, ejects the drive. A spinner stands in for
+ * the button until that is done. A row comes and goes over CARD_MS, and
+ * the menu closes with the last one.
+ *
+ * source: items ([{id, name, message, gicon}] by name), onChanged(fn),
+ * activate(id), end(id, failed) (failed() is called when it did not work).
+ * options: caption, endIcon, endName(name) for the button, timeout (ms
+ * after which the spinner gives up, 0 for none).
  */
-class BackgroundMenu extends SideMenu {
-    constructor(sidebar, apps) {
-        super(sidebar, 'kelp-bg-menu');
-        this._apps = apps;
+class ItemMenu extends SideMenu {
+    constructor(sidebar, source, options) {
+        super(sidebar, 'kelp-item-menu');
+        this._source = source;
+        this._options = options;
         // Every row of the list in its order, those that are closing too.
         this._entries = [];
         this._surface.insert_child_at_index(
-            label('Background apps', 'kelp-heading kelp-bg-caption'), 0);
-        apps.onChanged(() => this._rebuild());
+            label(options.caption, 'kelp-heading kelp-item-caption'), 0);
+        source.onChanged(() => this._rebuild());
     }
 
     destroy() {
@@ -4387,27 +4463,27 @@ class BackgroundMenu extends SideMenu {
     }
 
     open(anchor) {
-        if (this._apps.apps.length > 0)
+        if (this._source.items.length > 0)
             super.open(anchor);
     }
 
     _rebuild() {
-        if (this.isOpen && this._apps.apps.length === 0)
+        if (this.isOpen && this._source.items.length === 0)
             this.close();
         else
             super._rebuild();
     }
 
     /**
-     * sample: with no app, one row that stands in for the rows to come, so
-     * a row has been drawn once when the first menu opens (lib/warm.js).
-     * open() shows no menu without an app, and a menu with one has no such
-     * row.
+     * sample: with nothing in the list, one row that stands in for the rows
+     * to come, so a row has been drawn once when the first menu opens
+     * (lib/warm.js). open() shows no empty menu, and a menu with rows has
+     * no such row.
      */
     _fill(sample) {
-        let apps = this._apps.apps;
+        let apps = this._source.items;
         if (apps.length === 0 && sample)
-            apps = [{id: '', name: 'App', message: 'Message', app: null}];
+            apps = [{id: '', name: 'Name', message: 'Message', gicon: null}];
         // A menu that is not on the screen yet has its rows in one frame.
         const animate = this._overlay.mapped && St.Settings.get().enable_animations;
         const chosen = this._rows[this._selected] ?? null;
@@ -4426,12 +4502,13 @@ class BackgroundMenu extends SideMenu {
         this._selected = chosen ? this._rows.indexOf(chosen) : -1;
     }
 
-    /** A row for an app, at its place by name. */
+    /** A row for an item, at its place by name. */
     _enter(item, animate) {
-        const name = new St.Label({text: item.name, style_class: 'kelp-bg-name'});
+        const name = new St.Label({text: item.name, style_class: 'kelp-item-name'});
         name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        // What the app says it is doing, under its name.
-        const message = new St.Label({style_class: 'kelp-bg-message', visible: false});
+        // Under the name: what the app says it is doing, the free space
+        // of the drive.
+        const message = new St.Label({style_class: 'kelp-item-message', visible: false});
         message.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         const text = new St.BoxLayout({
             orientation: VERTICAL, x_expand: true, y_align: Clutter.ActorAlign.CENTER,
@@ -4440,12 +4517,12 @@ class BackgroundMenu extends SideMenu {
         text.add_child(message);
 
         const quit = new St.Button({
-            style_class: 'kelp-icon-button kelp-bg-quit',
-            child: new St.Icon({icon_name: 'window-close-symbolic', style_class: 'kelp-icon'}),
+            style_class: 'kelp-icon-button kelp-item-quit',
+            child: new St.Icon({icon_name: this._options.endIcon, style_class: 'kelp-icon'}),
             can_focus: true,
         });
-        quit.accessible_name = `Quit ${item.name}`;
-        // In the place of the close button while the app is asked to quit.
+        quit.accessible_name = this._options.endName(item.name);
+        // In the place of the button while the item is ended.
         // The button keeps its room there, so the row keeps its width.
         const spinner = new Spinner(16, {hideOnStop: true});
         spinner.x_align = spinner.y_align = Clutter.ActorAlign.CENTER;
@@ -4457,26 +4534,27 @@ class BackgroundMenu extends SideMenu {
 
         const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
         box.add_child(new St.Icon({
-            gicon: item.app?.get_icon() ?? Gio.ThemedIcon.new('application-x-executable'),
-            style_class: 'kelp-bg-app-icon',
+            gicon: item.gicon ?? Gio.ThemedIcon.new('application-x-executable'),
+            style_class: 'kelp-item-app-icon',
             y_align: Clutter.ActorAlign.CENTER,
         }));
         box.add_child(text);
         box.add_child(end);
         const actor = new St.Button({
-            style_class: 'kelp-side-row kelp-bg-row', child: box, x_expand: true,
+            style_class: 'kelp-side-row kelp-item-row', child: box, x_expand: true,
         });
         // The spacing between two rows is in the rows, so a row that has
         // closed takes no room at all.
         const slot = new Reveal(new St.Bin({
-            style_class: 'kelp-bg-row-slot', child: actor, x_expand: true,
+            style_class: 'kelp-item-row-slot', child: actor, x_expand: true,
         }));
         const entry = this._row({
             id: item.id, name: item.name, actor, slot, message, quit, spinner,
             gone: false, waitId: 0,
             run: () => {
                 this.close();
-                item.app?.activate();
+                if (item.id)
+                    this._source.activate(item.id);
             },
         });
         quit.connect('clicked', () => this._quit(entry));
@@ -4496,7 +4574,7 @@ class BackgroundMenu extends SideMenu {
         return entry;
     }
 
-    /** The app of a row is gone: the row closes and is then removed. */
+    /** The item of a row is gone: the row closes and is then removed. */
     _leave(entry, animate) {
         entry.gone = true;
         this._waitEnd(entry);
@@ -4523,24 +4601,28 @@ class BackgroundMenu extends SideMenu {
     }
 
     _quit(entry) {
-        if (entry.gone || entry.waitId)
+        if (entry.gone || entry.waiting)
             return;
         entry.quit.opacity = 0;
         entry.quit.reactive = false;
         entry.spinner.play();
-        entry.waitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, QUIT_TIMEOUT_MS, () => {
-            entry.waitId = 0;
-            this._waitEnd(entry);
-            return GLib.SOURCE_REMOVE;
-        });
-        this._apps.quit(entry.id);
+        entry.waiting = true;
+        if (this._options.timeout) {
+            entry.waitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._options.timeout, () => {
+                entry.waitId = 0;
+                this._waitEnd(entry);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        this._source.end(entry.id, () => this._waitEnd(entry));
     }
 
-    /** The row of an app that was asked to quit shows its close button again. */
+    /** The row whose item did not end shows its button again. */
     _waitEnd(entry) {
         if (entry.waitId)
             GLib.source_remove(entry.waitId);
         entry.waitId = 0;
+        entry.waiting = false;
         entry.spinner.stop();
         entry.quit.opacity = 255;
         entry.quit.reactive = true;
@@ -4557,95 +4639,194 @@ class BackgroundMenu extends SideMenu {
     }
 }
 
-// The row of the controls card shows this many icons at most, and the
-// number of the apps that are left out after them.
-const BACKGROUND_ICONS = 5;
-const BACKGROUND_ICONS_COLLAPSED = 3;
+/**
+ * What can be done to one window, shown at the pointer on a secondary
+ * click on its icon in the minimap: a new window of its app, minimize or
+ * restore, close, and force quit, which ends the app's process at once.
+ * Delete on the menu is Force Quit.
+ *
+ * Delete pressed while the pointer is on an icon opens the menu with Force
+ * Quit chosen, and a second Delete or Return ends the app. One press does
+ * not: the pointer can rest on the sidebar while Delete is typed into a
+ * window, and a force quit loses what the app had not saved.
+ */
+class WindowMenu extends SideMenu {
+    constructor(sidebar, minimap) {
+        super(sidebar, 'kelp-win-menu');
+        this._minimap = minimap;
+        this._win = null;
+        this._cell = null;
+        this._point = null;
+    }
+
+    destroy() {
+        this._win?.disconnectObject(this);
+        this._win = null;
+        super.destroy();
+    }
+
+    /**
+     * cell: the icon of win. forceQuit: Force Quit is chosen. The menu
+     * opens at the pointer, which is on the icon.
+     */
+    openFor(win, cell, forceQuit = false) {
+        if (this.isOpen)
+            this.close(false);
+        this._win?.disconnectObject(this);
+        this._win = win;
+        this._cell = cell;
+        const [x, y] = global.get_pointer();
+        this._point = [x, y];
+        // The window that goes takes the menu with it.
+        win.connectObject('unmanaged', () => this.close(), this);
+        this.open(cell);
+        if (forceQuit)
+            this._select(this._rows.length - 1);
+    }
+
+    close(animate = true) {
+        super.close(animate);
+        this._win?.disconnectObject(this);
+        this._win = null;
+    }
+
+    /** A short drop from the pointer, as a context menu opens. */
+    _entrance() {
+        return ['translation_y', -4, 120];
+    }
+
+    /**
+     * Its top left corner at the pointer. Where the monitor has no room on
+     * the right or below, it opens to the left of or above the pointer.
+     */
+    _place() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!this._box || !this._point || !monitor)
+            return;
+        const s = scaleFactor();
+        const margin = 4 * s;
+        const [, , width, height] = this._box.get_preferred_size();
+        const px = this._point[0] - monitor.x;
+        const py = this._point[1] - monitor.y;
+        let x = px + 2 * s;
+        let y = py + 2 * s;
+        if (x + width > monitor.width - margin)
+            x = px - width - 2 * s;
+        if (y + height > monitor.height - margin)
+            y = py - height - 2 * s;
+        x = Math.max(margin, Math.min(x, monitor.width - width - margin));
+        y = Math.max(margin, Math.min(y, monitor.height - height - margin));
+        this._box.set_position(Math.round(x), Math.round(y));
+    }
+
+    _fill() {
+        this._list.destroy_all_children();
+        this._rows = [];
+        this._selected = -1;
+        const win = this._win;
+        if (!win)
+            return;
+        const app = Shell.WindowTracker.get_default().get_window_app(win);
+        const add = (iconName, text, run, styleClass = '') => {
+            const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
+            box.add_child(new St.Icon({icon_name: iconName, style_class: 'kelp-icon'}));
+            box.add_child(new St.Label({
+                text, style_class: 'kelp-win-menu-label', y_align: Clutter.ActorAlign.CENTER,
+            }));
+            const actor = new St.Button({
+                style_class: `kelp-side-row ${styleClass}`, child: box, x_expand: true,
+            });
+            this._list.add_child(actor);
+            this._rows.push(this._row({
+                actor,
+                run: () => {
+                    this.close();
+                    run();
+                },
+            }));
+        };
+        if (app?.can_open_new_window())
+            add('window-new-symbolic', 'New Window', () => app.open_new_window(-1));
+        if (win.minimized)
+            add('window-restore-symbolic', 'Restore', () => Main.activateWindow(win));
+        else if (win.can_minimize())
+            add('window-minimize-symbolic', 'Minimize', () => this._minimap.minimize(win, this._cell));
+        if (win.can_close())
+            add('window-close-symbolic', 'Close', () => win.delete(global.get_current_time()));
+        this._list.add_child(new St.Widget({style_class: 'kelp-side-separator', x_expand: true}));
+        add('process-stop-symbolic', 'Force Quit', () => win.kill(), 'kelp-win-menu-kill');
+    }
+
+    _onKey(event) {
+        const key = event.get_key_symbol();
+        if (key !== Clutter.KEY_Delete && key !== Clutter.KEY_KP_Delete)
+            return super._onKey(event);
+        this._rows.at(-1)?.run();
+        return Clutter.EVENT_STOP;
+    }
+}
+
+// The row of the controls card has this many places for icons, expanded
+// and collapsed. With drives and apps both shown, the drives get at most
+// DRIVE_PLACES of them. A group with more items than its places shows the
+// number of the rest in its last place.
+const TRAY_PLACES = 5;
+const TRAY_PLACES_COLLAPSED = 3;
+const DRIVE_PLACES = 2;
+const DRIVE_PLACES_COLLAPSED = 1;
 
 /**
- * The apps that run without a window (lib/bgapps.js): their icons, in a
- * row of the controls card that is there only while there is one. A click
- * lists them next to the sidebar, see BackgroundMenu. Collapsed, the icons
- * are a column.
+ * Icons of one kind in the row of the controls card, in a button that
+ * opens their list (ItemMenu). Hidden while there is none.
  */
-class BackgroundRow {
-    /** state: the apps before a lock of the screen, see the state getter. */
-    constructor(sidebar, state) {
-        this._apps = new BackgroundApps(state);
-        this._collapsed = false;
-        this._shown = false;
-        // The icon of each app that is shown, by its id.
+class IconGroup {
+    constructor(sidebar, source, styleClass, accessibleName, menuOptions) {
+        this.source = source;
+        // The icon of each item that is shown, by its id.
         this._icons = new Map();
-
         this._box = new St.BoxLayout({
-            style_class: 'kelp-bg-icons',
+            style_class: 'kelp-tray-icons',
             x_align: Clutter.ActorAlign.CENTER,
         });
         this._more = new St.Label({
-            style_class: 'kelp-bg-more',
+            style_class: 'kelp-tray-more',
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
         this._box.add_child(this._more);
-        this._button = new St.Button({
-            style_class: 'kelp-row-button kelp-bg',
+        // As wide as its icons: the groups sit together in the middle.
+        this.button = new St.Button({
+            style_class: `kelp-row-button kelp-tray-group ${styleClass}`,
             child: this._box,
-            x_expand: true,
+            x_align: Clutter.ActorAlign.CENTER,
             can_focus: true,
+            visible: false,
         });
-        this._button.accessible_name = 'Background apps';
-        this._menu = new BackgroundMenu(sidebar, this._apps);
-        this._button.connect('clicked', () => this._menu.toggle(this._button));
-        this.rehearse = () => this._menu.rehearse(this._button);
-
-        // The spacing to the row over this one is part of what closes, so
-        // a closed row takes no room. The volume row under it stays where
-        // it is, and so do the icons: the card gets higher at its top.
-        this._full = new FullHeight(new St.Bin({
-            style_class: 'kelp-bg-slot', child: this._button, x_expand: true,
-        }));
-        this.actor = new Reveal(this._full, true);
-        this.actor.share = 0;
-        this.actor.hide();
-
-        this._apps.onChanged(seen => this._sync(seen));
-        this._sync(false);
+        this.button.accessible_name = accessibleName;
+        this.menu = new ItemMenu(sidebar, source, menuOptions);
+        this.button.connect('clicked', () => this.menu.toggle(this.button));
     }
 
-    /** What the constructor takes to show the same row after a lock. */
-    get state() {
-        return this._apps?.apps ?? null;
+    /** The icons and the number now shown: they keep their place on screen in a change. */
+    drawn() {
+        return [...this._icons.values(), this._more].filter(a => a.visible && this.button.visible);
     }
 
-    _sync(animate) {
-        if (!this._apps)
-            return;
-        const apps = this._apps.apps;
-        const show = apps.length > 0;
-        // The row itself is hidden while it is closed, so the card tells
-        // whether it is on the screen.
-        animate &&= !!this.actor.get_parent()?.mapped && St.Settings.get().enable_animations;
-        // The icons stay as they are while the row closes. A row that
-        // opens has them in its first frame.
-        if (show && this._shown && animate)
-            this._full.easeOver(() => this._build(apps, true));
-        else if (show)
-            this._build(apps, false);
-        this._setShown(show, animate);
+    set orientation(orientation) {
+        this._box.orientation = orientation;
     }
 
     /**
-     * The icons of the apps, in their order, up to the number that has
-     * room. With animate, an icon that comes fades in, and those that stay
-     * go from where they are drawn to their new places over CARD_MS.
+     * Show the first items in places places. animate: an icon that comes
+     * fades in.
      */
-    _build(apps, animate) {
-        const most = this._collapsed ? BACKGROUND_ICONS_COLLAPSED : BACKGROUND_ICONS;
-        // With more apps than places, the last place is the number of the
-        // apps that have no icon.
-        const count = apps.length > most ? most - 1 : apps.length;
-        const shown = apps.slice(0, count);
+    build(places, animate) {
+        const items = this.source.items;
+        this.button.visible = items.length > 0;
+        // One place shows the first icon: a number alone does not say of what.
+        const count = items.length > places && places > 1 ? places - 1 : Math.min(items.length, places);
+        const shown = items.slice(0, count);
         const ids = new Set(shown.map(item => item.id));
         const fadeIn = actor => {
             actor.opacity = 0;
@@ -4655,12 +4836,6 @@ class BackgroundRow {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         };
-        const stay = [...this._icons].filter(([id]) => ids.has(id)).map(([, icon]) => icon);
-        if (this._more.visible)
-            stay.push(this._more);
-        const drawn = new Map(animate
-            ? stay.map(actor => [actor, actor.get_transformed_position()]) : []);
-
         for (const [id, icon] of this._icons) {
             if (ids.has(id))
                 continue;
@@ -4670,7 +4845,7 @@ class BackgroundRow {
         shown.forEach((item, index) => {
             let icon = this._icons.get(item.id);
             if (!icon) {
-                icon = new St.Icon({gicon: item.app.get_icon(), style_class: 'kelp-bg-icon'});
+                icon = new St.Icon({gicon: item.gicon, style_class: 'kelp-tray-icon'});
                 this._icons.set(item.id, icon);
                 this._box.add_child(icon);
                 if (animate)
@@ -4678,19 +4853,114 @@ class BackgroundRow {
             }
             this._box.set_child_at_index(icon, index);
         });
-        const more = apps.length > count;
-        this._more.text = `+${apps.length - count}`;
+        const more = items.length > count && places > 1;
+        this._more.text = `+${items.length - count}`;
         if (more && !this._more.visible && animate)
             fadeIn(this._more);
         this._more.visible = more;
+    }
 
+    destroy() {
+        this.menu.destroy();
+        this.source.destroy();
+    }
+}
+
+/**
+ * A row of the controls card with the icons of the apps that run without a
+ * window (lib/bgapps.js) and of the drives that are plugged in
+ * (lib/drives.js), each kind in a button of its own that lists them next
+ * to the sidebar. The row is there only while one of them is. Collapsed,
+ * the icons are a column.
+ */
+class TrayRow {
+    /** state: what the row showed before a lock of the screen, see the state getter. */
+    constructor(sidebar, state) {
+        this._collapsed = false;
+        this._shown = false;
+        this._apps = new IconGroup(sidebar, new BackgroundApps(state?.apps ?? null),
+            'kelp-tray-apps', 'Background apps', {
+                caption: 'Background apps',
+                endIcon: 'window-close-symbolic',
+                endName: name => `Quit ${name}`,
+                // A quit that has not ended the app by then has failed.
+                timeout: 5000,
+            });
+        this._drives = new IconGroup(sidebar, new Drives(), 'kelp-tray-drives', 'Drives', {
+            caption: 'Drives',
+            endIcon: 'media-eject-symbolic',
+            endName: name => `Eject ${name}`,
+            timeout: 0,
+        });
+        this._groups = [this._apps, this._drives];
+        this._box = new St.BoxLayout({
+            style_class: 'kelp-tray', x_expand: true, x_align: Clutter.ActorAlign.CENTER,
+        });
+        for (const group of this._groups)
+            this._box.add_child(group.button);
+        this.rehearse = () => this._apps.menu.rehearse(this._apps.button);
+
+        // The spacing to the row over this one is part of what closes, so
+        // a closed row takes no room. The volume row under it stays where
+        // it is, and so do the icons: the card gets higher at its top.
+        this._full = new FullHeight(new St.Bin({
+            style_class: 'kelp-tray-slot', child: this._box, x_expand: true,
+        }));
+        this.actor = new Reveal(this._full, true);
+        this.actor.share = 0;
+        this.actor.hide();
+
+        for (const group of this._groups)
+            group.source.onChanged(seen => this._sync(seen));
+        this._sync(false);
+    }
+
+    /** What the constructor takes to show the same row after a lock. */
+    get state() {
+        return {apps: this._apps.source?.apps ?? null};
+    }
+
+    _sync(animate) {
+        const show = this._groups.some(group => group.source.items.length > 0);
+        // The row itself is hidden while it is closed, so the card tells
+        // whether it is on the screen.
+        animate &&= !!this.actor.get_parent()?.mapped && St.Settings.get().enable_animations;
+        // The icons stay as they are while the row closes. A row that
+        // opens has them in its first frame.
+        if (show && this._shown && animate)
+            this._full.easeOver(() => this._build(true));
+        else if (show)
+            this._build(false);
+        this._setShown(show, animate);
+    }
+
+    /**
+     * Both groups, in their places. With animate, the icons that stay go
+     * from where they are drawn to their new places over CARD_MS.
+     */
+    _build(animate) {
+        const places = this._collapsed ? TRAY_PLACES_COLLAPSED : TRAY_PLACES;
+        const drives = this._drives.source.items.length;
+        const apps = this._apps.source.items.length;
+        let drivePlaces = places;
+        if (apps > 0) {
+            drivePlaces = Math.min(drives,
+                this._collapsed ? DRIVE_PLACES_COLLAPSED : DRIVE_PLACES);
+        }
+        const drawn = new Map(animate
+            ? this._groups.flatMap(g => g.drawn()).map(a => [a, a.get_transformed_position()])
+            : []);
+        this._drives.build(drivePlaces, animate);
+        this._apps.build(places - Math.min(drives, drivePlaces), animate);
         if (drawn.size === 0)
             return;
         // The new places are known once the row is laid out, which
         // reading an allocation does at once.
         this._box.get_allocation_box();
+        // The icons of items that went are destroyed by now.
+        const live = new Set(this._groups.flatMap(g => g.drawn()));
         for (const [actor, [x, y]] of drawn) {
-            if (!actor.visible)
+            if (!live.has(actor))
                 continue;
             actor.remove_transition('translation-x');
             actor.remove_transition('translation-y');
@@ -4736,15 +5006,18 @@ class BackgroundRow {
         if (collapsed === this._collapsed)
             return;
         this._collapsed = collapsed;
-        this._box.orientation = collapsed ? VERTICAL : HORIZONTAL;
-        if (this._apps.apps.length > 0)
-            this._build(this._apps.apps, false);
+        const orientation = collapsed ? VERTICAL : HORIZONTAL;
+        this._box.orientation = orientation;
+        for (const group of this._groups)
+            group.orientation = orientation;
+        if (this._shown)
+            this._build(false);
     }
 
     destroy() {
-        this._menu.destroy();
-        this._apps.destroy();
-        this._apps = null;
+        for (const group of this._groups)
+            group.destroy();
+        this._groups = [];
     }
 }
 
@@ -5085,7 +5358,7 @@ export class Sidebar {
             peek: this._covered === true && this._peek && this._peekPos.target > 0,
             // The files of the pile, see DownloadsCard.state.
             downloads: this._downloads.state,
-            // The apps without a window, see BackgroundRow.state.
+            // The apps without a window, see TrayRow.state.
             background: this._controls.backgroundState,
         };
     }

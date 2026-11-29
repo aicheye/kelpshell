@@ -200,7 +200,10 @@ function formatNumber(v) {
 }
 
 export class Launcher {
-    constructor({config, backdrop, tiling}) {
+    constructor(ext) {
+        const {config, backdrop, tiling} = ext;
+        // For Blank Screen, which is made after this.
+        this._ext = ext;
         this._config = config;
         this._backdrop = backdrop;
         this._tiling = tiling;
@@ -856,6 +859,7 @@ export class Launcher {
         const mk = (title, words, iconName, can, run) => ({title, words, iconName, can, run});
         return [
             mk('Lock', 'lock screen', 'system-lock-screen-symbolic', sa.canLockScreen, () => sa.activateLockScreen()),
+            mk('Blank Screen', 'blank screen display off monitor dark', 'video-display-symbolic', !!this._ext.blank, () => this._ext.blank.start()),
             mk('Suspend', 'suspend sleep', 'media-playback-pause-symbolic', sa.canSuspend, () => sa.activateSuspend()),
             mk('Log Out', 'log out logout sign out', 'system-log-out-symbolic', sa.canLogout, () => sa.activateLogout()),
             mk('Restart', 'restart reboot', 'system-reboot-symbolic', sa.canRestart, () => sa.activateRestart()),

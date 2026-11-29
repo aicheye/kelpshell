@@ -16,6 +16,7 @@ Kelpshell changes how the GNOME desktop is laid out and keeps GNOME's apps, sett
 - **Clipboard history and emoji picker**: opened at the text cursor
 - **Window switcher**: live thumbnails of every window on every workspace
 - **Lock screen**: the same look as the desktop
+- **One look for the shell**: everything the shell draws (cards, popups, menus, prompts, the volume popup, the input switcher) has the card material, with no grey from the GNOME theme. App windows keep their own look.
 - **Light and dark**: follows the style chosen in Settings
 
 It needs GNOME Shell 51 on Wayland.
@@ -27,14 +28,14 @@ It needs GNOME Shell 51 on Wayland.
 Cards on the left edge of the primary monitor take the place of the top bar.
 
 - **Clock**: time, date and the current week. A click opens the calendar and the notification list.
-- **Workspaces**: one row per workspace with the icons of its windows in order. Click an icon to focus the window, click it again to minimize it. Drag an icon to move the window along its row or to another workspace. Hover for a live thumbnail.
+- **Workspaces**: one row per workspace with the icons of its windows in order. Click an icon to focus the window, click it again to minimize it. Drag an icon to move the window along its row or to another workspace. Hover for a live thumbnail. A secondary click opens New Window, Minimize, Close and Force Quit; Delete over an icon opens it with Force Quit chosen, and a second Delete ends the app.
 - **Monitors**: one card for each further monitor, used the same way.
 - **Media**: cover, title and controls of the player that is playing.
 - **Notifications**: the latest notifications. Click to open one, middle-click to dismiss it.
 - **Downloads**: the newest files of the downloads folder as a pile.
 - **System**: processor, memory, disk space, disk activity and network. Off by default, `sidebar.system` turns it on.
 - **Privacy**: there while the screen is recorded or shared, or an app uses the microphone or a camera. A click stops the recording, stops the sharing, or mutes the microphone, and the pointer is a hand over those three. Under the pointer the microphone chip shows what a click makes of it.
-- **Status**: network, Bluetooth, battery and volume. A click opens quick settings, a secondary click on the volume icon lists the output devices. The apps that run without a window are a row of icons there. A click lists them, each with a button to quit it.
+- **Status**: network, Bluetooth, battery and volume. A click opens quick settings, a secondary click on the volume icon lists the output devices. The apps that run without a window and the drives that are plugged in are a row of icons there. A click lists them, each with a button to quit the app or eject the drive.
 
 `Super+B` collapses the sidebar to a strip of icons, and the windows move over with it. It hides while a window is fullscreen.
 
@@ -71,7 +72,7 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 <img src="docs/screenshots/launcher.png" width="640" alt="The launcher with results for the query cal">
 
-- Searches apps, open windows and system actions (lock, suspend, log out, restart, power off).
+- Searches apps, open windows and system actions (lock, blank screen, suspend, log out, restart, power off). Blank Screen, also in the power menu of quick settings, turns the displays off without a lock; any input turns them on again.
 - Lists what GNOME's search providers find: files, settings panels and whatever else is turned on in Settings > Search.
 - Evaluates arithmetic as you type. Enter copies the result.
 - A query that starts with `>` runs a command. A typed web address opens in the browser.
