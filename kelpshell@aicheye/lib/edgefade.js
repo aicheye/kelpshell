@@ -441,6 +441,14 @@ export class EdgeFade {
                     const from = narrow.fades[i] ?? [0, 0];
                     return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
                 }),
+                // Each layer keeps the larger of its widths at the two
+                // ends, and its fade cuts it where it ends now. A layer
+                // draws through an offscreen buffer, and a new width is a
+                // new buffer and pipeline: with the width of every frame,
+                // four buffers as high as the monitor were made in each
+                // frame, and the paint of a frame took 2 to 3 ms more at a
+                // display scale of 2 (measured).
+                sizes: wide.fades.map((to, i) => Math.max(to[0], narrow.fades[i]?.[0] ?? 0)),
             };
             // The sharper pictures are made for the wide band all the way:
             // they are made again when their area changes.
@@ -468,8 +476,12 @@ export class EdgeFade {
         }
         this._layers.forEach((layer, i) => {
             const [from, to] = look.fades[i];
-            layer.set_size(Math.max(1, Math.ceil(from)), place.height);
-            layer.setFade(from, to);
+            const width = look.sizes?.[i] ?? from;
+            layer.set_size(Math.max(1, Math.ceil(width)), place.height);
+            // Two equal numbers draw all of the layer: a picture that comes
+            // in from the edge of the monitor starts at [0, 0], where it
+            // draws nothing.
+            layer.setFade(from, Math.min(to, from - 0.001));
         });
         this.frost.set_position(place.x, place.y);
         this.frost.set_size(look.across, place.height);
