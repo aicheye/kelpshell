@@ -147,6 +147,30 @@ const CODE = /vscode|vscodium|codium|code-oss|code-insiders|(^| )code( |$)|curso
 const FINGER = Clutter.ScrollSource.FINGER;
 const BOTH_AXES = Clutter.ScrollFinishFlags.HORIZONTAL | Clutter.ScrollFinishFlags.VERTICAL;
 
+/**
+ * The whole frames of the monitor since the last step, counted on
+ * state.clock: a time that goes on by whole frame times and is drawn
+ * towards the monotonic clock by a twentieth of what it is off, so a step
+ * that runs up to half a frame late or early still counts as on time.
+ *
+ * Not timeline.get_delta(): when Mutter leaves a frame out, the delta of
+ * the next step is still one frame time, and every 26 frames or so one
+ * step has a delta of 113 ms that makes up for the frames left out. A
+ * fling at 60 frames a second on a 120 Hz monitor then went half as far as
+ * it should for 200 ms and then 14 frames in one (measured in Obsidian).
+ */
+function framesSince(state, frame) {
+    const now = GLib.get_monotonic_time() / 1000;
+    if (state.clock === null || Math.abs(now - state.clock) > 3 * frame) {
+        state.clock = now;
+        return 1;
+    }
+    const frames = Math.max(1, Math.round((now - state.clock) / frame));
+    state.clock += frames * frame;
+    state.clock += (now - state.clock) * 0.05;
+    return frames;
+}
+
 function windowOf(actor) {
     for (let a = actor; a; a = a.get_parent()) {
         if (a instanceof Meta.WindowActor)
@@ -537,9 +561,8 @@ export class Scroll {
      * from them, between two events on a straight line, and the window is
      * sent the way from the place of the frame before.
      *
-     *   - The time of a frame goes on by a whole number of frame times, by
-     *     the frame clock, as in _stepFling(), and is drawn towards the
-     *     clock by a twentieth of what it is off.
+     *   - The time of a frame goes on by a whole number of frame times,
+     *     see framesSince().
      *   - "A little before" is this._lag: the time between two reports and
      *     DELIVERY_MS, so that the report after the time read is there. It
      *     is what the window is behind the fingers, about 9 ms. It follows
@@ -556,14 +579,9 @@ export class Scroll {
     _stepPan(pan, timeline) {
         const frame = 1000 / (timeline.frame_clock?.get_refresh_rate() || 60);
         const now = GLib.get_monotonic_time() / 1000;
-        const frames = pan.steps++ === 0
-            ? 1 : Math.max(1, Math.round(timeline.get_delta() / frame));
-        pan.clock += frames * frame;
-        // The first frame, or the clock of the frames has left the time.
-        if (pan.steps === 1 || Math.abs(now - pan.clock) > 3 * frame)
-            pan.clock = now;
-        else
-            pan.clock += (now - pan.clock) * 0.05;
+        if (pan.steps++ === 0)
+            pan.clock = null;
+        const frames = framesSince(pan, frame);
         const want = this._gap + DELIVERY_MS;
         this._lag += Math.max(-LAG_STEP * frame, Math.min(LAG_STEP * frame, want - this._lag));
         const at = pan.clock - this._lag;
@@ -715,11 +733,11 @@ export class Scroll {
 
     /**
      * One frame of the movement. The time it covers is a whole number of
-     * frames of the monitor, from the frame clock: one, or more when the
+     * frames of the monitor, see framesSince(): one, or more when the
      * shell has left frames out.
      *
-     * It is not the time since the step before, read from the clock when
-     * the step runs. The frames of a monitor are shown the same time apart,
+     * It is not the time since the step before as it is, read from the
+     * clock when the step runs. The frames of a monitor are shown the same time apart,
      * and Mutter does not start its work for them the same time apart: it
      * starts as late as the work of the last frames allows. With the time
      * of the clock, a step that runs 2 ms late moves the window by a
@@ -733,9 +751,9 @@ export class Scroll {
         const fling = this._fling;
         const frame = 1000 / (timeline.frame_clock?.get_refresh_rate() || 60);
         // The first step has no step before it.
-        const frames = fling.steps++ === 0
-            ? 1 : Math.max(1, Math.round(timeline.get_delta() / frame));
-        this._advanceFling(fling, frames * frame);
+        if (fling.steps++ === 0)
+            fling.clock = null;
+        this._advanceFling(fling, framesSince(fling, frame) * frame);
     }
 
     /** Move on by dt ms. */
