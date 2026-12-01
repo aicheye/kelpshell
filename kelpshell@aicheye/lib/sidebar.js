@@ -1009,7 +1009,14 @@ class KelpWrapLayout extends Clutter.LayoutManager {
     _perLine(forWidth, width, count) {
         if (forWidth < 0)
             return Math.max(1, count);
-        forWidth += this._ahead?.() ?? 0;
+        // The container's width is whole pixels and the sidebar's is not,
+        // so the sum is within a fraction of a pixel of the final width.
+        // Four icons fill a line of the expanded card exactly (126 px), and
+        // at 125.9 px the fourth went to a line of its own and back, from
+        // frame to frame.
+        const ahead = this._ahead?.() ?? 0;
+        if (ahead > 0)
+            forWidth = Math.round(forWidth + ahead);
         return Math.max(1, Math.floor((forWidth + this._spacing) / (width + this._spacing)));
     }
 
