@@ -2095,6 +2095,47 @@ class Strip {
         this.keepAnchor(col, anchor);
     }
 
+    /**
+     * Note where col lies in a view of width viewW at scroll: flush with
+     * its left or right edge, in its middle, or else its middle at a share
+     * of the view's width. A place that a clamp at an end of the strip
+     * moved col from (see _placeKept) is kept as it was, so toggling the
+     * sidebar brings col back to it.
+     */
+    _keepPlace(col, scroll, viewW) {
+        if (!col || col.pending || this.fits || this._centredScroll(viewW) !== null) {
+            this._kept = null;
+            return;
+        }
+        const kept = this._kept;
+        if (kept?.col === col && kept.given === scroll)
+            return;
+        const near = (a, b) => Math.abs(a - b) <= 1;
+        const left = near(col.x, scroll);
+        const right = near(col.x + col.width, scroll + viewW);
+        let anchor = null;
+        if (left !== right)
+            anchor = left ? 'left' : 'right';
+        else if (!left && near(col.x + col.width / 2, scroll + viewW / 2))
+            anchor = 'middle';
+        const share = (col.x + col.width / 2 - scroll) / viewW;
+        this._kept = {col, anchor, share, given: null};
+    }
+
+    /** Scroll so that col lies where _keepPlace noted it, within the strip's ends. */
+    _placeKept(col, viewW) {
+        const kept = this._kept;
+        if (kept?.col !== col || this.fits)
+            return;
+        if (kept.anchor) {
+            this.keepAnchor(col, kept.anchor);
+        } else {
+            const [lo, hi] = this._scrollRange(viewW);
+            this.scroll = clamp(col.x + col.width / 2 - kept.share * viewW, lo, hi);
+        }
+        kept.given = Math.round(this.scroll);
+    }
+
     /** Scroll the least distance that shows col completely. */
     _follow(col, viewW) {
         this.scroll = this._scrollFor(col, viewW, this.scroll);
@@ -2152,11 +2193,21 @@ class Strip {
 
     layout(animate = true) {
         const {area, gap, viewW} = this._measure();
+        const focused = this.focus?.column;
+        // The view changed its width (Super+B, a monitor change) and the
+        // columns their widths with it: the column in focus keeps its place
+        // in the view, see _placeKept.
+        const resized = this._keptViewW !== undefined && this._keptViewW !== viewW;
+        if (resized && !this._swipe && focused && !focused.pending)
+            this._placeKept(focused, viewW);
         // Widths may have changed (resize, sidebar toggle): keep the focused
         // column in view unless the view was placed by hand.
-        if (!this.freeScroll && !this._swipe && this.focus?.column && !this.focus.column.pending)
-            this._follow(this.focus.column, viewW);
+        if (!this.freeScroll && !this._swipe && focused && !focused.pending)
+            this._follow(focused, viewW);
         const scroll = this._resolveScroll(viewW);
+        if (!resized)
+            this._keepPlace(focused, scroll, viewW);
+        this._keptViewW = viewW;
         const pushed = this.push;
         const shift = this._shift = this._shiftFor(this.focus?.column, scroll, viewW);
         // The shift changed while the cards were shown over the fullscreen
