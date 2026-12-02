@@ -719,11 +719,18 @@ class Popup {
         const monitor = Main.layoutManager.primaryMonitor;
         if (this.isOpen || !monitor)
             return;
-        const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
-        if (!grab)
-            return;
-        this._grab = grab;
+        // Open before the grab. The grab sends the pile a leave event at
+        // once, and a pile that is not held spread by the grid closes on
+        // it and spreads again in grabbed(): every spread draws new random
+        // places for the files, so they moved at each click.
         this.isOpen = true;
+        const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
+        if (!grab) {
+            this.isOpen = false;
+            this._card.released();
+            return;
+        }
+        this._grab = grab;
         this._card.grabbed();
         this.rebuild();
 
