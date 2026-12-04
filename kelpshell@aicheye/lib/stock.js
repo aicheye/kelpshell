@@ -60,12 +60,12 @@ export class StockStyle {
         }
         // A switcher popup adds its list to itself in show(). The input
         // source switcher is one. The window switcher of lib/switcher.js is
-        // a SwitcherPopup too, and its list is a ShadowBin that draws its
-        // own material: an underlay for it lay at the top left of the stage.
+        // a SwitcherPopup too, and it draws its own material (ownMaterial):
+        // an underlay for it lay at the top left of the stage.
         this._injections.overrideMethod(SwitcherPopup.SwitcherPopup.prototype, 'show',
             original => function (...args) {
                 const shown = original.apply(this, args);
-                if (shown && !(this._switcherList instanceof ShadowBin))
+                if (shown && !this._switcherList.ownMaterial)
                     stock._underlay(this, this._switcherList);
                 return shown;
             });
