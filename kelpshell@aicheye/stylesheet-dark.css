@@ -1475,6 +1475,15 @@
 .kelp-menu.candidate-popup-content {
   border-radius: 14px;
 }
+/* The calendar and quick settings boxes are popup-menu-content too. They
+   keep the radius of their wrapper, or the border runs inside the
+   material's corners and the window shows between them. */
+.kelp-menu.datemenu-popover {
+  border-radius: 30px;
+}
+.kelp-menu.quick-settings {
+  border-radius: 36px;
+}
 /* The OSD is a pill in the shell. The material's corners are drawn one
    radius in size, so the radius is half its height and not 999px. Its
    distance from the monitor's lower edge moves from the box to the wrapper,
