@@ -1268,6 +1268,11 @@ class Preview {
             apart: 12,
         });
         this.actor.set_position(Math.round(x), Math.round(y));
+        // Under the cards: its shadow, 36 px wide, reaches over the cards 8 px
+        // to its left, and darkened them for as long as it was shown.
+        const cards = this._sidebar.actor;
+        if (cards?.get_parent() === this.actor.get_parent())
+            this.actor.get_parent().set_child_below_sibling(this.actor, cards);
         this.actor.show();
         this.actor.remove_all_transitions();
         this.actor.translation_x = this.actor.opacity === 0 ? -6 * s : this.actor.translation_x;
