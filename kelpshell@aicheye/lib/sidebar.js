@@ -2217,14 +2217,25 @@ class Minimap {
                 this._hidePreview();
                 this._menu.openFor(win, cell);
             } else {
+                // No preview of the clicked window until the pointer leaves
+                // its icon. The rows are built again after the focus moves,
+                // and the new icon under the pointer would show it again.
+                this._clickedWin = win;
+                this._hidePreview();
                 this._onCellClicked(win, cell);
             }
         });
         cell.connect('notify::hover', () => {
-            if (cell.hover)
+            if (cell.hover) {
                 this._queuePreview(win, cell);
-            else
+            } else {
+                // An icon taken away in a rebuild also ends its hover;
+                // only a pointer that moved off the window's icon counts.
+                const [px, py] = global.get_pointer();
+                if (cell.mapped && this.windowAt(px, py)?.win !== this._clickedWin)
+                    this._clickedWin = null;
                 this._hidePreview();
+            }
             this._holdDelete(win, cell, cell.hover);
         });
         // The rows are built again often, with the pointer on an icon.
@@ -2422,6 +2433,10 @@ class Minimap {
     _queuePreview(win, cell) {
         this._cancelPreviewTimer();
         if (this._dragging || this._destroyed)
+            return;
+        if (win !== this._clickedWin)
+            this._clickedWin = null;
+        if (this._clickedWin)
             return;
         const delay = this._preview.actor.visible
             ? 40 : this._sidebar.config.values.sidebar.previewDelay;
