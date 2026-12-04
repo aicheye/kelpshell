@@ -7,10 +7,10 @@
 // new selection slides the hand over in 120 ms, with no turn in depth: the
 // cards keep their order on the screen, so a fast run of Tab presses is
 // easy to follow. Under the fan a card holds the icon of every window in
-// the same order, the selected one marked, and the title of the selected
-// window. A card or an icon under the pointer lifts and gets clear, and a
-// click picks it. A card has the number of its workspace when that is
-// another one.
+// the same order, the selected one marked, and a card under that one the
+// title of the selected window. A card or an icon under the pointer lifts
+// and gets clear, and a click picks it. A card has the number of its
+// workspace when that is another one.
 //
 // The pictures are taken when the switcher opens. A live picture of a
 // window is the window drawn again at its full size, in each frame while
@@ -78,6 +78,9 @@ const RADIUS = 12;             // px, the corners of a card
 const EDGE = 2;
 const ICON_SIZE = 32;          // px, an icon under the fan
 const CAPTION_GAP = 22;        // px from the bottom of the front card to the card under it
+const CARD_GAP = 8;            // px between the card of the icons and the card of the title
+const TITLE_SHARE = 0.6;       // of the monitor's width: the widest the title's card gets
+const TITLE_APART = 32;        // px, see _titleWidth()
 
 function scaleFactor() {
     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -150,18 +153,16 @@ const SwitcherList = GObject.registerClass({
         this._height = Math.round(Math.min(FRONT_HEIGHT * s, monitor.height * FRONT_SHARE));
         this._monitorWidth = monitor.width;
 
-        // The icons of the windows and the title of the selected one, in a
-        // card under the fan.
-        this._iconRow = new St.BoxLayout({style_class: 'kelp-switcher-icons', x_align: Clutter.ActorAlign.CENTER});
-        this._caption = new St.Label({style_class: 'kelp-switcher-title', x_align: Clutter.ActorAlign.CENTER});
+        // Under the fan: a card with the icons of the windows, and under it
+        // a card with the title of the selected window, as wide as the
+        // title (see _titleWidth).
+        this._iconRow = new St.BoxLayout({style_class: 'kelp-card kelp-switcher-icons'});
+        this._iconBin = backdrop.wrap(this._iconRow, 'kelp-shadow-float');
+        this._caption = new St.Label({style_class: 'kelp-switcher-title', x_align: Clutter.ActorAlign.FILL});
         steadyLine(this._caption);
-        const under = new St.BoxLayout({
-            style_class: 'kelp-card kelp-switcher-caption',
-            orientation: Clutter.Orientation.VERTICAL,
-        });
-        under.add_child(this._iconRow);
-        under.add_child(this._caption);
-        this._captionBin = backdrop.wrap(under, 'kelp-shadow-float');
+        this._titleCard = new St.Bin({style_class: 'kelp-card kelp-switcher-title-card', child: this._caption});
+        this._titleBin = backdrop.wrap(this._titleCard, 'kelp-shadow-float');
+        this._titleBin.opacity = 0;
 
         const tracker = Shell.WindowTracker.get_default();
         for (const win of windows) {
@@ -173,7 +174,8 @@ const SwitcherList = GObject.registerClass({
             this._icons.push(icon);
             this._iconRow.add_child(icon);
         }
-        this.add_child(this._captionBin);
+        this.add_child(this._iconBin);
+        this.add_child(this._titleBin);
     }
 
     vfunc_get_preferred_width(_forHeight) {
@@ -183,7 +185,9 @@ const SwitcherList = GObject.registerClass({
 
     vfunc_get_preferred_height(_forWidth) {
         const s = scaleFactor();
-        const [, caption] = this._captionBin.get_preferred_height(-1);
+        const [, icons] = this._iconBin.get_preferred_height(-1);
+        const [, title] = this._titleBin.get_preferred_height(-1);
+        const caption = icons + CARD_GAP * s + title;
         // Room for the cards that hang lower.
         const height = Math.round(this._height * 1.2 + CAPTION_GAP * s + caption + 24 * s);
         return [height, height];
@@ -201,12 +205,16 @@ const SwitcherList = GObject.registerClass({
             const y = middleY - Math.round(card._height / 2);
             card.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + card._width, y2: y + card._height}));
         }
-        const [, cw] = this._captionBin.get_preferred_width(-1);
-        const capW = Math.min(cw, width * 0.8);
-        const [, ch] = this._captionBin.get_preferred_height(capW);
-        const cx = Math.round((width - capW) / 2);
-        const cy = Math.round(16 * s + this._height + CAPTION_GAP * s);
-        this._captionBin.allocate(new Clutter.ActorBox({x1: cx, y1: cy, x2: cx + capW, y2: cy + ch}));
+        const place = (bin, w, y) => {
+            const [, h] = bin.get_preferred_height(w);
+            const x = Math.round((width - w) / 2);
+            bin.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + w, y2: y + h}));
+            return y + h;
+        };
+        const [, iw] = this._iconBin.get_preferred_width(-1);
+        const top = Math.round(16 * s + this._height + CAPTION_GAP * s);
+        const below = place(this._iconBin, Math.min(iw, width), top);
+        place(this._titleBin, Math.round(this._titleShown ?? iw), below + CARD_GAP * s);
     }
 
     _buildCard(win, app, config, tiling, s) {
@@ -401,7 +409,8 @@ const SwitcherList = GObject.registerClass({
             .sort((p, q) => q.a - p.a);
         for (const {card} of order)
             this.set_child_above_sibling(card, null);
-        this.set_child_above_sibling(this._captionBin, null);
+        this.set_child_above_sibling(this._iconBin, null);
+        this.set_child_above_sibling(this._titleBin, null);
         this._cards.forEach((card, i) => {
             card._place = places[i];
             this._place(card, i, first ? 0 : FAN_MS);
@@ -413,6 +422,53 @@ const SwitcherList = GObject.registerClass({
                 icon.remove_style_pseudo_class('selected');
         });
         this._caption.text = this._cards[index]?._title ?? '';
+        this._setTitleWidth(first);
+    }
+
+    /**
+     * The width of the title's card: the title's own, at most TITLE_SHARE
+     * of the list. A width within TITLE_APART of the icons' card is made
+     * that width, or TITLE_APART more: the sides of the two cards line up
+     * or lie well apart, and never run a few px beside each other.
+     */
+    _titleWidth() {
+        const s = scaleFactor();
+        const node = this._titleCard.get_theme_node();
+        const [, text] = this._caption.get_preferred_width(-1);
+        const [, iw] = this._iconBin.get_preferred_width(-1);
+        const most = this._monitorWidth * TITLE_SHARE;
+        let w = Math.min(most, text + node.get_horizontal_padding() +
+            node.get_border_width(St.Side.LEFT) + node.get_border_width(St.Side.RIGHT));
+        const apart = TITLE_APART * s;
+        if (Math.abs(w - iw) < apart)
+            w = w <= iw ? iw : Math.min(most, iw + apart);
+        return Math.round(w);
+    }
+
+    /** The title's card eases to the width of the new title. */
+    _setTitleWidth(first) {
+        const to = this._titleWidth();
+        this._titleTween?.stop();
+        this._titleTween = null;
+        if (first || this._titleShown === undefined || !St.Settings.get().enable_animations) {
+            this._titleShown = to;
+            this._titleBin.opacity = 255;
+            this.queue_relayout();
+            return;
+        }
+        const from = this._titleShown;
+        const timeline = new Clutter.Timeline({actor: this, duration: FAN_MS});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        timeline.connect('new-frame', () => {
+            this._titleShown = from + (to - from) * timeline.get_progress();
+            this.queue_relayout();
+        });
+        timeline.connect('completed', () => {
+            this._titleShown = to;
+            this.queue_relayout();
+        });
+        this._titleTween = timeline;
+        timeline.start();
     }
 
     removeItem(index) {
