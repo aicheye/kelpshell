@@ -155,6 +155,18 @@ class KelpShotOnCard extends Clutter.Constraint {
     }
 });
 
+// On a card of the sidebar while the picker shows: the card is drawn in its
+// picture over the panel only. Drawn in both places it was drawn twice
+// where they overlap, with its outline brighter, and it went dark and
+// clear again while the panel faded in over it.
+const InPictureOnly = GObject.registerClass(
+class KelpShotInPictureOnly extends Clutter.Effect {
+    vfunc_paint(_node, paintContext, _flags) {
+        if (this.actor.is_in_clone_paint())
+            this.actor.continue_paint(paintContext);
+    }
+});
+
 /** A ring on `place` (an actor), which it follows. */
 function ringOn(config, place, shade, line = true) {
     const ring = new Ring(config, shade, line);
@@ -184,6 +196,7 @@ export class Shot {
         this._wins = new Map();  // the shell's entry for a window -> the window
         this._cell = null;       // the icon in the sidebar the pointer is on
         this._cards = new Map(); // a card of the sidebar -> its picture over the darkening
+        this._cardTickId = 0;
         this.sidebar = null;     // set by extension.js
     }
 
@@ -220,6 +233,13 @@ export class Shot {
             source: global.stage, coordinate: Clutter.BindCoordinate.ALL,
         }));
         ui.insert_child_below(this._picker, this._shadow);
+        // The pictures of the sidebar cards, over the panel and out of its
+        // fades, see _placeCards.
+        this._cardLayer = new Clutter.Actor({visible: false});
+        this._cardLayer.add_constraint(new Clutter.BindConstraint({
+            source: global.stage, coordinate: Clutter.BindCoordinate.ALL,
+        }));
+        ui.get_parent().insert_child_above(this._cardLayer, ui);
         this._holes = [0, 1].map(() => {
             const actor = new Indicator({style_class: 'screenshot-ui-area-selector'});
             actor.add_constraint(new Clutter.BindConstraint({
@@ -259,9 +279,21 @@ export class Shot {
             this);
         // A window that gets the focus from a key or a swipe is chosen.
         global.display.connectObject('notify::focus-window', () => {
+            if (!this._picker?.visible)
+                return;
             const win = global.display.focus_window;
-            const entry = this._picker?.visible && this._entries.find(e => e.win === win);
-            if (!entry || entry.widget.checked)
+            const entry = this._entries.find(e => e.win === win);
+            // A key to a monitor with no window takes the focus away: the
+            // chosen window keeps it, as something is chosen all the time.
+            if (!entry) {
+                const chosen = this._entries.find(e => e.widget.checked)?.win;
+                if (chosen && !chosen.minimized) {
+                    this._tiling?.setActiveMonitor(chosen.get_monitor());
+                    chosen.activate(global.get_current_time());
+                }
+                return;
+            }
+            if (entry.widget.checked)
                 return;
             this._fromFocus = true;
             try {
@@ -427,7 +459,9 @@ export class Shot {
         this._picker.destroy();
         this._picker = null;
         this._holes = [];
-        this._cards.clear();
+        this._dropCards();
+        this._cardLayer.destroy();
+        this._cardLayer = null;
         this.sidebar = null;
         this._backdrop.detach(ui._panel);
         ui._panel.disconnectObject(this);
@@ -638,7 +672,6 @@ export class Shot {
             this._places = places;
             this._repoint();
         }
-        this._placeCards();
         const chosen = this._holes[this._front].entry;
         const ring = this._chosenRing;
         // No ring on a fullscreen window, as it has none with the focus:
@@ -684,40 +717,66 @@ export class Shot {
      * rings: a window runs under the cards, and so does its ring. The
      * cards with the icons of the windows are clear, a window is chosen
      * there too. The others are as dark as what is around the window.
+     *
+     * The cards themselves are not drawn meanwhile (InPictureOnly), and the
+     * pictures are over the panel and not in it: they keep the card's own
+     * opacity through the fades of the panel and the picker, and the
+     * darkening of the others follows those fades. Before every frame
+     * while the picker is shown, also while it fades out.
      */
     _placeCards() {
         const clear = this.sidebar?.windowCards ?? [];
         const sources = [...clear, ...this.sidebar?.otherCards ?? []];
         for (const [source, card] of this._cards) {
-            if (!sources.includes(source)) {
-                this._cards.delete(source);
-                card.destroy();
-            }
+            if (!sources.includes(source))
+                this._dropCard(source, card);
         }
+        const ui = Main.screenshotUI;
+        const shade = SELECT_SHADE * (this._picker.opacity / 255) * (ui.visible ? ui.opacity / 255 : 0);
         for (const source of sources) {
             let card = this._cards.get(source);
             if (!card) {
                 card = new Clutter.Clone({source});
-                // A picture of the card with every colour at 1 - SELECT_SHADE
-                // of its strength is the card under a darkening of
-                // SELECT_SHADE, and is cut to the card's own outline.
+                // A picture of the card with every colour at 1 - shade of
+                // its strength is the card under a darkening of shade, and
+                // is cut to the card's own outline.
                 card._shade = new Clutter.BrightnessContrastEffect();
-                card._shade.set_brightness(-SELECT_SHADE);
                 card.add_effect(card._shade);
                 card.add_constraint(new OnCard(source));
+                card._hide = new InPictureOnly();
+                source.add_effect(card._hide);
                 this._cards.set(source, card);
-                this._picker.add_child(card);
-                source.connectObject('destroy', () => {
-                    if (this._cards.delete(source))
-                        card.destroy();
-                }, card);
+                this._cardLayer.add_child(card);
+                source.connectObject('destroy', () => this._dropCard(source, card), card);
             }
             card._shade.enabled = !clear.includes(source);
+            card._shade.set_brightness(-shade);
+            // A clone is drawn with its own opacity in place of the card's.
+            card.opacity = source.opacity;
             card.visible = source.mapped;
             // Laid out again in each frame, see OnCard.
             if (card.visible)
                 card.queue_relayout();
         }
+    }
+
+    _dropCard(source, card) {
+        if (!this._cards.delete(source))
+            return;
+        source.disconnectObject(card);
+        source.remove_effect(card._hide);
+        card.destroy();
+    }
+
+    /** The cards are drawn as cards again. */
+    _dropCards() {
+        if (this._cardTickId)
+            global.stage.disconnect(this._cardTickId);
+        this._cardTickId = 0;
+        for (const [source, card] of [...this._cards])
+            this._dropCard(source, card);
+        if (this._cardLayer)
+            this._cardLayer.visible = false;
     }
 
     /**
@@ -836,13 +895,19 @@ export class Shot {
             if (!animate || !picker.visible) {
                 picker.hide();
                 picker.opacity = 0;
+                this._dropCards();
                 return;
             }
             picker.ease({
                 opacity: 0,
                 duration: MOVE_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => picker.hide(),
+                onStopped: finished => {
+                    if (!finished)
+                        return;
+                    picker.hide();
+                    this._dropCards();
+                },
             });
             return;
         }
@@ -869,6 +934,10 @@ export class Shot {
         this._choose(false);
         if (!this._tickId)
             this._tickId = global.stage.connect('before-update', () => this._place());
+        this._cardLayer.show();
+        if (!this._cardTickId)
+            this._cardTickId = global.stage.connect('before-update', () => this._placeCards());
+        this._placeCards();
         picker.ease({
             opacity: 255,
             duration: animate ? MOVE_MS : 0,
