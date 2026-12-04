@@ -492,6 +492,10 @@ class KelpWindowSwitcher extends SwitcherPopup.SwitcherPopup {
         this._shade = new St.Widget({style_class: 'kelp-switcher-shade'});
         this.add_child(this._shade);
         this._switcherList = new SwitcherList(windows, owner, monitor);
+        // The list is drawn into one picture and that picture fades, so a
+        // fading card does not show the card under its thumbnail or the
+        // cards behind it.
+        this._switcherList.set_offscreen_redirect(Clutter.OffscreenRedirect.ALWAYS);
         for (const win of windows)
             win.connectObject('unmanaging', () => this._removeWindow(win), this);
     }
@@ -558,6 +562,12 @@ class KelpWindowSwitcher extends SwitcherPopup.SwitcherPopup {
             return Clutter.EVENT_PROPAGATE;
 
         return Clutter.EVENT_STOP;
+    }
+
+    // The base class highlights a clicked window before the popup fades,
+    // and the title would change during the fade. The fan stays as it is.
+    _itemActivatedHandler(n) {
+        this._selectedIndex = n;
     }
 
     _finish(timestamp) {
