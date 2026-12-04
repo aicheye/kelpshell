@@ -356,8 +356,12 @@ const SwitcherList = GObject.registerClass({
                 const scale = STEP_SCALE ** back;
                 const own = this._cards[i]._width / 2 * scale;
                 // Cards further back than SHOWN wait behind the last one.
+                // A card shows at least the share of its width that one of
+                // two cards of one size shows, 2 * OVERLAP: a thin column
+                // behind a full-width window was hidden by it all but a
+                // few px.
                 if (a <= SHOWN)
-                    x += (half + own) * OVERLAP;
+                    x += Math.max((half + own) * OVERLAP, half - own + 2 * own * OVERLAP);
                 half = own;
                 places[i] = {
                     x: side * x,
