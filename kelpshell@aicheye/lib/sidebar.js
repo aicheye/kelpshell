@@ -1254,8 +1254,10 @@ class Preview {
         const left = this._sidebar.rightEdge + 8 * s;
         const top = monitor.y + 8 * s;
         const bottom = monitor.y + monitor.height - 8 * s;
-        // Next to the icon, with no edge along an edge of a window behind
-        // (lib/apart.js).
+        // Next to the sidebar, with no edge along an edge of a window behind
+        // (lib/apart.js). The first window starts about 8 px right of the
+        // cards, so the 24 px of a banner would put the preview over 30 px
+        // from them; 12 px still keeps the two edges apart.
         const {x, y} = apartRect({
             x: left,
             y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
@@ -1263,6 +1265,7 @@ class Preview {
             height: natH,
         }, windowRects(this._sidebar.tiling, monitor.index), {
             xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
+            apart: 12,
         });
         this.actor.set_position(Math.round(x), Math.round(y));
         this.actor.show();

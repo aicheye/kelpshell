@@ -8,7 +8,7 @@
 
 import St from 'gi://St';
 
-const APART = 24;   // px, the least distance between two parallel edges
+const APART = 24;   // px, the least distance between two parallel edges by default
 
 /**
  * The rects of the windows shown on a monitor now, as they are drawn:
@@ -30,11 +30,11 @@ export function windowRects(tiling, monitor) {
 
 /**
  * The start of a span of `size` px, as near `start` as can be and within
- * [lo, hi], where neither end is within APART of one of `edges`. `start`
- * when there is no such place.
+ * [lo, hi], where neither end is within `apart` px of one of `edges`.
+ * `start` when there is no such place.
  */
-export function apartSpan(start, size, edges, lo, hi) {
-    const min = APART * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+export function apartSpan(start, size, edges, lo, hi, apart = APART) {
+    const min = apart * St.ThemeContext.get_for_stage(global.stage).scale_factor;
     const near = s => edges.some(e => Math.abs(s - e) < min || Math.abs(s + size - e) < min);
     if (!near(start))
         return start;
@@ -47,15 +47,16 @@ export function apartSpan(start, size, edges, lo, hi) {
 /**
  * A rect {x, y, width, height} moved as little as can be, x within
  * [xLo, xHi] and y within [yLo, yHi], so that its edges are apart from the
- * parallel edges of `rects` that lie across from them.
+ * parallel edges of `rects` that lie across from them, by at least `apart`
+ * px.
  */
-export function apartRect(rect, rects, {xLo, xHi, yLo, yHi}) {
+export function apartRect(rect, rects, {xLo, xHi, yLo, yHi, apart = APART}) {
     const across = (a, aSize, b, bSize) => a < b + bSize && b < a + aSize;
     const xEdges = rects.filter(r => across(rect.y, rect.height, r.y, r.height))
         .flatMap(r => [r.x, r.x + r.width]);
-    const x = apartSpan(rect.x, rect.width, xEdges, xLo, xHi);
+    const x = apartSpan(rect.x, rect.width, xEdges, xLo, xHi, apart);
     const yEdges = rects.filter(r => across(x, rect.width, r.x, r.width))
         .flatMap(r => [r.y, r.y + r.height]);
-    const y = apartSpan(rect.y, rect.height, yEdges, yLo, yHi);
+    const y = apartSpan(rect.y, rect.height, yEdges, yLo, yHi, apart);
     return {x, y, width: rect.width, height: rect.height};
 }
