@@ -81,7 +81,7 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 ### Window switcher
 
-`Alt+Tab` or `Super+Tab` shows a live thumbnail of every window on every workspace, most recently used first. ``Alt+` `` lists the windows of the focused app. `W` closes the selected window.
+`Alt+Tab` or `Super+Tab` fans out a live thumbnail of every window on every workspace like a hand of cards, most recently used first, with the selected window in front. ``Alt+` `` lists the windows of the focused app. `W` closes the selected window.
 
 <img src="docs/screenshots/switcher.png" width="640" alt="The window switcher with four thumbnails">
 

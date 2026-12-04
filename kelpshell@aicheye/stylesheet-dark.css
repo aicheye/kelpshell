@@ -1305,40 +1305,34 @@
 
 /* ---------- window switcher ---------- */
 
-.kelp-switcher {
-  padding: 10px;
-  border-radius: 20px;
-  spacing: 2px;
+.kelp-switcher-shade {
+  background-color: rgba(0, 0, 0, 0.32); /* light: rgba(0, 0, 0, 0.18) */
 }
-.kelp-switcher-row {
-  spacing: 4px;
+.kelp-switcher-shadow {
+  border-radius: 12px;
+  background-color: rgba(0, 0, 0, 0.02);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
 }
-/* 16px of the bottom padding is the lower half of the app icon. */
-.kelp-switcher-item {
-  border-radius: 14px;
-  padding: 8px 8px 24px 8px;
-}
-/* Border width is RING_WIDTH in lib/switcher.js. */
-.kelp-switcher-ring {
-  border: 2px solid transparent;
-  border-radius: 8px;
-  transition-duration: 80ms;
-}
-.kelp-switcher-item:selected .kelp-switcher-ring {
-  border-color: -st-accent-color;
+/* Over a card further back in the fan; lib/switcher.js sets the opacity.
+   Radius is RADIUS there. */
+.kelp-switcher-dim {
+  border-radius: 12px;
+  background-color: #000000; /* light: keep */
 }
 /* Shown only on a window that is on another workspace. */
 .kelp-switcher-ws {
-  margin: 5px;
-  padding: 1px 7px;
+  margin: 8px;
+  padding: 1px 8px;
   border-radius: 99px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   background-color: rgba(0, 0, 0, 0.60);
   color: #ffffff; /* light: keep */
 }
+/* The title of the selected window, in a card of its own under the fan. */
 .kelp-switcher-caption {
-  padding: 0 20px 4px 20px;
+  border-radius: 14px;
+  padding: 7px 16px;
   font-size: 13px;
   font-weight: 600;
   text-align: center;
