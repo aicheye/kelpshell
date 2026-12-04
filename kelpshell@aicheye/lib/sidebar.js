@@ -1248,20 +1248,24 @@ class Preview {
         this._title.set_width(Math.round(frame.width * k));
 
         const monitor = Main.layoutManager.primaryMonitor;
-        const [, ay] = anchor.get_transformed_position();
+        const [ax, ay] = anchor.get_transformed_position();
         const [, natW] = this.actor.get_preferred_width(-1);
         const [, natH] = this.actor.get_preferred_height(natW);
-        const left = this._sidebar.rightEdge + 8 * s;
+        // Just after the icon, over the card and across the left edge of
+        // the window next to the sidebar, with no edge along an edge of a
+        // card or a window (lib/apart.js).
+        const left = ax + anchor.width + 8 * s;
         const top = monitor.y + 8 * s;
         const bottom = monitor.y + monitor.height - 8 * s;
-        // Next to the icon, with no edge along an edge of a window behind
-        // (lib/apart.js).
         const {x, y} = apartRect({
             x: left,
             y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
             width: natW,
             height: natH,
-        }, windowRects(this._sidebar.tiling, monitor.index), {
+        }, [
+            ...windowRects(this._sidebar.tiling, monitor.index),
+            ...this._sidebar.cardRects(),
+        ], {
             xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
         });
         this.actor.set_position(Math.round(x), Math.round(y));
@@ -5456,6 +5460,17 @@ export class Sidebar {
         // The top of the card as it is drawn, inside the bin of its shadow.
         const [, y] = (card._child ?? card).get_transformed_position();
         return {x: this.rightEdge + 8 * scaleFactor(), y};
+    }
+
+    /** The cards as they are drawn, without their shadows: [{x, y, width, height}]. */
+    cardRects() {
+        const cards = [...this._cards.map(card => card.actor), ...this._minimap.monitors.get_children()];
+        return cards.filter(card => card.mapped).map(card => {
+            const shown = card._child ?? card;
+            const [x, y] = shown.get_transformed_position();
+            const [width, height] = shown.get_transformed_size();
+            return {x, y, width, height};
+        });
     }
 
     /** The cards with the icons of the windows, which the picker leaves clear. */
