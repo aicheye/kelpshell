@@ -272,12 +272,17 @@
   color: #ffffff;
 }
 /* The card of a secondary monitor has this mark where a workspace has its
-   number: 16px wide, in the middle of the first line of icons. */
+   number, in the middle of the first line of icons. Margin and width
+   together are the 16px of the number, so the window icons line up with
+   those of the workspaces. The 10px icon is 6px from the left of the
+   row's fill (2px padding, 2px margin, 2px around it) and 6px from the
+   first window icon (2px around it, 4px spacing). */
 .kelp-monitor-mark {
-  icon-size: 12px;
-  width: 16px;
+  icon-size: 10px;
+  width: 14px;
   height: 16px;
   margin-top: 7px;
+  margin-left: 2px;
   color: rgba(255, 255, 255, 0.36);
 }
 .kelp-ws:checked .kelp-monitor-mark {
