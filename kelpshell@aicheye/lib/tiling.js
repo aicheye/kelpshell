@@ -6409,12 +6409,20 @@ export class Tiling {
     }
 
     /**
+     * A swipe that a panel with a grab of its own passes on: the stage
+     * does not see the events of a grab (lib/shot.js, choosing a window).
+     */
+    swipeInModal(event) {
+        return this._onTouchpad(event, true);
+    }
+
+    /**
      * Three or more fingers moving sideways scroll the strip. The axis is
      * decided the way the shell decides it (16 units travelled, then the
      * larger of the two components), so a vertical swipe is left to the
      * shell's workspace gesture and the two never both act on one swipe.
      */
-    _onTouchpad(event) {
+    _onTouchpad(event, modal = false) {
         if (event.type() !== Clutter.EventType.TOUCHPAD_SWIPE)
             return Clutter.EVENT_PROPAGATE;
 
@@ -6426,7 +6434,7 @@ export class Tiling {
             this.setBetween('windows', null);
             if (this.config.values.gestures.swipeScroll &&
                 event.get_touchpad_gesture_finger_count() >= SWIPE_FINGERS &&
-                Main.actionMode === Shell.ActionMode.NORMAL)
+                (modal || Main.actionMode === Shell.ActionMode.NORMAL))
                 this._swipe = {dx: 0, dy: 0, strip: null, ignored: false};
             return Clutter.EVENT_PROPAGATE;
         }

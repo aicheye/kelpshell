@@ -44,6 +44,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {holdInPlace} from './castplace.js';
 import {ringColor} from './config.js';
 import {visibleRect} from './crop.js';
+import {eventMatches} from './keybindings.js';
 import {cornerPicture, piece} from './privacy.js';
 import {WindowRecorder} from './windowrec.js';
 
@@ -134,6 +135,38 @@ class KelpShotRing extends Clutter.Actor {
     }
 });
 
+// A picture of a card of the sidebar takes the card's place and size in
+// the layout of the frame it is drawn in. The sidebar is laid out before
+// the panel, so its cards have their places for this frame by then. A
+// place set before the layout is the one of the frame before, and a clone
+// stretches its card to its own size: the minimap, whose rows change
+// height after a click, was drawn stretched for some frames.
+const OnCard = GObject.registerClass(
+class KelpShotOnCard extends Clutter.Constraint {
+    _init(source) {
+        super._init();
+        this._source = source;
+    }
+
+    vfunc_update_allocation(_actor, box) {
+        const [x, y] = this._source.get_transformed_position();
+        const [width, height] = this._source.get_transformed_size();
+        box.init_rect(x, y, width, height);
+    }
+});
+
+// On a card of the sidebar while the picker shows: the card is drawn in its
+// picture over the panel only. Drawn in both places it was drawn twice
+// where they overlap, with its outline brighter, and it went dark and
+// clear again while the panel faded in over it.
+const InPictureOnly = GObject.registerClass(
+class KelpShotInPictureOnly extends Clutter.Effect {
+    vfunc_paint(_node, paintContext, _flags) {
+        if (this.actor.is_in_clone_paint())
+            this.actor.continue_paint(paintContext);
+    }
+});
+
 /** A ring on `place` (an actor), which it follows. */
 function ringOn(config, place, shade, line = true) {
     const ring = new Ring(config, shade, line);
@@ -163,6 +196,7 @@ export class Shot {
         this._wins = new Map();  // the shell's entry for a window -> the window
         this._cell = null;       // the icon in the sidebar the pointer is on
         this._cards = new Map(); // a card of the sidebar -> its picture over the darkening
+        this._cardTickId = 0;
         this.sidebar = null;     // set by extension.js
     }
 
@@ -199,6 +233,13 @@ export class Shot {
             source: global.stage, coordinate: Clutter.BindCoordinate.ALL,
         }));
         ui.insert_child_below(this._picker, this._shadow);
+        // The pictures of the sidebar cards, over the panel and out of its
+        // fades, see _placeCards.
+        this._cardLayer = new Clutter.Actor({visible: false});
+        this._cardLayer.add_constraint(new Clutter.BindConstraint({
+            source: global.stage, coordinate: Clutter.BindCoordinate.ALL,
+        }));
+        ui.get_parent().insert_child_above(this._cardLayer, ui);
         this._holes = [0, 1].map(() => {
             const actor = new Indicator({style_class: 'screenshot-ui-area-selector'});
             actor.add_constraint(new Clutter.BindConstraint({
@@ -226,7 +267,41 @@ export class Shot {
                 // For the next time the panel opens.
                 ui._stageScreenshotContainer.opacity = 255;
             },
-            'key-press-event', (_a, event) => this._key(event), this);
+            // Before the panel's buttons, which take the arrows to move the
+            // key focus between them.
+            'captured-event::key', (_a, event) =>
+                event.type() === Clutter.EventType.KEY_PRESS
+                    ? this._key(event) : Clutter.EVENT_PROPAGATE,
+            // The swipes that scroll the strip. The panel's grab keeps them
+            // from the stage, where lib/tiling.js takes them otherwise.
+            'event::touchpad', (_a, event) => this._picker?.visible && this._tiling
+                ? this._tiling.swipeInModal(event) : Clutter.EVENT_PROPAGATE,
+            this);
+        // A window that gets the focus from a key or a swipe is chosen.
+        global.display.connectObject('notify::focus-window', () => {
+            if (!this._picker?.visible)
+                return;
+            const win = global.display.focus_window;
+            const entry = this._entries.find(e => e.win === win);
+            // A key to a monitor with no window takes the focus away: the
+            // chosen window keeps it, as something is chosen all the time.
+            if (!entry) {
+                const chosen = this._entries.find(e => e.widget.checked)?.win;
+                if (chosen && !chosen.minimized) {
+                    this._tiling?.setActiveMonitor(chosen.get_monitor());
+                    chosen.activate(global.get_current_time());
+                }
+                return;
+            }
+            if (entry.widget.checked)
+                return;
+            this._fromFocus = true;
+            try {
+                entry.widget.checked = true;
+            } finally {
+                this._fromFocus = false;
+            }
+        }, this);
 
         this.sync();
 
@@ -370,6 +445,7 @@ export class Shot {
         this._recorder = null;
         this._releaseWindow();
         ui.disconnectObject(this);
+        global.display.disconnectObject(this);
         for (const widget of this._windows())
             widget.disconnectObject(this);
         this._showWindows(false, false);
@@ -383,7 +459,9 @@ export class Shot {
         this._picker.destroy();
         this._picker = null;
         this._holes = [];
-        this._cards.clear();
+        this._dropCards();
+        this._cardLayer.destroy();
+        this._cardLayer = null;
         this.sidebar = null;
         this._backdrop.detach(ui._panel);
         ui._panel.disconnectObject(this);
@@ -570,7 +648,8 @@ export class Shot {
             front.actor.opacity = 255;
             back.entry = null;
         }
-        if (entry && animate)
+        // The keys and swipes of the strip have placed the view already.
+        if (entry && animate && !this._fromFocus)
             this._tiling?.focusInMiddle(entry.win);
         this._place();
     }
@@ -593,7 +672,6 @@ export class Shot {
             this._places = places;
             this._repoint();
         }
-        this._placeCards();
         const chosen = this._holes[this._front].entry;
         const ring = this._chosenRing;
         // No ring on a fullscreen window, as it has none with the focus:
@@ -639,46 +717,92 @@ export class Shot {
      * rings: a window runs under the cards, and so does its ring. The
      * cards with the icons of the windows are clear, a window is chosen
      * there too. The others are as dark as what is around the window.
+     *
+     * The cards themselves are not drawn meanwhile (InPictureOnly), and the
+     * pictures are over the panel and not in it: they keep the card's own
+     * opacity through the fades of the panel and the picker, and the
+     * darkening of the others follows those fades. Before every frame
+     * while the picker is shown, also while it fades out.
      */
     _placeCards() {
         const clear = this.sidebar?.windowCards ?? [];
         const sources = [...clear, ...this.sidebar?.otherCards ?? []];
         for (const [source, card] of this._cards) {
-            if (!sources.includes(source)) {
-                this._cards.delete(source);
-                card.destroy();
-            }
+            if (!sources.includes(source))
+                this._dropCard(source, card);
         }
+        const ui = Main.screenshotUI;
+        const shade = SELECT_SHADE * (this._picker.opacity / 255) * (ui.visible ? ui.opacity / 255 : 0);
         for (const source of sources) {
             let card = this._cards.get(source);
             if (!card) {
                 card = new Clutter.Clone({source});
-                // A picture of the card with every colour at 1 - SELECT_SHADE
-                // of its strength is the card under a darkening of
-                // SELECT_SHADE, and is cut to the card's own outline.
+                // A picture of the card with every colour at 1 - shade of
+                // its strength is the card under a darkening of shade, and
+                // is cut to the card's own outline.
                 card._shade = new Clutter.BrightnessContrastEffect();
-                card._shade.set_brightness(-SELECT_SHADE);
                 card.add_effect(card._shade);
+                card.add_constraint(new OnCard(source));
+                card._hide = new InPictureOnly();
+                source.add_effect(card._hide);
                 this._cards.set(source, card);
-                this._picker.add_child(card);
-                source.connectObject('destroy', () => {
-                    if (this._cards.delete(source))
-                        card.destroy();
-                }, card);
+                this._cardLayer.add_child(card);
+                source.connectObject('destroy', () => this._dropCard(source, card), card);
             }
             card._shade.enabled = !clear.includes(source);
+            card._shade.set_brightness(-shade);
+            // A clone is drawn with its own opacity in place of the card's.
+            card.opacity = source.opacity;
             card.visible = source.mapped;
-            if (!card.visible)
-                continue;
-            card.set_position(...source.get_transformed_position());
-            card.set_size(...source.get_transformed_size());
+            // Laid out again in each frame, see OnCard.
+            if (card.visible)
+                card.queue_relayout();
         }
     }
 
-    /** Left, up: the window before the chosen one. Right, down, Tab: the next. */
+    _dropCard(source, card) {
+        if (!this._cards.delete(source))
+            return;
+        source.disconnectObject(card);
+        source.remove_effect(card._hide);
+        card.destroy();
+    }
+
+    /** The cards are drawn as cards again. */
+    _dropCards() {
+        if (this._cardTickId)
+            global.stage.disconnect(this._cardTickId);
+        this._cardTickId = 0;
+        for (const [source, card] of [...this._cards])
+            this._dropCard(source, card);
+        if (this._cardLayer)
+            this._cardLayer.visible = false;
+    }
+
+    /**
+     * The focus keys of the config move the focus as they do on the
+     * strip, and the window with the focus is chosen. Up and down stay in
+     * the column: the panel lists the windows of this workspace.
+     * Left, up: the window before the chosen one. Right, down, Tab: the next.
+     */
     _key(event) {
         if (!this._picker?.visible || this._entries.length === 0)
             return Clutter.EVENT_PROPAGATE;
+        const t = this._tiling;
+        const actions = t ? {
+            'focus-left': () => t.focusColumn(-1),
+            'focus-right': () => t.focusColumn(1),
+            'focus-up': () => this._focusRow(-1),
+            'focus-down': () => this._focusRow(1),
+            'focus-first': () => t.focusEdge(false),
+            'focus-last': () => t.focusEdge(true),
+        } : {};
+        for (const [name, run] of Object.entries(actions)) {
+            if (eventMatches(this._config, name, event)) {
+                run();
+                return Clutter.EVENT_STOP;
+            }
+        }
         const step = {
             [Clutter.KEY_Left]: -1, [Clutter.KEY_Up]: -1, [Clutter.KEY_ISO_Left_Tab]: -1,
             [Clutter.KEY_Right]: 1, [Clutter.KEY_Down]: 1, [Clutter.KEY_Tab]: 1,
@@ -698,6 +822,14 @@ export class Shot {
         order[(Math.max(now, 0) + (now < 0 ? 0 : step) + order.length) % order.length]
             .widget.checked = true;
         return Clutter.EVENT_STOP;
+    }
+
+    /** focus-up and focus-down inside the column of the focused window. */
+    _focusRow(delta) {
+        const col = this._tiling.focusTile?.column;
+        const row = col ? col.tiles.indexOf(this._tiling.focusTile) + delta : -1;
+        if (col && row >= 0 && row < col.tiles.length)
+            this._tiling.focusRow(delta);
     }
 
     /**
@@ -763,13 +895,19 @@ export class Shot {
             if (!animate || !picker.visible) {
                 picker.hide();
                 picker.opacity = 0;
+                this._dropCards();
                 return;
             }
             picker.ease({
                 opacity: 0,
                 duration: MOVE_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => picker.hide(),
+                onStopped: finished => {
+                    if (!finished)
+                        return;
+                    picker.hide();
+                    this._dropCards();
+                },
             });
             return;
         }
@@ -796,6 +934,10 @@ export class Shot {
         this._choose(false);
         if (!this._tickId)
             this._tickId = global.stage.connect('before-update', () => this._place());
+        this._cardLayer.show();
+        if (!this._cardTickId)
+            this._cardTickId = global.stage.connect('before-update', () => this._placeCards());
+        this._placeCards();
         picker.ease({
             opacity: 255,
             duration: animate ? MOVE_MS : 0,
