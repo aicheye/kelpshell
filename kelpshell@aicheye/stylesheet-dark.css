@@ -1311,7 +1311,7 @@
 .kelp-switcher-shadow {
   border-radius: 12px;
   background-color: rgba(0, 0, 0, 0.02);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5); /* light: 0 12px 30px rgba(0, 0, 0, 0.26) */
 }
 /* Over a card further back in the fan; lib/switcher.js sets the opacity.
    Radius is RADIUS there. */
