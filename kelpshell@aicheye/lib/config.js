@@ -93,7 +93,7 @@ export const DEFAULTS = {
         paste: true,          // paste the chosen entry into the focused window; false: only copy it
     },
     notifications: {
-        bannerPosition: 'right',   // 'left' | 'center' | 'right'
+        bannerPosition: 'sidebar', // 'sidebar' | 'left' | 'center' | 'right'
     },
     powerSaver: {
         liveBlur: false,      // in the power saver profile the cards keep blurring the windows under them (theme.liveBlur)

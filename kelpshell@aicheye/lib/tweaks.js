@@ -13,7 +13,9 @@ import St from 'gi://St';
 
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import {apartRect, windowRects} from './apart.js';
 import {ShadowBin} from './backdrop.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
@@ -25,6 +27,10 @@ const STARTUP_MS = 500;
 
 // px between the edges of a tiled window and the edges of a banner over it.
 const BANNER_INSET = 12;
+// px a banner by the sidebar's notification card slides in and out by.
+const BANNER_SLIDE = 16;
+// ms a banner by the card takes to follow the card to where it has settled.
+const BANNER_SETTLE_MS = 120;
 
 // Touchpad units of a three-finger swipe that slide the workspaces by one.
 // The shell's own length is 300 (TOUCHPAD_BASE_HEIGHT in swipeTracker.js).
@@ -143,10 +149,12 @@ export class Tweaks {
             this._bannerHoldId = global.compositor.get_laters().add(
                 Meta.LaterType.BEFORE_REDRAW, () => {
                     this._bannerHoldId = 0;
-                    holdTransitions(bannerBin, ['opacity', 'y', 'scale-x', 'scale-y']);
+                    holdTransitions(bannerBin, ['opacity', 'y', 'scale-x', 'scale-y', 'translation-x']);
                     return GLib.SOURCE_REMOVE;
                 });
         }, this);
+
+        this._bannerByCard(true);
 
         this._styleMenus(true);
         this._clipStacks(true);
@@ -576,11 +584,185 @@ export class Tweaks {
             track(group);
     }
 
+    /**
+     * A banner comes in next to the notification card of the sidebar,
+     * with its top level with the card's top, and slides out of the
+     * sidebar and back into it. Elsewhere it comes down from the top of
+     * the screen, as the shell has it, at the place bannerPosition names:
+     * when the config says so, or when the card is not shown.
+     *
+     * The banner is held at its place by the translation of the shell's
+     * bin. The shell moves the bin's y, so its two ways of showing and
+     * hiding the banner are replaced here while the banner is by the card.
+     */
+    _bannerByCard(on) {
+        const tray = Main.messageTray;
+        if (!on) {
+            if (this._bannerPaintId)
+                global.stage.disconnect(this._bannerPaintId);
+            this._bannerPaintId = 0;
+            for (const [name, own] of Object.entries(this._trayOwn ?? {})) {
+                if (tray[name] === own)
+                    delete tray[name];
+            }
+            this._trayOwn = null;
+            this._bannerHome(tray);
+            return;
+        }
+        const show = tray._updateShowingNotification;
+        const hide = tray._hideNotification;
+        this._trayOwn = {
+            _updateShowingNotification: () => {
+                const place = this._bannerPlace(tray);
+                if (place?.pending) {
+                    // Once the card has been laid out and drawn. The tray
+                    // takes the banner as on its way in meanwhile.
+                    tray._notificationState = MessageTray.State.SHOWING;
+                    if (!this._bannerPaintId) {
+                        this._bannerPaintId = global.stage.connect('after-paint', () => {
+                            global.stage.disconnect(this._bannerPaintId);
+                            this._bannerPaintId = 0;
+                            if (tray._notification &&
+                                tray._notificationState === MessageTray.State.SHOWING)
+                                tray._updateShowingNotification();
+                        });
+                    }
+                    return undefined;
+                }
+                if (!place) {
+                    this._bannerHome(tray);
+                    return show.call(tray);
+                }
+                return this._showBanner(tray, place);
+            },
+            _hideNotification: animate => this._bannerNear
+                ? this._hideBanner(tray, animate) : hide.call(tray, animate),
+        };
+        Object.assign(tray, this._trayOwn);
+    }
+
+    /** The bin of the banners at the place the shell gives it. */
+    _bannerHome(tray) {
+        const bin = tray._bannerBin;
+        if (!bin || !this._bannerNear)
+            return;
+        this._bannerNear = false;
+        bin.translation_x = bin.translation_y = 0;
+        tray.bannerAlignment =
+            BANNER_ALIGN[this._config.values.notifications.bannerPosition] ?? Clutter.ActorAlign.END;
+    }
+
+    /**
+     * The translation of the bin that puts the banner by the card, apart
+     * from the edges of the windows behind it (lib/apart.js), or null.
+     */
+    _bannerPlace(tray) {
+        const bin = tray._bannerBin;
+        const banner = tray._banner;
+        if (this._config.values.notifications.bannerPosition !== 'sidebar' || !bin || !banner)
+            return null;
+        const anchor = this.sidebar?.bannerAnchor();
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!anchor || !monitor)
+            return null;
+        if (anchor.pending)
+            return anchor;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        // The banner lies in the bin at this margin from its corner, see
+        // the banner's style in enable().
+        const margin = (this._config.values.layout.gap + BANNER_INSET) * s;
+        const [, width] = banner.get_preferred_width(-1);
+        const [, height] = banner.get_preferred_height(width);
+        const gap = this._config.values.layout.gap * s;
+        const bottom = monitor.y + monitor.height - gap;
+        const rect = apartRect({
+            x: anchor.x,
+            y: Math.max(monitor.y + gap, Math.min(anchor.y, bottom - height)),
+            width,
+            height,
+        }, windowRects(this.tiling, monitor.index), {
+            xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
+            yLo: monitor.y + gap, yHi: bottom,
+        });
+        // The bin's corner is that of the tray, which has the work area.
+        const [trayX, trayY] = tray.get_transformed_position();
+        return {x: Math.round(rect.x - trayX - margin), y: Math.round(rect.y - trayY - margin)};
+    }
+
+    /** _updateShowingNotification of the shell, with the banner by the card. */
+    _showBanner(tray, place) {
+        const bin = tray._bannerBin;
+        const notification = tray._notification;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        notification.acknowledged = true;
+        notification.playSound();
+        if (notification.urgency === MessageTray.Urgency.CRITICAL ||
+            notification.source.policy.forceExpanded)
+            tray._expandBanner(true);
+        tray._notificationState = MessageTray.State.SHOWING;
+        bin.remove_all_transitions();
+        bin.set_x_align(Clutter.ActorAlign.START);
+        bin.y = 0;
+        bin.scale_x = bin.scale_y = 1;
+        bin.translation_y = place.y;
+        // A new banner comes out of the sidebar. One that is shown already
+        // moves to the place of its new size.
+        if (!this._bannerNear || bin.opacity === 0)
+            bin.translation_x = place.x - BANNER_SLIDE * s;
+        this._bannerNear = true;
+        bin.ease({
+            opacity: 255,
+            translation_x: place.x,
+            duration: MessageTray.ANIMATION_TIME,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onComplete: () => {
+                tray._notificationState = MessageTray.State.SHOWN;
+                tray._showNotificationCompleted();
+                tray._updateState();
+                // The card may have been on its way to its place.
+                const now = this._bannerPlace(tray);
+                if (now && !now.pending && this._bannerNear &&
+                    (now.x !== bin.translation_x || now.y !== bin.translation_y)) {
+                    bin.ease({
+                        translation_x: now.x,
+                        translation_y: now.y,
+                        duration: BANNER_SETTLE_MS,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    });
+                }
+            },
+        });
+    }
+
+    /** _hideNotification of the shell, with the banner going into the sidebar. */
+    _hideBanner(tray, animate) {
+        const bin = tray._bannerBin;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        tray._notificationFocusGrabber.ungrabFocus();
+        tray._banner.disconnectObject(tray);
+        tray._resetNotificationLeftTimeout();
+        bin.remove_all_transitions();
+        tray._notificationState = MessageTray.State.HIDING;
+        bin.ease({
+            opacity: 0,
+            translation_x: bin.translation_x - BANNER_SLIDE * s,
+            duration: animate ? MessageTray.ANIMATION_TIME : 0,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: () => {
+                tray._notificationState = MessageTray.State.HIDDEN;
+                tray._hideNotificationCompleted();
+                tray._updateState();
+            },
+        });
+    }
+
     /** Apply the parts that depend on the config. */
     apply() {
         const v = this._config.values;
-        Main.messageTray.bannerAlignment =
-            BANNER_ALIGN[v.notifications.bannerPosition] ?? Clutter.ActorAlign.END;
+        if (!this._bannerNear) {
+            Main.messageTray.bannerAlignment =
+                BANNER_ALIGN[v.notifications.bannerPosition] ?? Clutter.ActorAlign.END;
+        }
         this._setWorkspaceLayout(v.layout.verticalWorkspaces);
         if (!!v.launcher.hotCorner !== this._hotCorner)
             this._applySettings();
@@ -645,6 +827,7 @@ export class Tweaks {
         this._unhookHotCorners();
         this._restoreOverview();
         this._overrides.restore();
+        this._bannerByCard(false);
         Main.messageTray._bannerBin?.disconnectObject(this);
         if (this._bannerHoldId)
             global.compositor.get_laters().remove(this._bannerHoldId);

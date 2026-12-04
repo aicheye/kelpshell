@@ -112,7 +112,7 @@
   },
 
   "notifications": {
-    "bannerPosition": "right"   // "left", "center" or "right"
+    "bannerPosition": "sidebar"   // next to the notification card, or "left", "center" or "right" at the top
   },
 
   "privacy": {
