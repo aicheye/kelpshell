@@ -1334,15 +1334,16 @@
   background-color: rgba(0, 0, 0, 0.60);
   color: #ffffff; /* light: keep */
 }
-/* The icons of the windows and the title of the selected one, in a card
-   under the fan. */
-.kelp-switcher-caption {
-  border-radius: 18px;
-  padding: 8px 8px 6px 8px;
-  spacing: 4px;
-}
+/* Under the fan: a card with the icons of the windows, and under it a card
+   with the title of the selected window. */
 .kelp-switcher-icons {
+  border-radius: 18px;
+  padding: 6px;
   spacing: 2px;
+}
+.kelp-switcher-title-card {
+  border-radius: 14px;
+  padding: 6px 14px;
 }
 /* Icon size is ICON_SIZE in lib/switcher.js. */
 .kelp-switcher-icon {
@@ -1357,7 +1358,6 @@
   background-color: st-transparentize(-st-accent-color, 0.55);
 }
 .kelp-switcher-title {
-  padding: 0 12px 2px 12px;
   font-size: 13px;
   font-weight: 600;
   text-align: center;
