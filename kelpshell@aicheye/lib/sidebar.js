@@ -2718,13 +2718,11 @@ class MediaCard {
         this.slot = new CardSlot(this.actor, true);
 
         // Collapsed, the title, artist and position are shown next to the
-        // card while the pointer is on it, after the delay of the window
-        // preview.
+        // card while the pointer is on the cover, after the delay of the
+        // window preview.
         this._details = new MediaDetails(sidebar);
         this._detailsId = 0;
-        surface.reactive = true;
-        surface.track_hover = true;
-        surface.connect('notify::hover', () => this._syncDetails(surface));
+        this._head.connect('notify::hover', () => this._syncDetails(this._head));
 
         this._source = new Mpris.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
@@ -2757,8 +2755,9 @@ class MediaCard {
             this._hideDetails();
     }
 
-    _syncDetails(surface) {
-        if (!surface.hover || !this._collapsed || !this._player) {
+    /** cover: the button of the cover, which the details are shown beside. */
+    _syncDetails(cover) {
+        if (!cover.hover || !this._collapsed || !this._player) {
             this._hideDetails();
             return;
         }
@@ -2767,8 +2766,8 @@ class MediaCard {
         this._detailsId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             this._sidebar.config.values.sidebar.previewDelay, () => {
                 this._detailsId = 0;
-                if (surface.mapped && surface.hover && this._collapsed && this._player) {
-                    this._details.show(this.actor);
+                if (cover.mapped && cover.hover && this._collapsed && this._player) {
+                    this._details.show(cover);
                     this._readPosition();
                 }
                 return GLib.SOURCE_REMOVE;
