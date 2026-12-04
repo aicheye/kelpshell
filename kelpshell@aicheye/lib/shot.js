@@ -44,6 +44,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {holdInPlace} from './castplace.js';
 import {ringColor} from './config.js';
 import {visibleRect} from './crop.js';
+import {eventMatches} from './keybindings.js';
 import {cornerPicture, piece} from './privacy.js';
 import {WindowRecorder} from './windowrec.js';
 
@@ -131,6 +132,26 @@ class KelpShotRing extends Clutter.Actor {
         place(this._corners[1], w - n[1], 0, n[1], n[1]);
         place(this._corners[2], 0, h - n[2], n[2], n[2]);
         place(this._corners[3], w - n[3], h - n[3], n[3], n[3]);
+    }
+});
+
+// A picture of a card of the sidebar takes the card's place and size in
+// the layout of the frame it is drawn in. The sidebar is laid out before
+// the panel, so its cards have their places for this frame by then. A
+// place set before the layout is the one of the frame before, and a clone
+// stretches its card to its own size: the minimap, whose rows change
+// height after a click, was drawn stretched for some frames.
+const OnCard = GObject.registerClass(
+class KelpShotOnCard extends Clutter.Constraint {
+    _init(source) {
+        super._init();
+        this._source = source;
+    }
+
+    vfunc_update_allocation(_actor, box) {
+        const [x, y] = this._source.get_transformed_position();
+        const [width, height] = this._source.get_transformed_size();
+        box.init_rect(x, y, width, height);
     }
 });
 
@@ -226,7 +247,29 @@ export class Shot {
                 // For the next time the panel opens.
                 ui._stageScreenshotContainer.opacity = 255;
             },
-            'key-press-event', (_a, event) => this._key(event), this);
+            // Before the panel's buttons, which take the arrows to move the
+            // key focus between them.
+            'captured-event::key', (_a, event) =>
+                event.type() === Clutter.EventType.KEY_PRESS
+                    ? this._key(event) : Clutter.EVENT_PROPAGATE,
+            // The swipes that scroll the strip. The panel's grab keeps them
+            // from the stage, where lib/tiling.js takes them otherwise.
+            'event::touchpad', (_a, event) => this._picker?.visible && this._tiling
+                ? this._tiling.swipeInModal(event) : Clutter.EVENT_PROPAGATE,
+            this);
+        // A window that gets the focus from a key or a swipe is chosen.
+        global.display.connectObject('notify::focus-window', () => {
+            const win = global.display.focus_window;
+            const entry = this._picker?.visible && this._entries.find(e => e.win === win);
+            if (!entry || entry.widget.checked)
+                return;
+            this._fromFocus = true;
+            try {
+                entry.widget.checked = true;
+            } finally {
+                this._fromFocus = false;
+            }
+        }, this);
 
         this.sync();
 
@@ -370,6 +413,7 @@ export class Shot {
         this._recorder = null;
         this._releaseWindow();
         ui.disconnectObject(this);
+        global.display.disconnectObject(this);
         for (const widget of this._windows())
             widget.disconnectObject(this);
         this._showWindows(false, false);
@@ -570,7 +614,8 @@ export class Shot {
             front.actor.opacity = 255;
             back.entry = null;
         }
-        if (entry && animate)
+        // The keys and swipes of the strip have placed the view already.
+        if (entry && animate && !this._fromFocus)
             this._tiling?.focusInMiddle(entry.win);
         this._place();
     }
@@ -659,6 +704,7 @@ export class Shot {
                 card._shade = new Clutter.BrightnessContrastEffect();
                 card._shade.set_brightness(-SELECT_SHADE);
                 card.add_effect(card._shade);
+                card.add_constraint(new OnCard(source));
                 this._cards.set(source, card);
                 this._picker.add_child(card);
                 source.connectObject('destroy', () => {
@@ -668,17 +714,36 @@ export class Shot {
             }
             card._shade.enabled = !clear.includes(source);
             card.visible = source.mapped;
-            if (!card.visible)
-                continue;
-            card.set_position(...source.get_transformed_position());
-            card.set_size(...source.get_transformed_size());
+            // Laid out again in each frame, see OnCard.
+            if (card.visible)
+                card.queue_relayout();
         }
     }
 
-    /** Left, up: the window before the chosen one. Right, down, Tab: the next. */
+    /**
+     * The focus keys of the config move the focus as they do on the
+     * strip, and the window with the focus is chosen. Up and down stay in
+     * the column: the panel lists the windows of this workspace.
+     * Left, up: the window before the chosen one. Right, down, Tab: the next.
+     */
     _key(event) {
         if (!this._picker?.visible || this._entries.length === 0)
             return Clutter.EVENT_PROPAGATE;
+        const t = this._tiling;
+        const actions = t ? {
+            'focus-left': () => t.focusColumn(-1),
+            'focus-right': () => t.focusColumn(1),
+            'focus-up': () => this._focusRow(-1),
+            'focus-down': () => this._focusRow(1),
+            'focus-first': () => t.focusEdge(false),
+            'focus-last': () => t.focusEdge(true),
+        } : {};
+        for (const [name, run] of Object.entries(actions)) {
+            if (eventMatches(this._config, name, event)) {
+                run();
+                return Clutter.EVENT_STOP;
+            }
+        }
         const step = {
             [Clutter.KEY_Left]: -1, [Clutter.KEY_Up]: -1, [Clutter.KEY_ISO_Left_Tab]: -1,
             [Clutter.KEY_Right]: 1, [Clutter.KEY_Down]: 1, [Clutter.KEY_Tab]: 1,
@@ -698,6 +763,14 @@ export class Shot {
         order[(Math.max(now, 0) + (now < 0 ? 0 : step) + order.length) % order.length]
             .widget.checked = true;
         return Clutter.EVENT_STOP;
+    }
+
+    /** focus-up and focus-down inside the column of the focused window. */
+    _focusRow(delta) {
+        const col = this._tiling.focusTile?.column;
+        const row = col ? col.tiles.indexOf(this._tiling.focusTile) + delta : -1;
+        if (col && row >= 0 && row < col.tiles.length)
+            this._tiling.focusRow(delta);
     }
 
     /**

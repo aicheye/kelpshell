@@ -8,6 +8,7 @@
 // ~/.local/state/kelpshell/keybindings.json, so a crash cannot lose them: the
 // next enable restores from that file first.
 
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -47,6 +48,39 @@ export function normalizeAccel(accel) {
     if (!key)
         return '';
     return [...new Set(mods)].sort().concat(key).join('+');
+}
+
+/**
+ * Whether a key press is one of the accelerators of `name` in the config.
+ * For a panel with a grab of its own, which Mutter's grabs do not reach.
+ */
+export function eventMatches(config, name, event) {
+    const accels = config.values.keybindings?.[name];
+    if (!Array.isArray(accels))
+        return false;
+    const state = event.get_state();
+    const M = Clutter.ModifierType;
+    const mods = [];
+    if (state & (M.SUPER_MASK | M.MOD4_MASK))
+        mods.push('super');
+    if (state & M.CONTROL_MASK)
+        mods.push('ctrl');
+    if (state & M.SHIFT_MASK)
+        mods.push('shift');
+    if (state & M.MOD1_MASK)
+        mods.push('alt');
+    const held = mods.sort().join('+');
+    const symbol = event.get_key_symbol();
+    return accels.some(accel => {
+        const parts = normalizeAccel(accel).split('+');
+        const key = String(accel).replace(/<[^>]+>/g, '').trim();
+        if (parts.slice(0, -1).join('+') !== held || !key)
+            return false;
+        // Clutter has KEY_a and KEY_A, KEY_Left, KEY_bracketleft.
+        const variants = [key, key.toLowerCase(), key.toUpperCase(),
+            key[0].toUpperCase() + key.slice(1).toLowerCase()];
+        return variants.some(v => Clutter[`KEY_${v}`] === symbol);
+    });
 }
 
 export class Keybindings {
