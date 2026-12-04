@@ -25,6 +25,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
+import {apartRect, windowRects} from './apart.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -1248,10 +1249,21 @@ class Preview {
 
         const monitor = Main.layoutManager.primaryMonitor;
         const [, ay] = anchor.get_transformed_position();
-        const [, natH] = this.actor.get_preferred_height(-1);
-        const x = this._sidebar.rightEdge + 8 * s;
-        const y = Math.max(monitor.y + 8 * s,
-            Math.min(ay + anchor.height / 2 - natH / 2, monitor.y + monitor.height - natH - 8 * s));
+        const [, natW] = this.actor.get_preferred_width(-1);
+        const [, natH] = this.actor.get_preferred_height(natW);
+        const left = this._sidebar.rightEdge + 8 * s;
+        const top = monitor.y + 8 * s;
+        const bottom = monitor.y + monitor.height - 8 * s;
+        // Next to the icon, with no edge along an edge of a window behind
+        // (lib/apart.js).
+        const {x, y} = apartRect({
+            x: left,
+            y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
+            width: natW,
+            height: natH,
+        }, windowRects(this._sidebar.tiling, monitor.index), {
+            xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
+        });
         this.actor.set_position(Math.round(x), Math.round(y));
         this.actor.show();
         this.actor.remove_all_transitions();
@@ -5425,6 +5437,25 @@ export class Sidebar {
         if (!cards.some(on))
             return null;
         return this._minimap.windowAt(x, y) ?? {};
+    }
+
+    /**
+     * Where a notification banner goes: {x, y}, its left edge and its top
+     * in stage px, next to the notification card. {pending: true} while the
+     * card is not laid out yet. null when the sidebar is not shown: the
+     * banner is where the config says then.
+     */
+    bannerAnchor() {
+        const card = this._notifications?.actor;
+        if (!this.actor?.visible || (this._covered && !this._peek))
+            return null;
+        // The card comes with the first notification and is laid out in
+        // the frame after.
+        if (!card?.mapped || !card.has_allocation())
+            return {pending: true};
+        // The top of the card as it is drawn, inside the bin of its shadow.
+        const [, y] = (card._child ?? card).get_transformed_position();
+        return {x: this.rightEdge + 8 * scaleFactor(), y};
     }
 
     /** The cards with the icons of the windows, which the picker leaves clear. */
