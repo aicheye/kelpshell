@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The window switcher (Alt+Tab, Super+Tab): a live thumbnail of every
-// window, most recently used first, fanned out as a hand of cards. The
-// selected window is in front at full size with its title under the fan,
-// and the others lie behind it to both sides, smaller, turned outwards and
-// darker the further back they are. A new selection slides the hand over
-// in 150 ms, with no turn in depth: the cards keep their order on the
-// screen, so a fast run of Tab presses is easy to follow. Each card has the
-// app's icon, and the number of its workspace when that is another one.
+// The window switcher (Alt+Tab, Super+Tab): a picture of every window,
+// most recently used first, fanned out as a hand of cards. The selected
+// window is in front at full size, and the others lie behind it to both
+// sides, smaller, turned outwards and darker the further back they are. A
+// new selection slides the hand over in 120 ms, with no turn in depth: the
+// cards keep their order on the screen, so a fast run of Tab presses is
+// easy to follow. Under the fan a card holds the icon of every window in
+// the same order, the selected one marked, and the title of the selected
+// window. A card or an icon under the pointer lifts and gets clear, and a
+// click picks it. A card has the number of its workspace when that is
+// another one.
+//
+// The pictures are taken when the switcher opens. A live picture of a
+// window is the window drawn again at its full size, in each frame while
+// its card moves, and the cards then moved in steps.
+//
 // It replaces the shell's app switcher, which groups windows by app and
 // shows icons only. On a strip of columns the thing to pick is a window,
 // and it is easier to recognise by its picture.
@@ -23,13 +31,16 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SwitcherPopup from 'resource:///org/gnome/shell/ui/switcherPopup.js';
 
+import {holdInPlace} from './castplace.js';
 import {isLight} from './config.js';
+import {visibleRect} from './crop.js';
 import {CornerEffect, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
 import {easeSettled} from './settle.js';
 import {steadyLine} from './text.js';
@@ -45,10 +56,7 @@ const BINDINGS = [
 // smaller, turned outwards, lower and darker.
 const FRONT_HEIGHT = 420;      // px, the height of the front card, before the limits below
 const FRONT_SHARE = 0.46;      // of the monitor's height, at most
-// A card is cut to a width : height of MIN_ASPECT and no narrower, and of
-// MAX_ASPECT and no wider.
-const MIN_ASPECT = 0.6;
-const MAX_ASPECT = 1.8;
+const MAX_ASPECT = 1.8;        // a wider window has a lower card, as wide as this times its height
 // Of the half widths of two neighbouring cards: how far apart their middles are.
 const OVERLAP = 0.42;
 const STEP_SCALE = 0.86;       // a card one place further back is this much smaller
@@ -57,11 +65,19 @@ const STEP_TILT = 5;           // degrees, outwards, for each place back
 const STEP_DROP = 0.03;
 const DIM = [0, 0.28, 0.44, 0.58];  // the darkening of a card 0, 1, 2, 3 places back
 const SHOWN = DIM.length - 1;  // cards further back than this are not shown
-const FAN_MS = 150;            // a card moves to its new place over this long
+const FAN_MS = 120;            // a card moves to its new place over this long
+const HOVER_MS = 90;
+const HOVER_LIFT = 14;         // px, a card under the pointer rises this far,
+const HOVER_GROW = 1.04;       // grows this much,
+const HOVER_DIM = 0.25;        // and keeps this share of its darkening
 const FADE_MS = 90;
 const RADIUS = 12;             // px, the corners of a card
-const ICON_SIZE = 40;          // px, the app icon over the bottom edge of a card
-const CAPTION_GAP = 34;        // px from the bottom of the front card to the caption
+// px of nothing around a card's picture. The picture is turned with the
+// card, and its edge, which the corners' shader draws with soft sides,
+// is then inside the texture: the edge of a texture is drawn hard.
+const EDGE = 2;
+const ICON_SIZE = 32;          // px, an icon under the fan
+const CAPTION_GAP = 22;        // px from the bottom of the front card to the card under it
 
 function scaleFactor() {
     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -72,6 +88,39 @@ function recentWindows() {
     return global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
         .map(w => w.is_attached_dialog() ? w.get_transient_for() : w)
         .filter((w, i, a) => w && !w.skip_taskbar && !isHelper(w) && a.indexOf(w) === i);
+}
+
+/**
+ * A picture of a window as it is drawn now, without its place on the strip
+ * and the shade of the sidebar (lib/castplace.js): {content, width, height},
+ * in px of the stage, or null.
+ */
+function pictureOf(config, tiling, win) {
+    // The actor of a window on another workspace is not where its tile
+    // says, and a minimized window is not drawn.
+    const actor = win.get_compositor_private();
+    const workspace = global.workspace_manager.get_active_workspace();
+    if (!actor || win.minimized || !win.located_on_workspace(workspace))
+        return null;
+    const shown = visibleRect(config, win);
+    if (shown.width < 1 || shown.height < 1)
+        return null;
+    const release = holdInPlace(config, win, false);
+    let content = null;
+    try {
+        // The clip is in the coordinates of the actor's parent. The hold
+        // has the drawn part at the corner of the actor.
+        content = actor.paint_to_content(new Mtk.Rectangle({
+            x: Math.floor(actor.x), y: Math.floor(actor.y),
+            width: shown.width, height: shown.height,
+        }));
+    } catch (e) {
+        console.warn(`kelpshell: switcher picture: ${e.message}`);
+    } finally {
+        release();
+        tiling?.tiles.get(win)?.sync();
+    }
+    return content ? {content, width: shown.width, height: shown.height} : null;
 }
 
 // The round corners of a card and the outline of a window around them.
@@ -89,29 +138,42 @@ const SwitcherList = GObject.registerClass({
         'item-removed': {param_types: [GObject.TYPE_INT]},
     },
 }, class KelpSwitcherList extends St.Widget {
-    _init(windows, backdrop, monitor) {
+    _init(windows, {backdrop, config, tiling}, monitor) {
         super._init({reactive: true, clip_to_allocation: true});
         // For lib/stock.js, which gives the shell's switchers a material.
         this.ownMaterial = true;
         const s = scaleFactor();
         this._cards = [];
+        this._icons = [];
         this._selected = -1;
+        this._hovered = -1;
         this._height = Math.round(Math.min(FRONT_HEIGHT * s, monitor.height * FRONT_SHARE));
+        this._monitorWidth = monitor.width;
+
+        // The icons of the windows and the title of the selected one, in a
+        // card under the fan.
+        this._iconRow = new St.BoxLayout({style_class: 'kelp-switcher-icons', x_align: Clutter.ActorAlign.CENTER});
+        this._caption = new St.Label({style_class: 'kelp-switcher-title', x_align: Clutter.ActorAlign.CENTER});
+        steadyLine(this._caption);
+        const under = new St.BoxLayout({
+            style_class: 'kelp-card kelp-switcher-caption',
+            orientation: Clutter.Orientation.VERTICAL,
+        });
+        under.add_child(this._iconRow);
+        under.add_child(this._caption);
+        this._captionBin = backdrop.wrap(under, 'kelp-shadow-float');
 
         const tracker = Shell.WindowTracker.get_default();
         for (const win of windows) {
-            const card = this._buildCard(win, tracker.get_window_app(win), s);
+            const app = tracker.get_window_app(win);
+            const card = this._buildCard(win, app, config, tiling, s);
             this._cards.push(card);
             this.add_child(card);
+            const icon = this._buildIcon(card, app);
+            this._icons.push(icon);
+            this._iconRow.add_child(icon);
         }
-
-        // The title of the selected window, under the fan.
-        this._caption = new St.Label({style_class: 'kelp-card kelp-switcher-caption'});
-        steadyLine(this._caption);
-        this._captionBin = backdrop.wrap(this._caption, 'kelp-shadow-float');
         this.add_child(this._captionBin);
-
-        this._monitorWidth = monitor.width;
     }
 
     vfunc_get_preferred_width(_forHeight) {
@@ -122,7 +184,7 @@ const SwitcherList = GObject.registerClass({
     vfunc_get_preferred_height(_forWidth) {
         const s = scaleFactor();
         const [, caption] = this._captionBin.get_preferred_height(-1);
-        // Room for the cards that hang lower and for the app icon.
+        // Room for the cards that hang lower.
         const height = Math.round(this._height * 1.2 + CAPTION_GAP * s + caption + 24 * s);
         return [height, height];
     }
@@ -135,60 +197,77 @@ const SwitcherList = GObject.registerClass({
         const width = box.get_width();
         const middleY = Math.round(16 * s + this._height / 2);
         for (const card of this._cards) {
-            const [w, h] = [card._width, this._height];
-            const x = Math.round((width - w) / 2);
-            const y = middleY - Math.round(h / 2);
-            card.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + w, y2: y + h}));
+            const x = Math.round((width - card._width) / 2);
+            const y = middleY - Math.round(card._height / 2);
+            card.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + card._width, y2: y + card._height}));
         }
         const [, cw] = this._captionBin.get_preferred_width(-1);
-        const [, ch] = this._captionBin.get_preferred_height(cw);
-        const capW = Math.min(cw, width * 0.6);
+        const capW = Math.min(cw, width * 0.8);
+        const [, ch] = this._captionBin.get_preferred_height(capW);
         const cx = Math.round((width - capW) / 2);
         const cy = Math.round(16 * s + this._height + CAPTION_GAP * s);
         this._captionBin.allocate(new Clutter.ActorBox({x1: cx, y1: cy, x2: cx + capW, y2: cy + ch}));
     }
 
-    _buildCard(win, app, s) {
-        const frame = win.get_frame_rect();
-        const buffer = win.get_buffer_rect();
-        const h = this._height;
-        const aspect = Math.min(MAX_ASPECT, Math.max(MIN_ASPECT,
-            frame.width / Math.max(1, frame.height)));
-        const w = Math.round(h * aspect);
-        // The window fills the card, cut at the sides or at the top and
-        // bottom when its shape is outside the limits.
-        const k = Math.max(w / Math.max(1, frame.width), h / Math.max(1, frame.height));
-        const ox = (w - frame.width * k) / 2;
-        const oy = (h - frame.height * k) / 2;
+    _buildCard(win, app, config, tiling, s) {
+        const picture = pictureOf(config, tiling, win);
+        const frame = picture ?? win.get_frame_rect();
+        const aspect = frame.width / Math.max(1, frame.height);
+        let h = this._height;
+        let w = Math.round(h * aspect);
+        if (w > h * MAX_ASPECT) {
+            w = Math.round(h * MAX_ASPECT);
+            h = Math.round(w / aspect);
+        }
 
         const card = new St.Widget({
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
+            track_hover: true,
             width: w,
             height: h,
         });
         card._width = w;
+        card._height = h;
         card.set_pivot_point(0.5, 0.5);
 
         const shadow = new St.Widget({style_class: 'kelp-switcher-shadow', width: w, height: h});
         card.add_child(shadow);
 
-        const thumb = new St.Widget({clip_to_allocation: true, width: w, height: h});
-        // The surface and not the window actor: a tiled window's actor is
-        // clipped to the view, and a column out of view is clipped to nothing.
-        const source = win.get_compositor_private()?.get_first_child();
-        if (source) {
-            thumb.add_child(new Thumbnail({
-                source,
-                x: Math.round((buffer.x - frame.x) * k + ox),
-                y: Math.round((buffer.y - frame.y) * k + oy),
-                width: Math.round(buffer.width * k),
-                height: Math.round(buffer.height * k),
-            }));
+        const edge = EDGE * s;
+        const thumb = new St.Widget({
+            width: w + 2 * edge,
+            height: h + 2 * edge,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        if (picture) {
+            const image = new Clutter.Actor({content: picture.content, x: edge, y: edge, width: w, height: h});
+            // Mipmaps, made once: the picture is drawn at a third of its
+            // size and less.
+            image.set_content_scaling_filters(Clutter.ScalingFilter.TRILINEAR, Clutter.ScalingFilter.LINEAR);
+            thumb.add_child(image);
+        } else {
+            // The window as the client last drew it.
+            const source = win.get_compositor_private()?.get_first_child();
+            const buffer = win.get_buffer_rect();
+            const k = w / Math.max(1, frame.width);
+            if (source) {
+                const clip = new St.Widget({clip_to_allocation: true, x: edge, y: edge, width: w, height: h});
+                clip.add_child(new Thumbnail({
+                    source,
+                    x: Math.round((buffer.x - frame.x) * k),
+                    y: Math.round((buffer.y - frame.y) * k),
+                    width: Math.round(buffer.width * k),
+                    height: Math.round(buffer.height * k),
+                }));
+                thumb.add_child(clip);
+            }
         }
         if (HAVE_SNIPPETS) {
             const corners = new CardCorners();
-            corners.setShape([0, 0, w, h], RADIUS * s, isLight() ? OUTLINE_LIGHT : OUTLINE, s);
+            corners.setShape([edge, edge, edge + w, edge + h], RADIUS * s,
+                isLight() ? OUTLINE_LIGHT : OUTLINE, s);
             thumb.add_effect(corners);
         }
         card.add_child(thumb);
@@ -211,27 +290,44 @@ const SwitcherList = GObject.registerClass({
             }));
         }
 
-        // The app icon sits half over the bottom edge of the card.
-        const icon = app
-            ? app.create_icon_texture(ICON_SIZE)
-            : new St.Icon({icon_name: 'application-x-executable', icon_size: ICON_SIZE});
-        icon.set({
-            x_expand: true,
-            y_expand: true,
-            x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.END,
-            translation_y: Math.round(ICON_SIZE * s / 2),
-        });
-        card.add_child(icon);
-
         card._title = win.get_title() || app?.get_name() || '';
-        // A click picks the card. The pointer moving over the cards does
-        // not: the fan would move under it.
+        card.connect('notify::hover', () => this._hover(card, card.hover));
         card.connect('button-release-event', () => {
             this.emit('item-activated', this._cards.indexOf(card));
             return Clutter.EVENT_STOP;
         });
         return card;
+    }
+
+    _buildIcon(card, app) {
+        const icon = new St.Button({
+            style_class: 'kelp-switcher-icon',
+            child: app
+                ? app.create_icon_texture(ICON_SIZE)
+                : new St.Icon({icon_name: 'application-x-executable', icon_size: ICON_SIZE}),
+            track_hover: true,
+        });
+        icon.connect('notify::hover', () => this._hover(card, icon.hover));
+        icon.connect('clicked', () => this.emit('item-activated', this._cards.indexOf(card)));
+        return icon;
+    }
+
+    /** The pointer is on a card or its icon, or has left it. */
+    _hover(card, on) {
+        const index = this._cards.indexOf(card);
+        if (on)
+            this._hovered = index;
+        else if (this._hovered === index && !card.hover && !this._icons[index]?.hover)
+            this._hovered = -1;
+        else
+            return;
+        this._icons.forEach((icon, i) => {
+            if (i === this._hovered)
+                icon.add_style_pseudo_class('hover');
+            else
+                icon.remove_style_pseudo_class('hover');
+        });
+        this._cards.forEach((c, i) => this._place(c, i, HOVER_MS));
     }
 
     /**
@@ -268,8 +364,36 @@ const SwitcherList = GObject.registerClass({
         return places;
     }
 
+    /** A card to its place in the fan, lifted if it is under the pointer. */
+    _place(card, index, duration) {
+        const p = card._place;
+        if (!p)
+            return;
+        const lifted = index === this._hovered && index !== this._selected;
+        const grow = lifted ? HOVER_GROW : 1;
+        const to = {
+            translation_x: Math.round(p.x),
+            translation_y: Math.round(p.y - (lifted ? HOVER_LIFT * scaleFactor() : 0)),
+            scale_x: p.scale * grow,
+            scale_y: p.scale * grow,
+            rotation_angle_z: p.tilt,
+            opacity: p.shown ? 255 : 0,
+        };
+        const dim = Math.round(255 * p.dim * (lifted ? HOVER_DIM : 1));
+        card.remove_all_transitions();
+        card._dim.remove_all_transitions();
+        if (!duration || !St.Settings.get().enable_animations) {
+            card.set(to);
+            card._dim.opacity = dim;
+            return;
+        }
+        const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
+        card.ease({...to, duration, mode});
+        card._dim.ease({opacity: dim, duration, mode});
+    }
+
     highlight(index) {
-        const animate = this._selected >= 0 && St.Settings.get().enable_animations;
+        const first = this._selected < 0;
         this._selected = index;
         const places = this._fan(index);
         // The front card on top, then outwards.
@@ -279,49 +403,39 @@ const SwitcherList = GObject.registerClass({
             this.set_child_above_sibling(card, null);
         this.set_child_above_sibling(this._captionBin, null);
         this._cards.forEach((card, i) => {
-            const p = places[i];
-            const to = {
-                translation_x: Math.round(p.x),
-                translation_y: Math.round(p.y),
-                scale_x: p.scale,
-                scale_y: p.scale,
-                rotation_angle_z: p.tilt,
-                opacity: p.shown ? 255 : 0,
-            };
-            card.remove_all_transitions();
-            card._dim.remove_all_transitions();
-            if (!animate) {
-                card.set(to);
-                card._dim.opacity = Math.round(255 * p.dim);
-                return;
-            }
-            card.ease({...to, duration: FAN_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
-            card._dim.ease({
-                opacity: Math.round(255 * p.dim),
-                duration: FAN_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
+            card._place = places[i];
+            this._place(card, i, first ? 0 : FAN_MS);
+        });
+        this._icons.forEach((icon, i) => {
+            if (i === index)
+                icon.add_style_pseudo_class('selected');
+            else
+                icon.remove_style_pseudo_class('selected');
         });
         this._caption.text = this._cards[index]?._title ?? '';
     }
 
     removeItem(index) {
         const [card] = this._cards.splice(index, 1);
+        const [icon] = this._icons.splice(index, 1);
         card?.destroy();
+        icon?.destroy();
+        if (this._hovered === index)
+            this._hovered = -1;
         this.emit('item-removed', index);
     }
 });
 
 const WindowSwitcher = GObject.registerClass(
 class KelpWindowSwitcher extends SwitcherPopup.SwitcherPopup {
-    _init(windows, backdrop, monitor) {
+    _init(windows, owner, monitor) {
         super._init(windows);
         this._monitor = monitor;
         // The monitor a little darker behind the fan, so that the cards
         // stand out from the windows. It fades with the popup.
         this._shade = new St.Widget({style_class: 'kelp-switcher-shade'});
         this.add_child(this._shade);
-        this._switcherList = new SwitcherList(windows, backdrop, monitor);
+        this._switcherList = new SwitcherList(windows, owner, monitor);
         for (const win of windows)
             win.connectObject('unmanaging', () => this._removeWindow(win), this);
     }
@@ -405,8 +519,9 @@ class KelpWindowSwitcher extends SwitcherPopup.SwitcherPopup {
 });
 
 export class Switcher {
-    constructor({backdrop, tiling}) {
+    constructor({backdrop, config, tiling}) {
         this._backdrop = backdrop;
+        this._config = config;
         this._tiling = tiling;
     }
 
@@ -438,7 +553,8 @@ export class Switcher {
         // On the monitor that is worked on, as the launcher is.
         const monitor = Main.layoutManager.monitors[this._tiling.activeMonitor] ??
             Main.layoutManager.primaryMonitor;
-        const popup = new WindowSwitcher(windows, this._backdrop, monitor);
+        const popup = new WindowSwitcher(windows,
+            {backdrop: this._backdrop, config: this._config, tiling: this._tiling}, monitor);
         this._popup = popup;
         popup.connect('destroy', () => {
             if (this._popup === popup)
