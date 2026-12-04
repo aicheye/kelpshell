@@ -1201,6 +1201,68 @@ class ClockCard {
 
 // ---------------------------------------------------------------- preview
 
+/**
+ * Put a floating card next to the sidebar, with its middle level with the
+ * middle of anchor where the monitor has room, and no edge along an edge of
+ * a window behind (lib/apart.js). The first window starts about 8 px right
+ * of the cards, so the 24 px of a banner would put the card over 30 px from
+ * them; 12 px still keeps the two edges apart.
+ */
+function placeBeside(sidebar, actor, anchor) {
+    const s = scaleFactor();
+    const monitor = Main.layoutManager.primaryMonitor;
+    const [, ay] = anchor.get_transformed_position();
+    const [, natW] = actor.get_preferred_width(-1);
+    const [, natH] = actor.get_preferred_height(natW);
+    const left = sidebar.rightEdge + 8 * s;
+    const top = monitor.y + 8 * s;
+    const bottom = monitor.y + monitor.height - 8 * s;
+    const {x, y} = apartRect({
+        x: left,
+        y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
+        width: natW,
+        height: natH,
+    }, windowRects(sidebar.tiling, monitor.index), {
+        xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
+        apart: 12,
+    });
+    actor.set_position(Math.round(x), Math.round(y));
+    // Under the cards: its shadow, 36 px wide, reaches over the cards 8 px
+    // to its left, and darkened them for as long as it was shown.
+    const cards = sidebar.actor;
+    if (cards?.get_parent() === actor.get_parent())
+        actor.get_parent().set_child_below_sibling(actor, cards);
+}
+
+/** Show a card placed with placeBeside(): it fades in and comes 6 px to the right. */
+function showBeside(actor) {
+    actor.show();
+    actor.remove_all_transitions();
+    actor.translation_x = actor.opacity === 0 ? -6 * scaleFactor() : actor.translation_x;
+    // Once what is in it has been drawn, see settle.js.
+    easeSettled(actor, {
+        opacity: 255,
+        translation_x: 0,
+        duration: 140,
+        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+    });
+}
+
+function hideBeside(actor, onHidden = null) {
+    if (!actor.visible)
+        return;
+    actor.remove_all_transitions();
+    actor.ease({
+        opacity: 0,
+        duration: 100,
+        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        onComplete: () => {
+            actor.hide();
+            onHidden?.();
+        },
+    });
+}
+
 // The largest size of the thumbnail, px.
 const PREVIEW_WIDTH = 400;
 const PREVIEW_HEIGHT = 270;
@@ -1247,57 +1309,12 @@ class Preview {
         this._title.text = win.get_title() ?? '';
         this._title.set_width(Math.round(frame.width * k));
 
-        const monitor = Main.layoutManager.primaryMonitor;
-        const [, ay] = anchor.get_transformed_position();
-        const [, natW] = this.actor.get_preferred_width(-1);
-        const [, natH] = this.actor.get_preferred_height(natW);
-        const left = this._sidebar.rightEdge + 8 * s;
-        const top = monitor.y + 8 * s;
-        const bottom = monitor.y + monitor.height - 8 * s;
-        // Next to the sidebar, with no edge along an edge of a window behind
-        // (lib/apart.js). The first window starts about 8 px right of the
-        // cards, so the 24 px of a banner would put the preview over 30 px
-        // from them; 12 px still keeps the two edges apart.
-        const {x, y} = apartRect({
-            x: left,
-            y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
-            width: natW,
-            height: natH,
-        }, windowRects(this._sidebar.tiling, monitor.index), {
-            xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
-            apart: 12,
-        });
-        this.actor.set_position(Math.round(x), Math.round(y));
-        // Under the cards: its shadow, 36 px wide, reaches over the cards 8 px
-        // to its left, and darkened them for as long as it was shown.
-        const cards = this._sidebar.actor;
-        if (cards?.get_parent() === this.actor.get_parent())
-            this.actor.get_parent().set_child_below_sibling(this.actor, cards);
-        this.actor.show();
-        this.actor.remove_all_transitions();
-        this.actor.translation_x = this.actor.opacity === 0 ? -6 * s : this.actor.translation_x;
-        // Once the thumbnail has been drawn, see settle.js.
-        easeSettled(this.actor, {
-            opacity: 255,
-            translation_x: 0,
-            duration: 140,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
+        placeBeside(this._sidebar, this.actor, anchor);
+        showBeside(this.actor);
     }
 
     hide() {
-        if (!this.actor.visible)
-            return;
-        this.actor.remove_all_transitions();
-        this.actor.ease({
-            opacity: 0,
-            duration: 100,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => {
-                this.actor.hide();
-                this._clear();
-            },
-        });
+        hideBeside(this.actor, () => this._clear());
     }
 
     _clear() {
@@ -2503,6 +2520,128 @@ const BAR_MS = 200;
 // With no position to show, the bar closes after this time without one.
 const BAR_CLOSE_MS = 900;
 
+/** m:ss, or h:mm:ss from an hour on, for a time in microseconds. */
+function clockTime(us) {
+    const all = Math.max(0, Math.floor(us / 1e6));
+    const h = Math.floor(all / 3600);
+    const m = Math.floor(all / 60) % 60;
+    const sec = String(all % 60).padStart(2, '0');
+    return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/**
+ * What the collapsed media card has no room for, next to it while the
+ * pointer is on it: a large cover, the title, artist and album, and how
+ * far the track has played. It is placed and shown as the window preview is.
+ */
+class MediaDetails {
+    constructor(sidebar) {
+        this._sidebar = sidebar;
+        this._cover = new St.Bin({style_class: 'kelp-media-details-cover'});
+        this._title = label('', 'kelp-media-details-title');
+        this._artist = label('', 'kelp-media-details-artist');
+        this._album = label('', 'kelp-media-details-album');
+        this._progress = new FillBar('kelp-media-progress-fill', {
+            style_class: 'kelp-media-details-progress',
+            x_expand: true,
+        });
+        this._elapsed = label('', 'kelp-media-details-time');
+        this._length = label('', 'kelp-media-details-time', {
+            x_expand: true,
+            x_align: Clutter.ActorAlign.END,
+        });
+        const times = new St.BoxLayout({x_expand: true});
+        times.add_child(this._elapsed);
+        times.add_child(this._length);
+        this._timeBox = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        this._timeBox.add_child(this._progress);
+        this._timeBox.add_child(times);
+
+        const text = new St.BoxLayout({
+            style_class: 'kelp-media-details-text',
+            orientation: VERTICAL,
+            x_expand: true,
+        });
+        text.add_child(this._title);
+        text.add_child(this._artist);
+        text.add_child(this._album);
+        const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        column.add_child(text);
+        column.add_child(this._timeBox);
+        const surface = new St.BoxLayout({style_class: 'kelp-card kelp-media-details'});
+        surface.add_child(this._cover);
+        surface.add_child(column);
+        this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
+            reactive: false,
+            visible: false,
+            opacity: 0,
+        }, true);
+        Main.layoutManager.addTopChrome(this.actor);
+    }
+
+    get shown() {
+        return this.actor.visible;
+    }
+
+    show(anchor) {
+        placeBeside(this._sidebar, this.actor, anchor);
+        showBeside(this.actor);
+    }
+
+    hide() {
+        hideBeside(this.actor);
+    }
+
+    /** cover: the media card's cover box, whose picture or icon is shown larger. */
+    setTrack({title, artist, album, cover}) {
+        this._title.text = title;
+        this._artist.text = artist;
+        this._artist.visible = artist !== '';
+        this._album.text = album;
+        this._album.visible = album !== '';
+        if (cover.child instanceof St.Icon) {
+            this._cover.style = null;
+            this._cover.child = new St.Icon({
+                gicon: cover.child.gicon,
+                style_class: 'kelp-media-details-cover-icon',
+            });
+        } else {
+            this._cover.child = null;
+            this._cover.style = cover.style;
+        }
+        if (this.shown)
+            this._reflow();
+    }
+
+    /** position and length in microseconds; length 0 when there is none. */
+    setPosition(position, length) {
+        const known = length > 0 && Number.isFinite(position);
+        if (this._timeBox.visible !== known) {
+            this._timeBox.visible = known;
+            if (this.shown)
+                this._reflow();
+        }
+        if (!known)
+            return;
+        this._progress.fraction = Math.max(0, Math.min(1, position / length));
+        this._elapsed.text = clockTime(Math.min(position, length));
+        this._length.text = clockTime(length);
+    }
+
+    /** Keep the middle where it was when the height changes while shown. */
+    _reflow() {
+        const before = this.actor.height;
+        const [, natW] = this.actor.get_preferred_width(-1);
+        const [, natH] = this.actor.get_preferred_height(natW);
+        this.actor.y = Math.round(this.actor.y + (before - natH) / 2);
+    }
+
+    destroy() {
+        Main.layoutManager.removeChrome(this.actor);
+        this.actor.destroy();
+    }
+}
+
 class MediaCard {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -2578,6 +2717,15 @@ class MediaCard {
         this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false}, true);
         this.slot = new CardSlot(this.actor, true);
 
+        // Collapsed, the title, artist and position are shown next to the
+        // card while the pointer is on it, after the delay of the window
+        // preview.
+        this._details = new MediaDetails(sidebar);
+        this._detailsId = 0;
+        surface.reactive = true;
+        surface.track_hover = true;
+        surface.connect('notify::hover', () => this._syncDetails(surface));
+
         this._source = new Mpris.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
         // Every player is watched, because a player that starts playing
@@ -2605,6 +2753,33 @@ class MediaCard {
         const align = collapsed ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
         this._head.x_align = align;
         this._controls.x_align = align;
+        if (!collapsed)
+            this._hideDetails();
+    }
+
+    _syncDetails(surface) {
+        if (!surface.hover || !this._collapsed || !this._player) {
+            this._hideDetails();
+            return;
+        }
+        if (this._detailsId || this._details.shown)
+            return;
+        this._detailsId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            this._sidebar.config.values.sidebar.previewDelay, () => {
+                this._detailsId = 0;
+                if (surface.mapped && surface.hover && this._collapsed && this._player) {
+                    this._details.show(this.actor);
+                    this._readPosition();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+    }
+
+    _hideDetails() {
+        if (this._detailsId)
+            GLib.source_remove(this._detailsId);
+        this._detailsId = 0;
+        this._details.hide();
     }
 
     /** Focus the player's window, on whichever workspace it is. */
@@ -2685,6 +2860,27 @@ class MediaCard {
         }
     }
 
+    /** The album of the track, '' when the player does not give one. */
+    _trackAlbum(p) {
+        try {
+            return String(p._playerProxy?.Metadata?.['xesam:album']?.deepUnpack() ?? '');
+        } catch {
+            return '';
+        }
+    }
+
+    _syncDetailsTrack() {
+        const p = this._player;
+        if (!p)
+            return;
+        this._details.setTrack({
+            title: this._title.text,
+            artist: this._artist.text,
+            album: this._trackAlbum(p),
+            cover: this._cover,
+        });
+    }
+
     /** Read the position now, and keep reading it while the player plays. */
     _syncProgress() {
         const playing = this._player?.status === 'Playing';
@@ -2705,6 +2901,7 @@ class MediaCard {
         const length = p ? this._trackLength(p) : 0;
         if (!p?._busName || length <= 0) {
             this._wantBar(false);
+            this._details.setPosition(NaN, 0);
             return;
         }
         Gio.DBus.session.call(
@@ -2726,6 +2923,7 @@ class MediaCard {
                 this._wantBar(Number.isFinite(position));
                 if (Number.isFinite(position))
                     this._progress.fraction = Math.max(0, Math.min(1, position / length));
+                this._details.setPosition(position, length);
             });
     }
 
@@ -2767,8 +2965,10 @@ class MediaCard {
         // A card that closes keeps the track it showed.
         this.slot.setShown(!!p);
         this._syncProgress();
-        if (!p)
+        if (!p) {
+            this._hideDetails();
             return;
+        }
         this._title.text = p.trackTitle || p.app?.get_name() || 'Media';
         this._artist.text = p.trackArtists?.join(', ') ?? '';
         this._artist.visible = this._artist.text !== '';
@@ -2789,12 +2989,14 @@ class MediaCard {
             else
                 this._showCoverIcon();
         }
+        this._syncDetailsTrack();
     }
 
     /** The cover fills the box. `uri` is a local file. */
     _showCover(uri) {
         this._cover.child = null;
         this._cover.style = `background-image: url("${uri}"); background-size: cover;`;
+        this._syncDetailsTrack();
     }
 
     /** No cover: the icon of the player's app on the grey box. */
@@ -2803,6 +3005,7 @@ class MediaCard {
             new Gio.ThemedIcon({name: 'audio-x-generic-symbolic'});
         this._cover.style = null;
         this._cover.child = new St.Icon({gicon, style_class: 'kelp-media-cover-icon'});
+        this._syncDetailsTrack();
     }
 
     /**
@@ -2853,6 +3056,10 @@ class MediaCard {
     }
 
     destroy() {
+        if (this._detailsId)
+            GLib.source_remove(this._detailsId);
+        this._detailsId = 0;
+        this._details.destroy();
         this._coverLoad?.cancel();
         this._coverLoad = null;
         this._deleteCoverFile();
