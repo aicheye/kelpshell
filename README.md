@@ -12,7 +12,7 @@ Kelpshell changes how the GNOME desktop is laid out and keeps GNOME's apps, sett
 
 - **Sidebar**: clock, workspaces, media, notifications, downloads, privacy and status, as cards on the left edge
 - **Scrolling window manager**: every window is a column, new windows open beside the focused one, and the view scrolls to it
-- **Launcher**: apps, windows, files, settings, arithmetic and commands from one search field
+- **Launcher**: apps, windows, browser history, files, settings, arithmetic and commands from one search field
 - **Clipboard history and emoji picker**: opened at the text cursor
 - **Window switcher**: live thumbnails of every window on every workspace
 - **Lock screen**: the same look as the desktop
@@ -74,7 +74,8 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 <img src="docs/screenshots/launcher.png" width="640" alt="The launcher with results for the query cal">
 
 - Searches apps, open windows and system actions (lock, blank screen, suspend, log out, restart, power off). Blank Screen, also in the power menu of quick settings, turns the displays off without a lock; any input turns them on again.
-- Lists what GNOME's search providers find: files, settings panels and whatever else is turned on in Settings > Search.
+- Finds the sites you visit most in Firefox's history from the first letter: `x` gives x.com.
+- Lists what GNOME's search providers find: files, settings panels and whatever else is turned on, except GNOME Software, in Settings > Search.
 - Evaluates arithmetic as you type. Enter copies the result.
 - A query that starts with `>` runs a command. A typed web address opens in the browser.
 - Enter opens the selected result. Ctrl+Enter opens a new window of an app that is already running.

@@ -3,9 +3,10 @@
 // The launcher: one text field that searches apps, open windows and system
 // actions, evaluates arithmetic, and runs commands prefixed with ">".
 //
-// It also searches what GNOME's search providers offer (files, settings,
-// browser history, and the rest of Settings > Search), opens a typed web
-// address, and offers the query as a web search.
+// It also searches the browser history (lib/history.js), from the first
+// letter, and what GNOME's search providers offer (files, settings, and the
+// rest of Settings > Search), opens a typed web address, and offers the
+// query as a web search.
 //
 // The rows are in three parts, in this order: local results, the web search,
 // provider results. Provider results arrive after the others, and each
@@ -27,6 +28,7 @@ import * as RemoteSearch from 'resource:///org/gnome/shell/ui/remoteSearch.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
+import {History} from './history.js';
 import {easeSettled} from './settle.js';
 import {endRehearsal} from './warm.js';
 
@@ -50,8 +52,19 @@ const PER_PROVIDER = 3;
 // A provider result can open in a window that is already there. The wait
 // for a new window is shorter than after starting an app.
 const PROVIDER_WINDOW_MS = 4000;
-// The launcher does arithmetic itself.
-const SKIPPED_PROVIDERS = ['org.gnome.Calculator.desktop'];
+// The launcher does arithmetic and reads Firefox's history itself, and
+// software to install is not what it is for.
+const SKIPPED_PROVIDERS = [
+    'org.gnome.Calculator.desktop',
+    'org.mozilla.firefox.desktop',
+    'org.gnome.Software.desktop',
+];
+// Rows of the browser history, one for each site.
+const HISTORY_ROWS = 3;
+// Pages match the query at least as a piece of their text (matchScore).
+const HISTORY_MIN_SCORE = 40;
+// Score added for the most visited page, less down to none for the last read.
+const HISTORY_RANK_BONUS = 15;
 
 // A web address without a scheme: a host with a dot and letters after it.
 const HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i;
@@ -228,6 +241,13 @@ export class Launcher {
     }
 
     enable() {
+        // Read now, so the first open has it.
+        this._history = new History();
+        this._history.onRead = () => {
+            if (this.isOpen && this._entry?.text.trim())
+                this._search();
+        };
+        this._history.refresh();
         this._appSystem = Shell.AppSystem.get_default();
         this._appSystem.connectObject('installed-changed', () => {
             this._apps = null;
@@ -331,6 +351,8 @@ export class Launcher {
 
     disable() {
         this.close(false);
+        this._history.destroy();
+        this._history = null;
         this._cancelRemote();
         this._providers = null;
         this._appSystem.disconnectObject(this);
@@ -391,6 +413,7 @@ export class Launcher {
         if (!monitor)
             return false;
         endRehearsal(this._overlay);
+        this._history.refresh();
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab)
             return false;
@@ -983,8 +1006,46 @@ export class Launcher {
             });
         }
 
+        scored.push(...this._historyResults(q));
+
         scored.sort((a, b) => b.score - a.score);
         return scored.slice(0, max).map(s => s.result);
+    }
+
+    /**
+     * Pages of the browser history for the query q: by the site's name
+     * ("x" finds x.com), the page's title and its address, more for the
+     * pages visited more. One row for each site, the best of its pages.
+     */
+    _historyResults(q) {
+        const pages = this._history?.pages ?? [];
+        const best = new Map();   // host -> {score, page}
+        for (const page of pages) {
+            const score = Math.max(
+                matchScore(q, page.host),
+                matchScore(q, page.title.toLowerCase()) * 0.7,
+                page.url.toLowerCase().includes(q) ? 40 : 0);
+            // Letters in order but apart are too loose for pages.
+            if (score < HISTORY_MIN_SCORE)
+                continue;
+            const total = score + HISTORY_RANK_BONUS * (1 - page.rank / pages.length);
+            const had = best.get(page.host);
+            if (!had || total > had.score)
+                best.set(page.host, {score: total, page});
+        }
+        return [...best.values()]
+            .sort((a, b) => b.score - a.score)
+            .slice(0, HISTORY_ROWS)
+            .map(({score, page}) => ({
+                score, result: {
+                    gicon: this._browserIcon(),
+                    title: page.title || page.host,
+                    subtitle: page.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''),
+                    kind: 'History',
+                    hint: 'Enter to open',
+                    activate: () => this._openUri(page.url),
+                },
+            }));
     }
 
     // ---- the web and search providers ----
