@@ -5,13 +5,14 @@
 // Everything here is undone in disable().
 
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import * as Background from 'resource:///org/gnome/shell/ui/background.js';
+import * as EndSessionDialog from 'resource:///org/gnome/shell/ui/endSessionDialog.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
@@ -23,9 +24,16 @@ import {holdTransitions} from './settle.js';
 
 // The shell's time for its own opening animation (STARTUP_ANIMATION_TIME in layout.js).
 const STARTUP_MS = 500;
-// ms: when a log out, restart or power off is confirmed, the screen fades to
-// the background the login screen starts from.
-const ENDING_MS = 300;
+// The end of a session (_peelSession): the sidebar slides out and the
+// windows shrink to PEEL_SCALE and fade over PEEL_MS, leaving the wallpaper;
+// from PEEL_BLACK_AT ms the screen fades to black over ENDING_MS. The start
+// of one is the reverse: the wallpaper comes from black over STARTUP_MS,
+// then the sidebar slides in over SIDEBAR_IN_MS.
+const PEEL_MS = 300;
+const PEEL_SCALE = 0.96;
+const PEEL_BLACK_AT = 250;
+const ENDING_MS = 350;
+const SIDEBAR_IN_MS = 300;
 // ms: the screen comes back if the session still runs this long after: an
 // app held the log out, and the dialog asks about it.
 const ENDING_BACK_MS = 8000;
@@ -51,6 +59,16 @@ const BANNER_ALIGN = {
     center: Clutter.ActorAlign.CENTER,
     right: Clutter.ActorAlign.END,
 };
+
+/** A black actor over the whole stage. */
+function blackCover() {
+    const cover = new Clutter.Actor({background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255})});
+    cover.add_constraint(new Clutter.BindConstraint({
+        source: global.stage,
+        coordinate: Clutter.BindCoordinate.ALL,
+    }));
+    return cover;
+}
 
 export class Tweaks {
     constructor(config, backdrop) {
@@ -277,8 +295,8 @@ export class Tweaks {
     }
 
     /**
-     * The start of a session: every monitor fades from the shell's grey
-     * system background to the desktop, at the same time.
+     * The start of a session: every monitor fades from black to the
+     * wallpaper, at the same time, and then the sidebar slides in.
      *
      * Left alone, the shell starts a session in the overview. That hides the
      * windows and the wallpaper of the primary monitor behind the overview's
@@ -296,17 +314,24 @@ export class Tweaks {
         const layout = Main.layoutManager;
         const ui = layout.uiGroup;
         // Everything the shell draws is in this group. While it is
-        // transparent every monitor shows the grey behind it. The shell
-        // removes its grey when its own animation ends, so this one stays
+        // transparent every monitor shows the black behind it. The shell
+        // removes its own grey when its animation ends, so this black stays
         // until the fade is over.
         ui.opacity = 0;
-        const backdrop = new Background.SystemBackground();
-        backdrop.add_constraint(new Clutter.BindConstraint({
-            source: global.stage,
-            coordinate: Clutter.BindCoordinate.ALL,
-        }));
+        const backdrop = blackCover();
         global.stage.insert_child_below(backdrop, null);
         this._startupBackdrop = backdrop;
+        // The sidebar is made later in the same enable(), before the first
+        // frame: it waits off screen until the wallpaper is in.
+        this._sidebarLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._sidebarLater = 0;
+            const actor = this.sidebar?.actor;
+            if (actor && this._startupBackdrop) {
+                actor.translation_x = -(actor.x + actor.width);
+                actor.opacity = 0;
+            }
+            return GLib.SOURCE_REMOVE;
+        });
 
         // The shell keeps the wallpapers of the other monitors hidden and
         // clips the windows to the primary monitor until its animation is
@@ -363,72 +388,138 @@ export class Tweaks {
      * dialog is confirmed, the session closes the windows and the shell
      * takes the extensions away and exits; the screen then keeps the
      * shell's last frame until the login screen is drawn, seconds later.
-     * So the screen fades to the system background first, the one the
-     * login screen and the opening of a session start from, and what goes
-     * after that is not seen.
+     * So the desktop peels away and the screen is black before the dialog
+     * says it is confirmed, and what goes after that is not seen.
      */
     _watchEnding() {
         const bus = Gio.DBus.session;
         const on = (signal, fn) => bus.signal_subscribe(null, END_SESSION_IFACE, signal,
             END_SESSION_PATH, null, Gio.DBusSignalFlags.NONE, fn);
         this._endingIds = [
+            // An end confirmed some other way than the dialog's buttons
+            // (gnome-session-quit --no-prompt): the screen goes black at once.
             ...['ConfirmedLogout', 'ConfirmedShutdown', 'ConfirmedReboot'].map(signal =>
-                on(signal, () => this._fadeOutSession())),
-            on('Canceled', () => this._fadeInSession()),
+                on(signal, () => this._peelSession(0))),
+            on('Canceled', () => this._unpeelSession()),
         ];
         this._ending = null;
         this._endingBackId = 0;
+
+        // A confirmed dialog ends the session as soon as it says so on the
+        // bus, and the shell stops drawing a few frames later. So it says
+        // so once the peel is over.
+        const proto = EndSessionDialog.EndSessionDialog.prototype;
+        const confirm = proto._confirm;
+        const tweaks = this;
+        this._dialogConfirm = confirm;
+        proto._confirm = async function (signal) {
+            this._stopTimer();
+            this._fadeOutDialog();
+            await tweaks._peelSession(PEEL_BLACK_AT + ENDING_MS);
+            return confirm.call(this, signal);
+        };
     }
 
-    _fadeOutSession() {
-        if (this._ending)
-            return;
-        const cover = new Background.SystemBackground();
-        cover.add_constraint(new Clutter.BindConstraint({
-            source: global.stage,
-            coordinate: Clutter.BindCoordinate.ALL,
-        }));
-        cover.opacity = 0;
-        global.stage.add_child(cover);
-        cover.ease({opacity: 255, duration: ENDING_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-        this._ending = cover;
-        console.log('kelpshell: session ending: the screen fades out');
-        // Over whatever is added to the stage after it.
-        global.stage.connectObject('child-added', (_stage, child) => {
-            if (child !== cover)
-                global.stage.set_child_above_sibling(cover, null);
-        }, cover);
-        // Why it went, if it goes before the shell exits.
-        cover.connect('destroy', () => {
-            global.stage.disconnectObject(cover);
-            console.log(`kelpshell: session ending: the cover is destroyed\n${new Error().stack}`);
-        });
-        cover.connect('notify::mapped', () => {
-            if (!cover.mapped)
-                console.log(`kelpshell: session ending: the cover is not shown\n${new Error().stack}`);
-        });
-        cover.connect('notify::opacity', () => {
-            if (cover.opacity < 255 && !cover.get_transition('opacity'))
-                console.log(`kelpshell: session ending: the cover is at opacity ${cover.opacity}\n${new Error().stack}`);
-        });
-        this._endingBackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
-            this._endingBackId = 0;
-            this._fadeInSession();
-            return GLib.SOURCE_REMOVE;
+    /**
+     * The session's end: the sidebar slides out, the windows shrink and
+     * fade, then the screen fades to black. Resolves after ms, when it is
+     * black. The black stays, over anything added to the stage after it,
+     * until the shell exits, or comes back after ENDING_BACK_MS if the
+     * session runs on.
+     */
+    _peelSession(ms) {
+        if (!this._ending) {
+            const animate = ms > 0 && St.Settings.get().enable_animations;
+            const mode = Clutter.AnimationMode.EASE_IN_CUBIC;
+            const peeled = [];
+            const sidebar = this.sidebar?.actor;
+            if (sidebar) {
+                peeled.push({actor: sidebar, back: {translation_x: sidebar.translation_x, opacity: sidebar.opacity}});
+                sidebar.ease({
+                    translation_x: -(sidebar.x + sidebar.width),
+                    opacity: 0,
+                    duration: animate ? PEEL_MS : 0,
+                    mode,
+                });
+            }
+            // The rest the shell draws over the windows (banners, frames,
+            // popups, dialogs) fades with them.
+            for (const actor of Main.layoutManager.uiGroup.get_children()) {
+                if (actor === sidebar || actor === global.window_group || !actor.visible)
+                    continue;
+                peeled.push({actor, back: {opacity: actor.opacity}});
+                actor.ease({opacity: 0, duration: animate ? PEEL_MS : 0, mode});
+            }
+            // Frames and outlines drawn beside the windows go with them;
+            // the wallpaper stays.
+            const windows = new Set(global.get_window_actors());
+            for (const actor of global.window_group.get_children()) {
+                if (windows.has(actor) || actor === Main.layoutManager._backgroundGroup || !actor.visible)
+                    continue;
+                peeled.push({actor, back: {opacity: actor.opacity}});
+                actor.ease({opacity: 0, duration: animate ? PEEL_MS : 0, mode});
+            }
+            for (const actor of windows) {
+                peeled.push({actor, back: {scale_x: 1, scale_y: 1, opacity: 255}});
+                actor.set_pivot_point(0.5, 0.5);
+                actor.ease({
+                    scale_x: PEEL_SCALE,
+                    scale_y: PEEL_SCALE,
+                    opacity: 0,
+                    duration: animate ? PEEL_MS : 0,
+                    mode,
+                });
+            }
+            const cover = blackCover();
+            cover.opacity = 0;
+            global.stage.add_child(cover);
+            cover.ease({
+                opacity: 255,
+                delay: animate ? PEEL_BLACK_AT : 0,
+                duration: animate ? ENDING_MS : 0,
+                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+            });
+            this._ending = {cover, peeled};
+            console.log('kelpshell: session ending: the desktop peels away');
+            global.stage.connectObject('child-added', (_stage, child) => {
+                if (child !== cover)
+                    global.stage.set_child_above_sibling(cover, null);
+            }, cover);
+            cover.connect('destroy', () => global.stage.disconnectObject(cover));
+            this._endingBackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
+                this._endingBackId = 0;
+                this._unpeelSession();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        return new Promise(resolve => {
+            if (ms <= 0) {
+                resolve();
+                return;
+            }
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+                resolve();
+                return GLib.SOURCE_REMOVE;
+            });
         });
     }
 
-    _fadeInSession() {
-        if (this._ending)
-            console.log(`kelpshell: session ending: the screen comes back\n${new Error().stack}`);
+    /** The session runs on: everything comes back. */
+    _unpeelSession() {
         if (this._endingBackId)
             GLib.source_remove(this._endingBackId);
         this._endingBackId = 0;
-        const cover = this._ending;
+        const ending = this._ending;
         this._ending = null;
-        cover?.ease({
-            opacity: 0, duration: ENDING_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onStopped: () => cover.destroy(),
+        if (!ending)
+            return;
+        console.log('kelpshell: session ending: the desktop comes back');
+        const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
+        for (const {actor, back} of ending.peeled)
+            actor.ease({...back, duration: PEEL_MS, mode});
+        ending.cover.ease({
+            opacity: 0, duration: ENDING_MS, mode,
+            onStopped: () => ending.cover.destroy(),
         });
     }
 
@@ -436,17 +527,20 @@ export class Tweaks {
         for (const id of this._endingIds ?? [])
             Gio.DBus.session.signal_unsubscribe(id);
         this._endingIds = [];
+        if (this._dialogConfirm)
+            EndSessionDialog.EndSessionDialog.prototype._confirm = this._dialogConfirm;
+        this._dialogConfirm = null;
         if (this._endingBackId)
             GLib.source_remove(this._endingBackId);
         this._endingBackId = 0;
-        // Disabled as the shell exits at the end of the session: the cover
-        // stays, so the last frame is the background. It goes by itself if
-        // the shell runs on after all.
-        const cover = this._ending;
+        // Disabled as the shell exits at the end of the session: the black
+        // stays, so the last frame is black. It goes by itself if the shell
+        // runs on after all.
+        const ending = this._ending;
         this._ending = null;
-        if (cover) {
+        if (ending) {
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
-                cover.destroy();
+                ending.cover.destroy();
                 return GLib.SOURCE_REMOVE;
             });
         }
@@ -456,6 +550,18 @@ export class Tweaks {
         Main.layoutManager.uiGroup.opacity = 255;
         this._startupBackdrop?.destroy();
         this._startupBackdrop = null;
+        if (this._sidebarLater)
+            global.compositor.get_laters().remove(this._sidebarLater);
+        this._sidebarLater = 0;
+        const actor = this.sidebar?.actor;
+        if (actor && (actor.translation_x || actor.opacity < 255)) {
+            actor.ease({
+                translation_x: 0,
+                opacity: 255,
+                duration: SIDEBAR_IN_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        }
     }
 
     /**
