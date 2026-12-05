@@ -228,6 +228,7 @@
     "files": ["<Super>e"],
     "toggle-sidebar": ["<Super>b"],
     "control-center": ["<Super>i"],           // Wi-Fi, Bluetooth, Focus, the sliders, power
+    "today": ["<Super>n"],                    // the calendar, the clocks, the notifications
     "shortcuts": ["<Super>slash"]             // a sheet of all these keys
   }
 }

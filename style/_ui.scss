@@ -182,3 +182,103 @@
 .kelp-row-back .kelp-row-title {
   font-weight: $weight-bold;
 }
+
+/* ---------- panels: Today (lib/today.js) ---------- */
+
+.kelp-month-head {
+  padding: 0 0 $space-2 $row-padding-x;
+}
+.kelp-month-name {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  color: $text;
+}
+.kelp-month-step {
+  padding: $space-3;
+  border-radius: $radius-pill;
+  color: $icon;
+  transition-duration: $motion-fast;
+}
+.kelp-month-step:hover,
+.kelp-month-step:selected {
+  background-color: $fill-hover;
+}
+.kelp-month-step-glyph {
+  icon-size: $icon-small;
+}
+.kelp-month-weekday {
+  padding-bottom: $space-2;
+  font-size: $text-caption;
+  font-weight: $weight-bold;
+  color: $text-tertiary;
+}
+/* A day is a capsule as high as a row, its dot under the number. */
+.kelp-day {
+  height: $row-height + $space-2;
+  border-radius: $tile-radius;
+  transition-duration: $motion-fast;
+}
+.kelp-day:hover,
+.kelp-day:selected {
+  background-color: $fill-hover;
+}
+.kelp-day:checked {
+  background-color: $fill-selected;
+}
+.kelp-day-number {
+  padding-top: $space-2;
+  font-size: $text-body;
+  color: $text;
+}
+.kelp-day-other .kelp-day-number {
+  color: $text-tertiary;
+}
+.kelp-day-today .kelp-day-number {
+  font-weight: $weight-bold;
+  color: -st-accent-color;
+}
+.kelp-day-dot {
+  width: $space-2;
+  height: $space-2;
+  margin-top: $space-1;
+  border-radius: $radius-pill;
+  background-color: $text-tertiary;
+}
+.kelp-day-today .kelp-day-dot {
+  background-color: -st-accent-color;
+}
+.kelp-panel-list {
+  spacing: $space-1;
+}
+.kelp-note-title {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  color: $text;
+}
+.kelp-note-body {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-note-icon {
+  icon-size: $icon-large;
+}
+.kelp-event-past {
+  opacity: 0.5; /* own: what is over, as the calendar apps dim it */
+}
+/* The button at the end of a heading, as Clear All over the notifications. */
+.kelp-heading-button {
+  padding: $space-1 $row-padding-x;
+  border-radius: $radius-pill;
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: $text-secondary;
+  transition-duration: $motion-fast;
+}
+.kelp-heading-button:hover,
+.kelp-heading-button:selected {
+  color: $text;
+  background-color: $fill-hover;
+}
+.kelp-row-more .kelp-row-title {
+  color: $text-secondary;
+}

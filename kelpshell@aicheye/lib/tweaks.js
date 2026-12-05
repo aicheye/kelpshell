@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Changes to the stock shell: hide the top bar, replace the overview with
-// the launcher, stack workspaces vertically, move notification banners, and
-// re-anchor the calendar and quick settings popups to the sidebar.
+// the launcher, stack workspaces vertically, and move notification banners.
 // Everything here is undone in disable().
 
 import Clutter from 'gi://Clutter';
@@ -16,12 +15,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {apartRect, windowRects} from './apart.js';
-import {ShadowBin} from './backdrop.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
 import {holdTransitions} from './settle.js';
-import {endRehearsal} from './warm.js';
 
 // The shell's time for its own opening animation (STARTUP_ANIMATION_TIME in layout.js).
 const STARTUP_MS = 500;
@@ -48,9 +45,6 @@ export class Tweaks {
     constructor(config, backdrop) {
         this._config = config;
         this._backdrop = backdrop;
-        this._menus = new Map();   // menu -> original anchoring
-        this._sources = new Set(); // sidebar actors a popup was opened from
-        this._menuWraps = new Map();   // popup content box -> {wrapper, bin}
         this._overrides = new Overrides();
         this._cornerHooks = new Map();   // hot corner -> id of its 'trigger' handler
         // Called when the Super key is tapped or a hot corner is hit, with
@@ -154,9 +148,6 @@ export class Tweaks {
         }, this);
 
         this._bannerByCard(true);
-
-        this._styleMenus(true);
-        this._clipStacks(true);
 
         // The shell is dark unless the "color-scheme" setting is
         // "prefer-light", so with the light style of Settings ("default")
@@ -476,114 +467,6 @@ export class Tweaks {
     }
 
     /**
-     * Give the calendar and quick settings popups the card material. The
-     * popup's content box moves into a wrapper that draws the material and
-     * the shadow under it (see ShadowBin in lib/backdrop.js for why the box
-     * does not draw them itself). The box keeps its border and has no
-     * background. The wrapper sits where the box was, inside the popup's
-     * bin.
-     */
-    _styleMenus(on) {
-        for (const role of ['dateMenu', 'quickSettings']) {
-            const menu = Main.panel.statusArea[role]?.menu;
-            const box = menu?.box;
-            const bin = menu?._boxPointer?.bin;
-            if (!box || !bin)
-                continue;
-            const wrapped = this._menuWraps.get(box);
-            if (on && !wrapped) {
-                bin.set_child(null);
-                const wrapper = new ShadowBin({
-                    style_class: `kelp-shadow kelp-shadow-${role.toLowerCase()}`,
-                    child: box,
-                });
-                bin.set_child(wrapper);
-                wrapper.setMaterial(this._backdrop);
-                this._menuWraps.set(box, {wrapper, bin});
-                box.add_style_class_name('kelp-menu');
-            } else if (!on && wrapped) {
-                box.remove_style_class_name('kelp-menu');
-                wrapped.wrapper.set_child(null);
-                wrapped.bin.set_child(box);
-                wrapped.wrapper.destroy();
-                this._menuWraps.delete(box);
-            }
-        }
-    }
-
-    /**
-     * The notifications of one app are a stack in the calendar popup: the
-     * newest lies over the others, and each of the others shows 10 px or
-     * less under the one before it. In the shell a notification has an
-     * opaque fill, which hides what is under it. With the fill of the
-     * popup here (.kelp-menu .message) the text of every notification
-     * under the first shows through it. So each one is cut to the part
-     * that is under the lower edge of the one before it, in a stack and
-     * while the stack opens and closes.
-     */
-    _clipStacks(on) {
-        const view = Main.panel.statusArea.dateMenu?._messageList?._messageView;
-        if (!view)
-            return;
-        // The view has each group in a bin of its own.
-        const groups = () => view.get_children().map(bin => bin.child)
-            .filter(group => group?._cover && group._headerBox);
-        const messages = group => group.get_children()
-            .filter(item => item !== group._cover && item !== group._headerBox);
-        if (!on) {
-            view.disconnectObject(this);
-            for (const group of groups()) {
-                group.disconnectObject(this);
-                for (const item of messages(group)) {
-                    item.disconnectObject(this);
-                    item.remove_clip();
-                }
-            }
-            return;
-        }
-        const clip = group => {
-            // The lower edge of the notification before, in the group. A
-            // notification is drawn inside its item, less its margin.
-            let edge = null;
-            for (const item of messages(group)) {
-                const box = item.get_allocation_box();
-                const over = edge === null ? 0 : Math.ceil(edge - box.y1);
-                if (over > 0)
-                    item.set_clip(0, over, box.get_width(), Math.max(0, box.get_height() - over));
-                else
-                    item.remove_clip();
-                const drawn = item.child?.has_allocation() ? item.child.get_allocation_box() : null;
-                edge = box.y1 + (drawn ? drawn.y2 : box.get_height());
-            }
-        };
-        const follow = (group, item) => {
-            if (item !== group._cover && item !== group._headerBox)
-                item.connectObject('notify::allocation', () => clip(group), this);
-        };
-        const track = group => {
-            group.connectObject(
-                'child-added', (_g, item) => {
-                    follow(group, item);
-                    clip(group);
-                },
-                'child-removed', (_g, item) => {
-                    item.disconnectObject(this);
-                    clip(group);
-                },
-                'notify::allocation', () => clip(group), this);
-            for (const item of group.get_children())
-                follow(group, item);
-            clip(group);
-        };
-        view.connectObject('child-added', (_v, bin) => {
-            if (bin.child?._cover && bin.child._headerBox)
-                track(bin.child);
-        }, this);
-        for (const group of groups())
-            track(group);
-    }
-
-    /**
      * A banner comes in next to the notification card of the sidebar,
      * with its top level with the card's top, and slides out of the
      * sidebar and back into it. Elsewhere it comes down from the top of
@@ -772,41 +655,6 @@ export class Tweaks {
     disable() {
         delete Main.panel.closeQuickSettings;
         delete Main.panel.closeCalendar;
-        // The popups go back to their top bar buttons first. Showing the bar
-        // further down makes each popup look at its source actor, and the
-        // sidebar card it was anchored to is already destroyed.
-        for (const [menu, saved] of this._menus) {
-            menu.disconnectObject(this);
-            menu.close();
-            // A popup that was closed a moment ago is still fading out:
-            // the Lock button of quick settings closes the popup and locks
-            // the screen in one go. Left to fade, it would be drawn for
-            // those 150 ms where the lines below put it, at the top left
-            // corner of the monitor, and in the shell's grey without the
-            // material. So it is hidden.
-            const pointer = menu._boxPointer;
-            if (pointer?.visible) {
-                pointer.remove_all_transitions();
-                pointer.hide();
-                pointer.opacity = 0;
-                pointer.translation_x = pointer.translation_y = 0;
-            }
-            menu.sourceActor = saved.sourceActor;
-            menu._arrowAlignment = saved.alignment;
-            menu._boxPointer.setSourceAlignment(0.5);
-            menu._boxPointer.updateArrowSide(saved.side);
-            menu._boxPointer.style = saved.style;
-            saved.anchor?.destroy();
-            if (saved.handler)
-                saved.handler.record.callback = saved.handler.original;
-        }
-        this._menus.clear();
-        for (const source of this._sources)
-            source.disconnectObject(this);
-        this._sources.clear();
-        this._clipStacks(false);
-        this._styleMenus(false);
-
         // Only what enable() got as far as saving is put back.
         if (this._colorScheme !== undefined) {
             Main.sessionMode.colorScheme = this._colorScheme;
@@ -848,207 +696,5 @@ export class Tweaks {
         const tracker = Main.wm._workspaceAnimation?._swipeTracker;
         if (tracker)
             tracker.orientation = Clutter.Orientation.HORIZONTAL;
-    }
-
-    /**
-     * Open or close a panel menu next to a sidebar actor.
-     * alignment: 0 lines the popup's top up with the actor, 1 its bottom.
-     */
-    toggleMenu(menu, source, alignment) {
-        if (!menu)
-            return;
-        if (menu.isOpen) {
-            menu.close();
-            return;
-        }
-        // Its turn in lib/warm.js ends: it is shown on the screen.
-        endRehearsal(menu.actor);
-        this._point(menu, source, alignment);
-        menu.open();
-        // The popup's own animation, once its first frame is drawn. See
-        // settle.js.
-        holdTransitions(menu._boxPointer,
-            ['opacity', 'translation-x', 'translation-y', 'scale-x', 'scale-y']);
-    }
-
-    /**
-     * The top bar button of a popup sets the popup's inline style on every
-     * open and close ("max-height" of the work area). The style this file
-     * needs is another one, and St drops the style of every actor in the
-     * popup, with the backgrounds it has drawn for them, each time the
-     * inline style of the popup changes. Opening the calendar then costs
-     * one frame of 17 to 19 ms to draw them again, and closing it one of 15
-     * to 18 ms for a new layout. The button's handler is replaced by one
-     * that only marks the button as active, which is the other thing it
-     * does.
-     *
-     * The handler is found in the signal list the menu keeps (gjs
-     * modules/core/_signals.js). Returns what disable() needs to put it
-     * back, or null when it was not found.
-     */
-    _takeButtonHandler(menu) {
-        const button = menu.sourceActor;
-        const record = Object.values(menu._signalConnections ?? {}).find(c =>
-            c.name === 'open-state-changed' && c.callback?.name === 'bound _onOpenStateChanged');
-        if (!record || !button)
-            return null;
-        const original = record.callback;
-        record.callback = (_menu, open) => {
-            if (open)
-                button.add_style_pseudo_class('active');
-            else
-                button.remove_style_pseudo_class('active');
-        };
-        return {record, original};
-    }
-
-    /**
-     * A popup is placed next to the actor it was opened from only while
-     * that actor is shown. The notifications card hides when the last
-     * notification is closed, and the calendar opened from it would then
-     * go to the top left corner of the screen, still open. When the actor
-     * hides, an empty actor of the same place and size takes over as the
-     * one the popup follows, so the popup stays where it is. It is kept
-     * until the popup is opened again: the popup still needs it while it
-     * fades out.
-     *
-     * The empty actor is given its allocation here. The popup reads the
-     * allocation of the actor it follows when it is laid out, and it is
-     * laid out before an actor that was added after it. An actor that has
-     * never been laid out reports a box from +infinity to -infinity. The
-     * popup's place then comes out as NaN, and Clutter refuses that box
-     * and gives what is in the popup no size. The calendar and the message
-     * list are then drawn without the card under them, and stay on the
-     * screen after the popup has closed, because an actor of no size
-     * redraws nothing (seen with the calendar open as the last
-     * notification was cleared).
-     */
-    _watchSource(source) {
-        if (this._sources.has(source))
-            return;
-        this._sources.add(source);
-        source.connectObject(
-            'notify::mapped', () => {
-                if (source.mapped)
-                    return;
-                for (const [menu, saved] of this._menus) {
-                    if (menu.sourceActor !== source || !menu.isOpen)
-                        continue;
-                    // The size from the allocation: a hidden actor reports
-                    // its natural size as its transformed size.
-                    const [x, y] = source.get_transformed_position();
-                    const [width, height] = source.get_allocation_box().get_size();
-                    saved.anchor = new St.Widget({reactive: false, x, y, width, height});
-                    Main.layoutManager.uiGroup.add_child(saved.anchor);
-                    saved.anchor.allocate(new Clutter.ActorBox({
-                        x1: x, y1: y, x2: x + width, y2: y + height,
-                    }));
-                    menu.sourceActor = saved.anchor;
-                    menu._boxPointer.setPosition(saved.anchor, menu._arrowAlignment);
-                }
-            },
-            'destroy', () => this._sources.delete(source),
-            this);
-    }
-
-    /**
-     * Inline style for a popup opened from the sidebar.
-     *
-     * -arrow-rise: the popup's distance from the sidebar, and the least
-     * distance the box pointer keeps between the popup and the top and
-     * bottom of the work area. Two layout gaps put the popup one gap inside
-     * the leftmost window on both axes. At one gap its corner would sit on
-     * the window's corner, and the two different radii would touch. The
-     * shell theme's own distance is 6px.
-     *
-     * max-height: the top bar button allows the whole work area. With the
-     * top bar hidden that is the monitor height, and a popup that tall is
-     * placed with its top above the screen. The limit is the work area less
-     * the distance above at each end.
-     *
-     * margin-bottom: the shell theme's bottom margin for top bar menus
-     * (1.75em) would add to the height.
-     */
-    _styleMenu(menu) {
-        const inset = 2 * this._config.values.layout.gap;
-        const index = Main.layoutManager.findIndexForActor(menu.sourceActor);
-        const area = Main.layoutManager.getWorkAreaForMonitor(index);
-        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const maxHeight = Math.floor(area.height / scale) - 2 * inset;
-        menu._boxPointer.style =
-            `max-height: ${maxHeight}px; margin-bottom: 0; -arrow-rise: ${inset}px;`;
-    }
-
-    /** Everything toggleMenu() gives a panel menu before it opens it. */
-    _point(menu, source, alignment) {
-        this._adopt(menu);
-        this._watchSource(source);
-        const saved = this._menus.get(menu);
-        saved.anchor?.destroy();
-        saved.anchor = null;
-        menu.sourceActor = source;
-        menu._arrowAlignment = alignment;
-        menu._boxPointer.setSourceAlignment(alignment);
-        menu._boxPointer.updateArrowSide(St.Side.LEFT);
-        this._styleMenu(menu);
-    }
-
-    /** Keep what disable() puts back on a panel menu, the first time it is used here. */
-    _adopt(menu) {
-        if (this._menus.has(menu))
-            return;
-        this._menus.set(menu, {
-            sourceActor: menu.sourceActor,
-            alignment: menu._arrowAlignment,
-            side: menu._boxPointer._userArrowSide,
-            style: menu._boxPointer.style,
-            handler: this._takeButtonHandler(menu),
-        });
-        // Where the button's handler could not be replaced, it still
-        // sets the popup's inline style on every open and close. This
-        // handler is connected after the button's, so it runs after it
-        // and puts the style below back both times. Without the close,
-        // the popup grows and jumps while it fades out.
-        menu.connectObject('open-state-changed', () => {
-            // Opened by something else than toggleMenu(), a key of the
-            // shell for example, during its turn in lib/warm.js.
-            if (menu.isOpen)
-                endRehearsal(menu.actor);
-            this._styleMenu(menu);
-        }, this);
-    }
-
-    /**
-     * For lib/warm.js: the calendar popup ('dateMenu') or the quick
-     * settings popup ('quickSettings') as toggleMenu() opens it next to
-     * source, not shown. null while it is open.
-     *
-     * The arrow side, the place and the style are set as toggleMenu() sets
-     * them. The popup is laid out for the side its arrow is on, and St
-     * drops the styles of every actor in a popup when the popup's own
-     * inline style changes, so a popup shown here as the top bar has it
-     * would be laid out and styled again on its first opening: the first
-     * show of the quick settings then takes 32 ms of the 34 that opening
-     * takes, against 3 later (measured).
-     */
-    rehearseMenu(role, source, alignment) {
-        const menu = Main.panel.statusArea[role]?.menu;
-        // Visible after a close for as long as it fades.
-        if (!menu?._boxPointer || !source?.mapped || menu.isOpen || menu.actor.visible)
-            return null;
-        this._point(menu, source, alignment);
-        menu._boxPointer.setPosition(source, alignment);
-        // The popup of the quick settings is inside another actor, which
-        // also holds what dims it under a submenu. Both are hidden while
-        // it is closed.
-        return {actor: menu.actor, inner: menu._boxPointer, isOpen: () => menu.isOpen};
-    }
-
-    toggleDateMenu(source) {
-        this.toggleMenu(Main.panel.statusArea.dateMenu?.menu, source, 0);
-    }
-
-    toggleQuickSettings(source) {
-        this.toggleMenu(Main.panel.statusArea.quickSettings?.menu, source, 1);
     }
 }

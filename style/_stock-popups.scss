@@ -1,108 +1,30 @@
 @use 'theme' as *;
 
-/* ---------- stock popups (calendar, quick settings) ---------- */
+/* ---------- the shell's popup menus (lib/stock.js) ---------- */
 
-/* The wrapper has the popup's own corner radius from the shell theme. Its
-   shadow is not a box-shadow: St cuts one off at the blur radius, and at 44px
-   that shows as the straight edges of a second rectangle around the popup.
-   lib/backdrop.js draws the shadow from these three values. */
-.kelp-shadow-datemenu,
-.kelp-shadow-quicksettings {
-  background-color: transparent;
-  box-shadow: none;
-  -kelp-shadow-y: 16px;
-  -kelp-shadow-blur: 44px;
-  -kelp-shadow-color: rgba(0, 0, 0, 0.45);
-}
-.kelp-shadow-datemenu {
-  border-radius: 30px; /* own: GNOME's calendar popup */
-}
-.kelp-shadow-quicksettings {
-  border-radius: 36px; /* own: GNOME's quick settings */
-}
+/* The shell's calendar and quick settings popups are not shown: Today
+   (lib/today.js) and Control Center (lib/control.js) are in their place.
+   What is left are the popups lib/stock.js gives the material: the window
+   menu, the input source switcher, the IBus candidates. */
+
 /* No background: the wrapper draws the material under the popup. */
 .kelp-menu {
   background-color: transparent;
   border: 1px solid $line;
   box-shadow: none;
 }
-/* The shell's flat buttons are not transparent. Their fill is #36363a, the
-   colour of the shell's own popup, so on that popup they have no visible
-   shape. The card material is darker, and on it each of them shows as a
-   grey disc: every day of the calendar, the weekday letters, the month and
-   its two arrows. Here they are transparent, and a state is a white fill at
-   a low opacity. A declaration in an extension's stylesheet replaces the
-   shell's whatever the selectors, so the fill of every state is given
-   again, today's too. */
-.kelp-menu .calendar-day,
-.kelp-menu .calendar-day-heading,
-.kelp-menu .calendar-month-label,
-.kelp-menu .pager-button,
+/* The shell's flat buttons are not transparent: their fill is the grey of
+   the shell's own popup. On the material a state is a fill at a low
+   opacity. */
 .kelp-menu .icon-button.flat {
   background-color: transparent;
 }
-.kelp-menu .calendar-day:hover,
-.kelp-menu .pager-button:hover,
 .kelp-menu .icon-button.flat:hover {
   background-color: $fill-hover;
 }
-.kelp-menu .calendar-day:selected,
 .kelp-menu .icon-button.flat:checked {
   background-color: $fill-selected;
 }
-.kelp-menu .calendar-day:selected:hover,
-.kelp-menu .calendar-day:active,
-.kelp-menu .pager-button:active,
 .kelp-menu .icon-button.flat:active {
-  background-color: $fill-pressed;
-}
-.kelp-menu .calendar-day.calendar-today {
-  background-color: -st-accent-color;
-}
-.kelp-menu .calendar-day.calendar-today:hover {
-  background-color: st-lighten(-st-accent-color, 4%);
-}
-.kelp-menu .calendar-day.calendar-today:active {
-  background-color: st-lighten(-st-accent-color, 9%);
-}
-/* The cards inside the calendar popup: a media player or a notification,
-   today's events, the world clocks, the weather. The shell fills them with
-   #54545a and #47474c, greys made to sit on its own popup, #36363a. On the
-   card material, which is darker, they are the brightest surfaces of the
-   popup. Here they are a white fill at a low opacity, as the fills on the
-   sidebar's cards are. Every state is given again, see above. */
-.kelp-menu .message,
-.kelp-menu .events-button,
-.kelp-menu .world-clocks-button,
-.kelp-menu .weather-button {
-  background-color: $fill-hover;
-}
-.kelp-menu .message:hover,
-.kelp-menu .message:focus,
-.kelp-menu .events-button:hover,
-.kelp-menu .events-button:focus,
-.kelp-menu .world-clocks-button:hover,
-.kelp-menu .world-clocks-button:focus,
-.kelp-menu .weather-button:hover,
-.kelp-menu .weather-button:focus {
-  background-color: $fill-selected;
-}
-.kelp-menu .message:active,
-.kelp-menu .events-button:active,
-.kelp-menu .world-clocks-button:active,
-.kelp-menu .weather-button:active {
-  background-color: $fill-pressed;
-}
-/* The notifications behind the first one of a collapsed group. */
-.kelp-menu .message:second-in-stack {
-  background-color: $fill-subtle;
-}
-.kelp-menu .message:lower-in-stack {
-  background-color: $fill-subtle;
-}
-.kelp-menu .message-media-control:hover {
-  background-color: $fill-hover;
-}
-.kelp-menu .message-media-control:active {
   background-color: $fill-pressed;
 }

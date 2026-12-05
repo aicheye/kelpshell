@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The rest of the shell's own floating surfaces in the card material, after
-// lib/tweaks.js (calendar and quick settings popups) and lib/dialogs.js
-// (prompts):
+// The shell's own floating surfaces in the card material, after
+// lib/dialogs.js (prompts). Its calendar and quick settings popups are not
+// shown: lib/today.js and lib/control.js are in their place.
 //
 //   - the window menu: a secondary click on a title bar, or Alt+Space
 //   - the OSD of volume, brightness and the like
 //   - the input source switcher (Super+Space)
 //   - the IBus candidate popup, the words offered while typing pinyin
-//   - the submenus of quick settings (Wi-Fi, Power Mode, Power Off, ...)
 //
 // The line: what the shell draws is in kelpshell's look, what an app draws
 // (its window, a GTK menu in it) is in the app's. In kelpshell's look a
@@ -18,7 +17,6 @@
 // here each surface gets the material.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -27,11 +25,6 @@ import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {ShadowBin} from './backdrop.js';
-import {isLight} from './config.js';
-
-// How far quick settings fade towards white behind an open submenu in the
-// light style: the shell's DIM_BRIGHTNESS, the other way.
-const LIGHT_DIM = 0.4;
 
 export class StockStyle {
     constructor(backdrop) {
@@ -39,8 +32,6 @@ export class StockStyle {
         this._injections = new InjectionManager();
         // box -> undo(), for every box that was given the material.
         this._wrapped = new Map();
-        // Submenus of quick settings that have the material themselves.
-        this._attached = new Set();
     }
 
     enable() {
@@ -79,54 +70,19 @@ export class StockStyle {
         // After the OSD manager, which makes the OSD of a new monitor on
         // the same signal.
         Main.layoutManager.connectObject('monitors-changed', () => this._wrapOsds(), this);
-
-        const qs = Main.panel.statusArea.quickSettings?.menu;
-        qs?.connectObject('open-state-changed', (_m, open) => {
-            if (open)
-                this._attachSubmenus(qs.actor);
-        }, this);
-        if (qs)
-            this._attachSubmenus(qs.actor);
-        // Behind an open submenu the shell darkens the popup, which turns the
-        // light material grey. In the light style it fades to white.
-        /* eslint-disable no-invalid-this */
-        if (qs?._setDimmed) {
-            this._injections.overrideMethod(qs, '_setDimmed', original => function (dim) {
-                if (!isLight()) {
-                    original.call(this, dim);
-                    return;
-                }
-                const value = 127 * (1 + (dim ? LIGHT_DIM : 0));
-                const color = new Cogl.Color({red: value, green: value, blue: value, alpha: 255});
-                this._boxPointer.ease_property('@effects.dim.brightness', color, {
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                    duration: 200,
-                    onStopped: () => (this._dimEffect.enabled = dim),
-                });
-                this._dimEffect.enabled = true;
-            });
-        }
-        /* eslint-enable no-invalid-this */
     }
 
     disable() {
         this._injections.clear();
         Main.layoutManager.disconnectObject(this);
-        Main.panel.statusArea.quickSettings?.menu?.disconnectObject(this);
         for (const undo of [...this._wrapped.values()])
             undo();
         this._wrapped.clear();
-        for (const actor of this._attached) {
-            this._backdrop.detach(actor);
-            actor.remove_style_class_name('kelp-menu');
-        }
-        this._attached.clear();
     }
 
     /**
      * The content box of a popup menu (a BoxPointer) into a wrapper with
-     * the material, in the box pointer's bin, as lib/tweaks.js does it for
-     * the calendar popup.
+     * the material, in the box pointer's bin.
      */
     _wrapBoxPointer(box, bin, shadowClass) {
         if (!box || !bin || this._wrapped.has(box) || bin.child !== box)
@@ -191,23 +147,6 @@ export class StockStyle {
             under.destroy();
         });
         this._wrapped.set(box, undo);
-    }
-
-    /**
-     * A submenu of quick settings lies over the toggles, which the shell
-     * darkens meanwhile: it has the material itself, as a card on a card.
-     * It is not in the popup's box but beside it, so it gets the class of
-     * the box for its rows too.
-     */
-    _attachSubmenus(actor) {
-        if (actor.has_style_class_name?.('quick-toggle-menu') && !this._attached.has(actor)) {
-            this._attached.add(actor);
-            actor.add_style_class_name('kelp-menu');
-            this._backdrop.attach(actor, 'border-radius: 24px; ');
-            actor.connect('destroy', () => this._attached.delete(actor));
-        }
-        for (const child of actor.get_children())
-            this._attachSubmenus(child);
     }
 
     _remember(box, undo) {

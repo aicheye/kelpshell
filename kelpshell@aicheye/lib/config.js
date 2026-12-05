@@ -189,6 +189,7 @@ export const DEFAULTS = {
         'files': ['<Super>e'],
         'toggle-sidebar': ['<Super>b'],
         'control-center': ['<Super>i'],
+        'today': ['<Super>n'],
         'shortcuts': ['<Super>slash'],
     },
 };

@@ -1305,6 +1305,126 @@
   font-weight: 700;
 }
 
+/* ---------- panels: Today (lib/today.js) ---------- */
+.kelp-month-head {
+  padding: 0 0 4px 12px;
+}
+
+.kelp-month-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f4f4f6;
+}
+
+.kelp-month-step {
+  padding: 6px;
+  border-radius: 99px;
+  color: rgba(255, 255, 255, 0.8);
+  transition-duration: 80ms;
+}
+
+.kelp-month-step:hover,
+.kelp-month-step:selected {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.kelp-month-step-glyph {
+  icon-size: 14px;
+}
+
+.kelp-month-weekday {
+  padding-bottom: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* A day is a capsule as high as a row, its dot under the number. */
+.kelp-day {
+  height: 36px;
+  border-radius: 7px;
+  transition-duration: 80ms;
+}
+
+.kelp-day:hover,
+.kelp-day:selected {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.kelp-day:checked {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kelp-day-number {
+  padding-top: 4px;
+  font-size: 13px;
+  color: #f4f4f6;
+}
+
+.kelp-day-other .kelp-day-number {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.kelp-day-today .kelp-day-number {
+  font-weight: 700;
+  color: -st-accent-color;
+}
+
+.kelp-day-dot {
+  width: 4px;
+  height: 4px;
+  margin-top: 2px;
+  border-radius: 99px;
+  background-color: rgba(255, 255, 255, 0.42);
+}
+
+.kelp-day-today .kelp-day-dot {
+  background-color: -st-accent-color;
+}
+
+.kelp-panel-list {
+  spacing: 2px;
+}
+
+.kelp-note-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f4f4f6;
+}
+
+.kelp-note-body {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.kelp-note-icon {
+  icon-size: 24px;
+}
+
+.kelp-event-past {
+  opacity: 0.5; /* own: what is over, as the calendar apps dim it */
+}
+
+/* The button at the end of a heading, as Clear All over the notifications. */
+.kelp-heading-button {
+  padding: 2px 12px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.62);
+  transition-duration: 80ms;
+}
+
+.kelp-heading-button:hover,
+.kelp-heading-button:selected {
+  color: #f4f4f6;
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.kelp-row-more .kelp-row-title {
+  color: rgba(255, 255, 255, 0.62);
+}
+
 /* ---------- menus beside the sidebar ---------- */
 .kelp-side-menu {
   padding: 6px;
@@ -1897,28 +2017,11 @@
   color: #ffffff;
 }
 
-/* ---------- stock popups (calendar, quick settings) ---------- */
-/* The wrapper has the popup's own corner radius from the shell theme. Its
-   shadow is not a box-shadow: St cuts one off at the blur radius, and at 44px
-   that shows as the straight edges of a second rectangle around the popup.
-   lib/backdrop.js draws the shadow from these three values. */
-.kelp-shadow-datemenu,
-.kelp-shadow-quicksettings {
-  background-color: transparent;
-  box-shadow: none;
-  -kelp-shadow-y: 16px;
-  -kelp-shadow-blur: 44px;
-  -kelp-shadow-color: rgba(0, 0, 0, 0.45);
-}
-
-.kelp-shadow-datemenu {
-  border-radius: 30px; /* own: GNOME's calendar popup */
-}
-
-.kelp-shadow-quicksettings {
-  border-radius: 36px; /* own: GNOME's quick settings */
-}
-
+/* ---------- the shell's popup menus (lib/stock.js) ---------- */
+/* The shell's calendar and quick settings popups are not shown: Today
+   (lib/today.js) and Control Center (lib/control.js) are in their place.
+   What is left are the popups lib/stock.js gives the material: the window
+   menu, the input source switcher, the IBus candidates. */
 /* No background: the wrapper draws the material under the popup. */
 .kelp-menu {
   background-color: transparent;
@@ -1926,97 +2029,22 @@
   box-shadow: none;
 }
 
-/* The shell's flat buttons are not transparent. Their fill is #36363a, the
-   colour of the shell's own popup, so on that popup they have no visible
-   shape. The card material is darker, and on it each of them shows as a
-   grey disc: every day of the calendar, the weekday letters, the month and
-   its two arrows. Here they are transparent, and a state is a white fill at
-   a low opacity. A declaration in an extension's stylesheet replaces the
-   shell's whatever the selectors, so the fill of every state is given
-   again, today's too. */
-.kelp-menu .calendar-day,
-.kelp-menu .calendar-day-heading,
-.kelp-menu .calendar-month-label,
-.kelp-menu .pager-button,
+/* The shell's flat buttons are not transparent: their fill is the grey of
+   the shell's own popup. On the material a state is a fill at a low
+   opacity. */
 .kelp-menu .icon-button.flat {
   background-color: transparent;
 }
 
-.kelp-menu .calendar-day:hover,
-.kelp-menu .pager-button:hover,
 .kelp-menu .icon-button.flat:hover {
   background-color: rgba(255, 255, 255, 0.07);
 }
 
-.kelp-menu .calendar-day:selected,
 .kelp-menu .icon-button.flat:checked {
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.kelp-menu .calendar-day:selected:hover,
-.kelp-menu .calendar-day:active,
-.kelp-menu .pager-button:active,
 .kelp-menu .icon-button.flat:active {
-  background-color: rgba(255, 255, 255, 0.16);
-}
-
-.kelp-menu .calendar-day.calendar-today {
-  background-color: -st-accent-color;
-}
-
-.kelp-menu .calendar-day.calendar-today:hover {
-  background-color: st-lighten(-st-accent-color, 4%);
-}
-
-.kelp-menu .calendar-day.calendar-today:active {
-  background-color: st-lighten(-st-accent-color, 9%);
-}
-
-/* The cards inside the calendar popup: a media player or a notification,
-   today's events, the world clocks, the weather. The shell fills them with
-   #54545a and #47474c, greys made to sit on its own popup, #36363a. On the
-   card material, which is darker, they are the brightest surfaces of the
-   popup. Here they are a white fill at a low opacity, as the fills on the
-   sidebar's cards are. Every state is given again, see above. */
-.kelp-menu .message,
-.kelp-menu .events-button,
-.kelp-menu .world-clocks-button,
-.kelp-menu .weather-button {
-  background-color: rgba(255, 255, 255, 0.07);
-}
-
-.kelp-menu .message:hover,
-.kelp-menu .message:focus,
-.kelp-menu .events-button:hover,
-.kelp-menu .events-button:focus,
-.kelp-menu .world-clocks-button:hover,
-.kelp-menu .world-clocks-button:focus,
-.kelp-menu .weather-button:hover,
-.kelp-menu .weather-button:focus {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.kelp-menu .message:active,
-.kelp-menu .events-button:active,
-.kelp-menu .world-clocks-button:active,
-.kelp-menu .weather-button:active {
-  background-color: rgba(255, 255, 255, 0.16);
-}
-
-/* The notifications behind the first one of a collapsed group. */
-.kelp-menu .message:second-in-stack {
-  background-color: rgba(255, 255, 255, 0.05);
-}
-
-.kelp-menu .message:lower-in-stack {
-  background-color: rgba(255, 255, 255, 0.05);
-}
-
-.kelp-menu .message-media-control:hover {
-  background-color: rgba(255, 255, 255, 0.07);
-}
-
-.kelp-menu .message-media-control:active {
   background-color: rgba(255, 255, 255, 0.16);
 }
 
@@ -2027,7 +2055,7 @@
    (#2e2e33 to #5a5a5e) are made for its own grey popups and are given again
    here for every state, since a declaration here replaces the shell's
    whatever the selectors. Fills: 0.08 at rest, 0.12 under the pointer, 0.16
-   pressed, as on the calendar popup above. */
+   pressed. */
 .kelp-shadow-popup,
 .kelp-shadow-osd,
 .kelp-shadow-switcher {
@@ -2042,17 +2070,6 @@
 .kelp-menu.popup-menu-content,
 .kelp-menu.candidate-popup-content {
   border-radius: 14px;
-}
-
-/* The calendar and quick settings boxes are popup-menu-content too. They
-   keep the radius of their wrapper, or the border runs inside the
-   material's corners and the window shows between them. */
-.kelp-menu.datemenu-popover {
-  border-radius: 30px; /* own: GNOME's calendar popup */
-}
-
-.kelp-menu.quick-settings {
-  border-radius: 36px; /* own: GNOME's quick settings */
 }
 
 /* The OSD is a pill in the shell. The material's corners are drawn one
@@ -2083,7 +2100,7 @@
   border-radius: 28px; /* own: GNOME's switcher */
 }
 
-/* Menu rows: the window menu, the submenus of quick settings. */
+/* Menu rows: the window menu. */
 .kelp-menu .popup-menu-item,
 .kelp-menu .popup-menu-item:insensitive {
   background-color: transparent;
@@ -2103,77 +2120,6 @@
 
 .kelp-menu .popup-sub-menu {
   background-color: rgba(255, 255, 255, 0.05);
-}
-
-/* Quick settings: the toggles, the buttons of the top row, the submenus.
-   A submenu has the material itself (lib/stock.js). */
-.kelp-menu .quick-toggle,
-.kelp-menu .quick-toggle-menu-button,
-.kelp-menu .quick-settings-system-item .icon-button,
-.kelp-menu .message-list-clear-button {
-  background-color: rgba(255, 255, 255, 0.07);
-}
-
-.kelp-menu .quick-toggle:hover,
-.kelp-menu .quick-toggle:focus,
-.kelp-menu .quick-toggle-menu-button:hover,
-.kelp-menu .quick-toggle-menu-button:focus,
-.kelp-menu .quick-settings-system-item .icon-button:hover,
-.kelp-menu .quick-settings-system-item .icon-button:focus,
-.kelp-menu .message-list-clear-button:hover,
-.kelp-menu .message-list-clear-button:focus {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.kelp-menu .quick-toggle:active,
-.kelp-menu .quick-toggle-menu-button:active,
-.kelp-menu .quick-settings-system-item .icon-button:active,
-.kelp-menu .message-list-clear-button:active {
-  background-color: rgba(255, 255, 255, 0.16);
-}
-
-.kelp-menu .quick-toggle:checked,
-.kelp-menu .quick-toggle:checked:focus {
-  background-color: -st-accent-color;
-}
-
-.kelp-menu .quick-toggle:checked:hover,
-.kelp-menu .quick-toggle-menu-button:checked,
-.kelp-menu .quick-toggle-menu-button:checked:focus {
-  background-color: st-lighten(-st-accent-color, 4%);
-}
-
-.kelp-menu .quick-toggle:checked:active,
-.kelp-menu .quick-toggle-menu-button:checked:hover {
-  background-color: st-lighten(-st-accent-color, 8%);
-}
-
-.kelp-menu .quick-toggle-menu-button:checked:active {
-  background-color: st-lighten(-st-accent-color, 12%);
-}
-
-.kelp-menu .quick-toggle-menu .header .icon {
-  background-color: rgba(255, 255, 255, 0.1);
-}
-
-.kelp-menu .quick-toggle-menu .header .icon.active {
-  background-color: -st-accent-color;
-}
-
-/* Scroll bars: the calendar popup's notifications and clocks. */
-.kelp-menu StScrollBar > .vhandle,
-.kelp-menu StScrollBar > .hhandle {
-  background-color: rgba(255, 255, 255, 0.25);
-}
-
-.kelp-menu StScrollBar > .vhandle:hover,
-.kelp-menu StScrollBar > .hhandle:hover {
-  background-color: rgba(255, 255, 255, 0.35);
-}
-
-.kelp-menu StScrollBar > .vhandle:active,
-.kelp-menu StScrollBar > .hhandle:active {
-  background-color: rgba(255, 255, 255, 0.45);
 }
 
 /* Input source switcher. */
