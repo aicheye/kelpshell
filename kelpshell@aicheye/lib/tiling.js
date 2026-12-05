@@ -4080,6 +4080,20 @@ class FocusRing {
     }
 }
 
+
+/**
+ * A key for each monitor, by its index: the make, model and serial number
+ * of the screens it shows, or their connectors when they have none.
+ */
+function monitorKeys() {
+    const keys = [];
+    for (const logical of global.backend.get_monitor_manager().get_logical_monitors()) {
+        keys[logical.get_number()] = logical.get_monitors().map(m =>
+            [m.get_vendor(), m.get_product(), m.get_serial()].filter(Boolean).join(':') ||
+            m.get_connector()).sort().join('+');
+    }
+    return keys;
+}
 export class Tiling {
     constructor(config, animator) {
         this.config = config;
@@ -4221,7 +4235,10 @@ export class Tiling {
                 this._unpeekSoon();
             },
             this);
+        this._monitorKeys = monitorKeys();
+        this._away ??= new Map();
         Main.layoutManager.connectObject('monitors-changed', () => {
+            this._monitorsChanged();
             for (const win of [...this.tiles.keys()])
                 this._rehome(win);
             this.layoutAll(false);
@@ -5917,15 +5934,63 @@ export class Tiling {
     }
 
     /** The window changed workspace or monitor: move it to that strip. */
+    /**
+     * A monitor that goes away has its windows remembered with their
+     * places on it (_away, see _rehome), and when it comes back, known by
+     * its make, model and serial number, they go back there, in their
+     * order and at their widths. Without this they stayed on the laptop's
+     * screen, narrowed to its size.
+     *
+     * Mutter moves the windows off a monitor that goes away, and some
+     * back, before monitors-changed: _rehome remembers and restores them
+     * as they move, with the keys from before the change.
+     */
+    _monitorsChanged() {
+        const now = monitorKeys();
+        this._monitorKeys = now;
+        for (const win of [...this._away.keys()]) {
+            if (!this.tiles.has(win))
+                this._away.delete(win);
+        }
+        // From the left, so that each goes right of the one before it.
+        const back = [...this._away]
+            .filter(([, away]) => now.includes(away.key))
+            .sort((a, b) => a[1].place.index - b[1].place.index);
+        for (const [win, away] of back) {
+            const monitor = now.indexOf(away.key);
+            if (win.get_monitor() !== monitor)
+                win.move_to_monitor(monitor);
+            else
+                this._rehome(win);
+        }
+    }
+
     _rehome(win) {
         const tile = this.tiles.get(win);
         if (!tile || tile.grabbed || this._rehomeHeld)
             return;
         const strip = this._stripFor(win);
+        const now = monitorKeys();
+        const key = strip ? now[strip.monitor] : null;
+        const away = this._away?.get(win);
+        // Back on the monitor it was on before that went away, at the
+        // place it had there, also when it is on that strip already.
+        if (away && key === away.key && strip === tile.strip && tile.column) {
+            this._away.delete(win);
+            strip.remove(tile);
+            strip.restore(tile, away.place, away.proportion);
+            strip.layout(true);
+            this._changed();
+            return;
+        }
         if (!strip || strip === tile.strip)
             return;
         const old = tile.strip;
         const proportion = tile.column?.proportion ?? null;
+        // Off a monitor that has gone away: remembered for its return.
+        const oldKey = old ? this._monitorKeys?.[old.monitor] : null;
+        if (oldKey && !now.includes(oldKey) && !away && old.columns.includes(tile.column))
+            this._away.set(win, {key: oldKey, place: old.placeOf(tile), proportion});
         if (old?.columns.includes(tile.column))
             tile.places.set(old, old.placeOf(tile));
         old?.remove(tile);
@@ -5940,9 +6005,15 @@ export class Tiling {
         // that had the focus there. A window sent down and up again went
         // to the end of the strip it came from: that strip has no focus
         // once its focused window has left.
-        const place = old?.monitor === strip.monitor ? tile.places.get(strip) : null;
+        let place = old?.monitor === strip.monitor ? tile.places.get(strip) : null;
+        let width = proportion;
+        if (away && key === away.key) {
+            this._away.delete(win);
+            place = away.place;
+            width = away.proportion;
+        }
         if (place)
-            strip.restore(tile, place, proportion);
+            strip.restore(tile, place, width);
         else
             strip.addColumn(tile, null, proportion);
         if (win.has_focus()) {
