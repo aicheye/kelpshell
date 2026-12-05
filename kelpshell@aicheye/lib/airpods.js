@@ -191,9 +191,9 @@ const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
 // cancellation), 'ancOnly' (off, noise cancellation), or none.
 // symbol: the SF Symbol of the output list and the volume icon, 'buds' or
 // 'max'; Beats have none and get the theme's headphones.
-// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh, with the
-// first of colors after it where there are colours (AirPods Max: the
-// config's maxColor).
+// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh, with a
+// colour of colors after it where there are colours: the config's maxColor
+// for AirPods Max, its color for Beats, else the first.
 const MODELS = [
     // AirPods 1 look as AirPods 2 do.
     {name: 'AirPods', products: [0x2002], numbers: ['A1523', 'A1722'], kind: 'buds', symbol: 'buds', picture: 'airpods-2'},
@@ -894,7 +894,8 @@ class Pods {
             return null;
         let name = model.picture;
         if (model.colors) {
-            const wanted = model.symbol === 'max' ? this._manager.values.maxColor : '';
+            const values = this._manager.values;
+            const wanted = model.symbol === 'max' ? values.maxColor : values.color;
             name += `-${model.colors.includes(wanted) ? wanted : model.colors[0]}`;
         }
         return Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, `${name}.png`]));
