@@ -603,13 +603,14 @@ class Tipi {
             this._updateList(me);
     }
 
-    // Both listed, the one playing first. Again when that changes, and when
-    // the AirPods forgot it.
+    // Both listed, the one playing first, when the AirPods do not list this
+    // computer. Listed, it is left alone: a new order at each handoff made
+    // the iPhone drop the AirPods for a moment.
     _updateList(me) {
+        if (this._myFlags & HOST_LISTED)
+            return;
         const mineFirst = (this._myFlags & HOST_PLAYS) !== 0;
         const same = this._listedWith === this._partner && this._listedFirst === mineFirst;
-        if (same && (this._myFlags & HOST_LISTED))
-            return;
         const now = GLib.get_monotonic_time();
         if ((same && now - this._listedAt < TIPI_LIST_REPEAT_MS * 1000) || this._lists >= TIPI_LISTS_MAX)
             return;
