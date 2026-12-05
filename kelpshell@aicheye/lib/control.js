@@ -372,9 +372,11 @@ class KeepAwake {
  * row, whose devices are the page of the volume slider.
  */
 export class ControlCenter extends SideMenu {
-    constructor(sidebar, output) {
+    /** output: the sound menu; volume: the volume row of the sidebar, whose level the slider follows. */
+    constructor(sidebar, output, volume) {
         super(sidebar, 'kelp-control-center');
         this._output = output;
+        this._volume = volume;
         this._blocksBanners = true;
         this._qs = Main.panel.statusArea.quickSettings ?? null;
         this._actions = SystemActions.getDefault();
@@ -653,6 +655,14 @@ export class ControlCenter extends SideMenu {
         this._watch(control, ['active-output-update', follow], ['default-sink-changed', follow]);
         row.actor.connect('destroy', () => watched?.disconnectObject(row));
         follow();
+        // As fast as the sidebar's slider: also the levels AirPods send
+        // before PipeWire has them.
+        const unwatch = this._volume?.watchLevel(level => {
+            if (!row.slider.held && !stream()?.is_muted)
+                row.slider.value = level;
+        });
+        if (unwatch)
+            row.actor.connect('destroy', unwatch);
         this._steady(row.slider, value => {
             const sink = stream();
             if (!sink)

@@ -999,6 +999,26 @@
   padding: 8px 8px;
 }
 
+/* The level beside the volume icon of the collapsed sidebar while it
+   changes (VolumeFlyout in lib/sidebar.js): a bar as the media card's. */
+.kelp-volume-flyout {
+  padding: 12px;
+  border-radius: 16px;
+}
+
+.kelp-volume-flyout-bar {
+  width: 160px;
+  height: 6px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kelp-volume-flyout-fill {
+  height: 6px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.85);
+}
+
 /* ---------- AirPods ---------- */
 .kelp-airpods-levels {
   spacing: 16px;
