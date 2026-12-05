@@ -3,8 +3,9 @@
 // The workspace overview (Super+O): every workspace of the primary monitor
 // as one row, each row its strip of columns drawn smaller, in their order
 // and at their widths, with the windows of a column stacked as they are.
-// Each other monitor is one row more under them, without a number: it has
-// the one strip. Its windows fly in from where they are on it.
+// Each other monitor has an overview of its own on it, at the same time:
+// one row without a number, as it has the one strip. A window is dragged
+// from one monitor's rows to another's.
 // The row of the active workspace is lit, and an empty workspace is an
 // empty row.
 //
@@ -19,7 +20,7 @@
 // rows go back out, and the sidebar slides back in.
 //
 // A window under the pointer grows a little and has a close and a minimize
-// button on its top right corner. Minimized windows are at the end of the
+// button in its top right corner. Minimized windows are at the end of the
 // row of their workspace, faded; a click brings one back.
 //
 // A click on a window focuses it, on its workspace, with its column in
@@ -69,10 +70,13 @@ const BACK_MS = 360;           // the closing: a window to its real place and si
 const DIM_MS = 300;            // the darkening of the wallpaper, in and out
 const FLOAT_MS = 200;          // a window on no strip fades where it is
 const SIDEBAR_MS = 320;        // the sidebar out and back
+const FROST_MS = 150;          // the blur under the sidebar out as it opens, back as the windows land
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const HOVER_GROW = 0.05;       // a window under the pointer grows by this share of its size
 const HOVER_MS = 140;          // to that size and back, and its buttons in and out
+const CONTROLS_OUT = 0.35;     // share of the buttons' height they stand out of the window's corner
+const CONTROLS_FROM = 0.85;    // the scale the buttons come in from
 const MINIMIZED_OPACITY = 140; // a minimized window, at the end of its row
 const SCROLL_MS = 120;
 // A workspace that goes away, as a row of the sidebar's list does: its row
@@ -167,11 +171,15 @@ export class Overview {
         this._overlay.add_child(this._rowLayer);
         this._overlay.add_child(this._windowLayer);
         // Close and minimize, over the window under the pointer.
-        this._controls = new St.BoxLayout({style_class: 'kelp-overview-controls', opacity: 0, visible: false});
+        this._controls = new St.BoxLayout({
+            style_class: 'kelp-overview-controls', opacity: 0, visible: false, reactive: true,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
         const button = (icon, name, fn) => {
             const b = new St.Button({
                 style_class: 'kelp-overview-button',
                 child: new St.Icon({icon_name: icon}),
+                can_focus: false,
                 accessible_name: name,
             });
             b.connect('clicked', () => {
@@ -217,7 +225,7 @@ export class Overview {
         this._syncId = 0;
         this._overlay.destroy();
         this._overlay = this._veil = this._controls = null;
-        this._hover = null;
+        this._hover = this._controlsNode = null;
         this.sidebar = null;
         this._rowLayer = this._windowLayer = null;
         this._rows.clear();
@@ -253,12 +261,34 @@ export class Overview {
         return Main.layoutManager.primaryMonitor;
     }
 
-    /** The overlay and the cover of the windows on monitor. */
+    /**
+     * The overlay over every monitor: the primary one, monitor, has the
+     * rows of the workspaces, each other monitor its own row.
+     */
     _place(monitor) {
         this._monitorRect = monitor;
-        this._overlay.set_position(monitor.x, monitor.y);
-        this._overlay.set_size(monitor.width, monitor.height);
-        this._veil.set_size(monitor.width, monitor.height);
+        const all = this._bounds();
+        this._origin = {x: all.x, y: all.y};
+        this._overlay.set_position(all.x, all.y);
+        this._overlay.set_size(all.width, all.height);
+        this._veil.set_size(all.width, all.height);
+    }
+
+    /** The rectangle round every monitor, in the stage's coordinates. */
+    _bounds() {
+        const ms = Main.layoutManager.monitors;
+        const x = Math.min(...ms.map(m => m.x));
+        const y = Math.min(...ms.map(m => m.y));
+        const x1 = Math.max(...ms.map(m => m.x + m.width));
+        const y1 = Math.max(...ms.map(m => m.y + m.height));
+        return {x, y, width: x1 - x, height: y1 - y};
+    }
+
+    /** The rectangle of monitor index in the overlay's coordinates. */
+    _inOverlay(index) {
+        const m = Main.layoutManager.monitors[index] ?? this._monitorRect;
+        const o = this._origin ?? {x: 0, y: 0};
+        return {x: m.x - o.x, y: m.y - o.y, width: m.width, height: m.height};
     }
 
     // ---- opening and closing ----
@@ -283,7 +313,7 @@ export class Overview {
         this._scrollY = 0;
         this._press = this._drag = null;
         this._place(monitor);
-        this._cover(monitor);
+        this._cover();
         this._stack();
 
         const active = global.workspace_manager.get_active_workspace();
@@ -346,9 +376,6 @@ export class Overview {
             }
             this._apply(node, node.now);
         }
-        const m = this._monitorRect;
-        const off = r => Math.hypot(r.x + r.w / 2 - m.width / 2, r.y + r.h / 2 - m.height / 2);
-        flying.sort((a, b) => off(a.now) - off(b.now));
         for (const node of flying)
             node.timing = {ms: FLY_MS, ease: EASE.quint};
         this._raiseActive(active);
@@ -361,7 +388,14 @@ export class Overview {
             if (!this.isOpen)
                 return;
             this._sidebarAway(true, SIDEBAR_MS);
+            // Windows under the pointer grow once they are in their rows,
+            // not on their way there.
             this._animate(FLY_MS);
+            clearTimeout(this._settleId);
+            this._settleId = setTimeout(() => {
+                this._settleId = 0;
+                this._settled = this.isOpen;
+            }, adjustAnimationTime(FLY_MS));
         });
     }
 
@@ -373,8 +407,15 @@ export class Overview {
         if (!this.isOpen)
             return;
         this.isOpen = false;
+        this._settled = false;
+        clearTimeout(this._settleId);
+        this._settleId = 0;
         this._endDrag(false);
         this._setHover(null);
+        // The buttons go at once: they do not fly back with the window.
+        this._controls.hide();
+        this._controls.opacity = 0;
+        this._controlsNode = null;
         Main.popModal(this._grab);
         this._grab = null;
         this._overlay.reactive = false;
@@ -475,6 +516,12 @@ export class Overview {
         // window the sidebar only fades, and they fade with it.
         const fade = this._tiling.fade;
         const shift = this.sidebar?.awayShift?.() ?? 0;
+        // The blur is of the real windows, which are covered: it goes at
+        // once, and is back over the last FROST_MS of the windows' way.
+        if (away)
+            fade?.frostTo(0, FROST_MS);
+        else
+            fade?.frostTo(1, ms > 0 ? FROST_MS : 0, ms > 0 ? Math.max(0, BACK_MS - FROST_MS) : 0);
         if (!away) {
             fade?.slideTo(0, ms);
             fade?.fadeTo(1, ms);
@@ -537,16 +584,17 @@ export class Overview {
      * the sidebar: the windows are seen only through their clones. The
      * shell's slide between workspaces is drawn under it too.
      */
-    _cover(monitor) {
+    _cover() {
         this._base?.destroy();
+        const all = this._bounds();
         const base = new St.Widget({
-            x: monitor.x, y: monitor.y,
-            width: monitor.width, height: monitor.height,
+            x: all.x, y: all.y,
+            width: all.width, height: all.height,
             clip_to_allocation: true,
         });
         base.add_child(new Clutter.Clone({
             source: Main.layoutManager._backgroundGroup,
-            x: -monitor.x, y: -monitor.y,
+            x: -all.x, y: -all.y,
         }));
         Main.uiGroup.insert_child_above(base, global.window_group);
         this._base = base;
@@ -651,19 +699,21 @@ export class Overview {
         }).join(';');
     }
 
-    /** The work area of the strips and the room between their windows. */
-    _strip() {
-        const primary = global.display.get_primary_monitor();
-        const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(primary);
+    /** The work area of the strips of monitor and the room between their windows. */
+    _strip(monitor = global.display.get_primary_monitor()) {
+        const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(monitor);
         const gap = this._config.values.layout.gap * scaleFactor();
         return {area, gap};
     }
 
-    /** The row heights, the scale of the strips and where the rows start. */
-    _metrics(n) {
+    /**
+     * The row heights, the scale of the strips and where the rows start,
+     * for n rows on monitor (the primary when null).
+     */
+    _metrics(n, monitor = null) {
         const s = scaleFactor();
-        const m = this._monitorRect;
-        const {area, gap} = this._strip();
+        const m = monitor === null ? this._monitorRect : Main.layoutManager.monitors[monitor];
+        const {area, gap} = this._strip(monitor ?? undefined);
         const stripH = Math.max(1, area.height - 2 * gap);
         const avail = m.height - 2 * OUTER * s;
         const fair = (avail - (n - 1) * ROW_GAP * s) / Math.max(1, n);
@@ -677,7 +727,8 @@ export class Overview {
     /** The scroll that has the row at index in the middle, as far as it goes. */
     _scrollToRow(model, index) {
         const s = scaleFactor();
-        const {rowH, maxScroll, avail} = this._metrics(model.length);
+        const primary = global.display.get_primary_monitor();
+        const {rowH, maxScroll, avail} = this._metrics(model.filter(row => row.monitor === primary).length);
         const y = index * (rowH + ROW_GAP * s) - (avail - rowH) / 2;
         this._scrollY = clamp(y, 0, maxScroll);
     }
@@ -690,34 +741,26 @@ export class Overview {
      */
     _layout(model) {
         const s = scaleFactor();
-        const m = this._monitorRect;
-        const metrics = this._metrics(model.length);
-        const {rowH, top, gap, stripH} = metrics;
+        const primary = global.display.get_primary_monitor();
+        const own = model.filter(row => row.monitor === primary);
+        const metrics = this._metrics(own.length);
+        this._primaryRows = own.length;
         this._maxScroll = metrics.maxScroll;
         this._scrollY = clamp(this._scrollY ?? 0, 0, metrics.maxScroll);
-        const rowX = OUTER * s;
-        const rowW = m.width - 2 * OUTER * s;
-        const innerX = rowX + GUTTER * s;
-        const innerW = Math.max(1, rowW - 2 * GUTTER * s);
-        const innerH = rowH - 2 * ROW_PAD * s;
         const rows = [];
         const wins = new Map();
         const wsOf = new Map();
-        const stripOf = row => {
-            if (row.monitor === undefined || row.monitor === global.display.get_primary_monitor())
-                return stripH;
-            const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(row.monitor);
-            return Math.max(1, area.height - 2 * gap);
-        };
-        model.forEach((row, i) => {
-            const rowStripH = stripOf(row);
-            const y = Math.round(top + i * (rowH + ROW_GAP * s) - this._scrollY);
-            const rect = {x: rowX, y, w: rowW, h: rowH, o: 255};
+        const monitorOf = new Map();
+        // A row at rect, with its strip of windows rowStripH high.
+        const place = (row, rect, rowStripH, gap) => {
+            const innerX = rect.x + GUTTER * s;
+            const innerW = Math.max(1, rect.w - 2 * GUTTER * s);
+            const innerH = rect.h - 2 * ROW_PAD * s;
             const stripW = row.columns.reduce((sum, col) => sum + col.width, 0) +
                 Math.max(0, row.columns.length - 1) * gap;
             const k = Math.min(innerH / rowStripH, stripW > 0 ? innerW / stripW : Infinity);
             const left = innerX + (innerW - stripW * k) / 2;
-            const y0 = y + (rowH - rowStripH * k) / 2;
+            const y0 = rect.y + (rect.h - rowStripH * k) / 2;
             const columns = [];
             let x = 0;
             for (const col of row.columns) {
@@ -734,6 +777,7 @@ export class Overview {
                     const h = j === n - 1 ? avail - used : Math.round(avail * t.weight / total);
                     used += h;
                     wsOf.set(t.win, row.ws);
+                    monitorOf.set(t.win, row.monitor);
                     wins.set(t.win, {
                         x: cx, y: y0 + ty * k,
                         w: col.width * k, h: Math.max(1, h * k),
@@ -744,8 +788,27 @@ export class Overview {
                 x += col.width + gap;
             }
             rows.push({ws: row.ws, monitor: row.monitor, rect, columns});
-        });
-        return {rows, wins, wsOf};
+        };
+        const p = this._inOverlay(primary);
+        let i = 0;
+        for (const row of model) {
+            if (row.monitor === primary) {
+                const y = Math.round(p.y + metrics.top + i * (metrics.rowH + ROW_GAP * s) - this._scrollY);
+                place(row, {
+                    x: p.x + OUTER * s, y, w: p.width - 2 * OUTER * s, h: metrics.rowH, o: 255,
+                }, metrics.stripH, metrics.gap);
+                i++;
+            } else {
+                // Its one row in the middle of its monitor.
+                const m = this._inOverlay(row.monitor);
+                const mm = this._metrics(1, row.monitor);
+                place(row, {
+                    x: m.x + OUTER * s, y: Math.round(m.y + mm.top),
+                    w: m.width - 2 * OUTER * s, h: mm.rowH, o: 255,
+                }, mm.stripH, mm.gap);
+            }
+        }
+        return {rows, wins, wsOf, monitorOf};
     }
 
     /** Where a window is drawn on the screen now, in the overlay's coordinates. */
@@ -767,7 +830,7 @@ export class Overview {
         if (!win.get_compositor_private())
             return null;
         const r = this._tiling.drawnRect(win);
-        const m = this._monitorRect;
+        const m = this._origin ?? {x: 0, y: 0};
         return {x: r.x - m.x, y: r.y - m.y, w: r.width, h: r.height, o};
     }
 
@@ -878,6 +941,7 @@ export class Overview {
                 this._refit(node);
             }
             node.ws = layout.wsOf.get(win) ?? null;
+            node.clipTo = this._inOverlay(layout.monitorOf.get(win) ?? win.get_monitor());
             if (node !== this._drag?.node)
                 node.to = layout.wins.get(win);
         }
@@ -909,6 +973,7 @@ export class Overview {
             if (!node)
                 continue;
             node.ws = ws;
+            node.clipTo = this._inOverlay(primary);
             node.now = hidden ? {...rect, o: 0} : rect;
             node.to = hidden ? {...rect, o: 255} : {...rect, o: 0};
             this._apply(node, node.now);
@@ -932,7 +997,7 @@ export class Overview {
         box._kelpNode = node;
         if (kind === 'thumb') {
             box.connect('enter-event', () => {
-                if (this.isOpen && !this._drag && !this._closing)
+                if (this.isOpen && this._settled && !this._drag && !this._closing)
                     this._setHover(node);
                 return Clutter.EVENT_PROPAGATE;
             });
@@ -1009,6 +1074,10 @@ export class Overview {
         node.hoverTimeline?.stop();
         if (node === this._hover)
             this._setHover(null);
+        if (node === this._controlsNode) {
+            this._controls.hide();
+            this._controlsNode = null;
+        }
         if (node.kind === 'row') {
             node.actor.hide();
             node.actor._kelpNode = null;
@@ -1066,16 +1135,32 @@ export class Overview {
             actor.set_scale(s, s);
             return;
         }
-        // Grown around its middle while the pointer is on it.
+        // At the window's own shape, in the middle of r: a place of
+        // another shape (a column of its own for a window of a stack, a
+        // width the client has not taken yet) does not squeeze it. Grown
+        // around its middle while the pointer is on it.
         const g = 1 + HOVER_GROW * (node.hover ?? 0);
-        const w = r.w * g;
-        const h = r.h * g;
-        const x = r.x - (w - r.w) / 2;
-        const y = r.y - (h - r.h) / 2;
+        const k = Math.min(r.w / node.fw, r.h / node.fh) * g;
+        const w = node.fw * k;
+        const h = node.fh * k;
+        const x = r.x + (r.w - w) / 2;
+        const y = r.y + (r.h - h) / 2;
         actor.set_translation(Math.round(x), Math.round(y), 0);
-        actor.set_scale(w / node.fw, h / node.fh);
-        if (node === this._hover)
-            this._placeControls(x, y, w);
+        actor.set_scale(k, k);
+        // Cut at the edges of its monitor, as the window is, so nothing
+        // of it shows on the next monitor on its way. Not while it is held.
+        const cut = node !== this._drag?.node ? node.clipTo : null;
+        if (cut && k > 0) {
+            const x0 = clamp((cut.x - Math.round(x)) / k, 0, node.fw);
+            const y0 = clamp((cut.y - Math.round(y)) / k, 0, node.fh);
+            const x1 = clamp((cut.x + cut.width - Math.round(x)) / k, 0, node.fw);
+            const y1 = clamp((cut.y + cut.height - Math.round(y)) / k, 0, node.fh);
+            actor.set_clip(x0, y0, x1 - x0, y1 - y0);
+        } else if (actor.has_clip) {
+            actor.remove_clip();
+        }
+        if (node === this._controlsNode)
+            this._placeControls(node, x, y, w);
     }
 
     /** Whether actor is the window under the pointer or its buttons. */
@@ -1087,7 +1172,11 @@ export class Overview {
         return false;
     }
 
-    /** The window under the pointer: it grows a little and shows its buttons. */
+    /**
+     * The window under the pointer: it grows a little and shows its
+     * buttons. The buttons go with the window, in and out as it grows
+     * and shrinks (_placeControls).
+     */
     _setHover(node) {
         if (node === this._hover)
             return;
@@ -1095,22 +1184,12 @@ export class Overview {
         this._hover = node;
         if (old)
             this._easeHover(old, 0);
-        const controls = this._controls;
-        controls.remove_transition('opacity');
         if (node) {
+            this._controlsNode = node;
+            this._controls.show();
+            this._overlay.set_child_above_sibling(this._controls, null);
             this._easeHover(node, 1);
-            controls.show();
-            this._overlay.set_child_above_sibling(controls, null);
             this._apply(node, node.now);
-            controls.ease({opacity: 255, duration: HOVER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-        } else {
-            controls.ease({
-                opacity: 0, duration: HOVER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => {
-                    if (!this._hover)
-                        controls.hide();
-                },
-            });
         }
     }
 
@@ -1141,15 +1220,27 @@ export class Overview {
     }
 
     /**
-     * The buttons on the top right corner of the window, half out of it,
-     * as in the shell's overview: in the window they lay over its own
-     * title bar buttons.
+     * The buttons on the top right corner of the window, standing a little
+     * out of it: they overlap its edge, so the pointer goes from the
+     * window straight onto them. They come in with
+     * the window's growth, a little larger and clearer, and go with it.
      */
-    _placeControls(x, y, w) {
+    _placeControls(node, x, y, w) {
         const controls = this._controls;
+        const t = node.hover ?? 0;
+        if (node !== this._hover && t <= 0) {
+            controls.hide();
+            controls.opacity = 0;
+            this._controlsNode = null;
+            return;
+        }
         const [, natW] = controls.get_preferred_width(-1);
         const [, natH] = controls.get_preferred_height(-1);
-        controls.set_position(Math.round(x + w - natW + natH / 2), Math.round(y - natH / 2));
+        const out = CONTROLS_OUT * natH;
+        controls.set_position(Math.round(x + w - natW + out), Math.round(y - out));
+        controls.opacity = Math.round(255 * t);
+        const k = lerp(CONTROLS_FROM, 1, t);
+        controls.set_scale(k, k);
     }
 
     // ---- motion ----
@@ -1270,7 +1361,7 @@ export class Overview {
 
     _local(event) {
         const [x, y] = event.get_coords();
-        return [x - this._monitorRect.x, y - this._monitorRect.y];
+        return [x - this._origin.x, y - this._origin.y];
     }
 
     _onPress(event) {
@@ -1334,7 +1425,7 @@ export class Overview {
             delta = Math.abs(dy) >= Math.abs(dx) ? dy : 0;
         if (!delta)
             return Clutter.EVENT_STOP;
-        const {rowH} = this._metrics(this._rows.size);
+        const {rowH} = this._metrics(this._primaryRows ?? 1);
         this._scrollY = clamp(this._scrollY + delta * rowH * SCROLL_STEP, 0, this._maxScroll);
         this._relayout(SCROLL_MS);
         return Clutter.EVENT_STOP;
@@ -1441,8 +1532,11 @@ export class Overview {
         const drag = this._drag;
         const slot = drag.target ? layout.wins.get(drag.node.win) : null;
         if (slot) {
-            drag.w = slot.w;
-            drag.h = slot.h;
+            // Its own shape, as large as fits the place.
+            const node = drag.node;
+            const k = Math.min(slot.w / node.fw, slot.h / node.fh);
+            drag.w = node.fw * k;
+            drag.h = node.fh * k;
         }
         drag.node.to = () => this._heldRect();
     }

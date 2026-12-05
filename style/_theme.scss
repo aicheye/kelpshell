@@ -144,6 +144,9 @@ $tile-padding: $space-4;
 // The workspace overview (lib/overview.js): how much it darkens the
 // wallpaper, which stays in view behind its rows.
 $overview-dim: pick(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.10));
+// The close and minimize buttons on a window of the overview: a small
+// opaque surface, as a tooltip is, as they lie over what the window shows.
+$overview-chip: pick(rgba(22, 24, 29, 0.94), rgba(241, 242, 244, 0.96));
 
 // A notification, in a banner and in Today (style/_notification-banners.scss):
 // the room inside its card and the size of its picture.

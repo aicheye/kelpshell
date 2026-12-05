@@ -148,6 +148,43 @@ export class EdgeFade {
         this._levelTimeline = null;
         this._offset = 0;        // px the edge is moved by, see slideTo()
         this._slideTimeline = null;
+        this._frostLevel = 1;    // how much of the blur alone is drawn, see frostTo()
+        this._frostTimeline = null;
+    }
+
+    /**
+     * Draw the blur alone at level (0 to 1), eased there over ms after
+     * delay ms. The blur is a picture of the real windows: while the
+     * overview covers them and flies their clones, it would show them
+     * where they are not, so it goes as the overview opens and comes back
+     * as the windows land.
+     */
+    frostTo(level, ms = 0, delay = 0) {
+        this._frostTimeline?.stop();
+        this._frostTimeline = null;
+        const from = this._frostLevel;
+        if ((ms <= 0 && delay <= 0) || from === level || !St.Settings.get().enable_animations) {
+            this._setFrost(level);
+            return;
+        }
+        const timeline = new Clutter.Timeline({actor: global.stage, duration: Math.max(1, ms), delay});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
+        timeline.connect('new-frame', () =>
+            this._setFrost(from + (level - from) * timeline.get_progress()));
+        timeline.connect('stopped', (_t, finished) => {
+            if (finished)
+                this._setFrost(level);
+            if (this._frostTimeline === timeline)
+                this._frostTimeline = null;
+        });
+        this._frostTimeline = timeline;
+        timeline.start();
+    }
+
+    _setFrost(level) {
+        this._frostLevel = level;
+        if (this.frost)
+            this.frost.opacity = Math.round(255 * this._level * level);
     }
 
     /**
@@ -261,7 +298,7 @@ export class EdgeFade {
         if (!this.actor)
             return;
         this._applyShade();
-        this.frost.opacity = Math.round(255 * level);
+        this.frost.opacity = Math.round(255 * level * this._frostLevel);
         this.actor.opacity = Math.round(255 * level);
     }
 
@@ -294,6 +331,9 @@ export class EdgeFade {
         this._levelTimeline = null;
         this._slideTimeline?.stop();
         this._slideTimeline = null;
+        this._frostTimeline?.stop();
+        this._frostTimeline = null;
+        this._frostLevel = 1;
         if (this._soonId)
             GLib.source_remove(this._soonId);
         this._soonId = 0;
