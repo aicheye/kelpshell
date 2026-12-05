@@ -392,6 +392,25 @@ export class Tweaks {
         global.stage.add_child(cover);
         cover.ease({opacity: 255, duration: ENDING_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         this._ending = cover;
+        console.log('kelpshell: session ending: the screen fades out');
+        // Over whatever is added to the stage after it.
+        global.stage.connectObject('child-added', (_stage, child) => {
+            if (child !== cover)
+                global.stage.set_child_above_sibling(cover, null);
+        }, cover);
+        // Why it went, if it goes before the shell exits.
+        cover.connect('destroy', () => {
+            global.stage.disconnectObject(cover);
+            console.log(`kelpshell: session ending: the cover is destroyed\n${new Error().stack}`);
+        });
+        cover.connect('notify::mapped', () => {
+            if (!cover.mapped)
+                console.log(`kelpshell: session ending: the cover is not shown\n${new Error().stack}`);
+        });
+        cover.connect('notify::opacity', () => {
+            if (cover.opacity < 255 && !cover.get_transition('opacity'))
+                console.log(`kelpshell: session ending: the cover is at opacity ${cover.opacity}\n${new Error().stack}`);
+        });
         this._endingBackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
             this._endingBackId = 0;
             this._fadeInSession();
@@ -400,6 +419,8 @@ export class Tweaks {
     }
 
     _fadeInSession() {
+        if (this._ending)
+            console.log(`kelpshell: session ending: the screen comes back\n${new Error().stack}`);
         if (this._endingBackId)
             GLib.source_remove(this._endingBackId);
         this._endingBackId = 0;
