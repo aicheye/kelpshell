@@ -4408,6 +4408,10 @@ export class Tiling {
         this._listeners.add(fn);
     }
 
+    offChanged(fn) {
+        this._listeners.delete(fn);
+    }
+
     _changed() {
         for (const fn of this._listeners)
             fn();

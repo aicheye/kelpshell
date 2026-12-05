@@ -1,0 +1,1013 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The workspace overview (Super+O): every workspace of the primary monitor
+// as one row, each row its strip of columns drawn smaller, in their order
+// and at their widths, with the windows of a column stacked as they are.
+// The row of the active workspace is lit, and an empty workspace is an
+// empty row.
+//
+// It opens out of the screen as it is: the windows of the active workspace
+// move and shrink from where they are drawn to their places in its row,
+// while the wallpaper blurs and darkens behind them and the other rows fade
+// in. It closes the same way back, into the workspace that was picked.
+//
+// A click on a window focuses it, on its workspace, with its column in
+// view. A click on a row elsewhere goes to that workspace, a click outside
+// the rows, Escape or the key again goes back. A window dragged to a place
+// between two columns, on its row or another, goes there when it is
+// dropped: the other windows move over to where they will be while it is
+// held. Rows that do not fit on the monitor scroll with the wheel.
+//
+// The windows are live clones of their surfaces. The real windows of the
+// monitor are covered by a picture of the wallpaper while it is open (the
+// shell's own workspace slide is drawn in the same place, under it), so
+// what is left of them on the screen is what the clones show.
+
+import Clutter from 'gi://Clutter';
+import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {adjustAnimationTime} from 'resource:///org/gnome/shell/misc/animationUtils.js';
+
+import {isLight} from './config.js';
+import {CornerEffect, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
+import {contentRect} from './crop.js';
+import {afterSettle} from './settle.js';
+import {endRehearsal} from './warm.js';
+
+// Sizes, px before the scale factor.
+const OUTER = 24;              // from the edges of the monitor to the rows
+const ROW_GAP = 12;            // between two rows
+const ROW_PAD = 12;            // between the edge of a row and its windows
+const GUTTER = 40;             // at both sides of a row: the workspace number is in the left one
+const MIN_ROW = 140;           // the lowest a row gets; more rows than fit scroll
+const MAX_SCALE = 0.42;        // the largest a strip is drawn, of its real size
+const SLIDE = 16;              // a row comes in from this far above or below its place
+const DRAG_THRESHOLD = 8;      // the pointer moves this far with the button down for a drag
+
+// ms, before the slow-down of the animation settings.
+const ZOOM_MS = 250;           // the opening and the closing
+const MOVE_MS = 200;           // windows to new places after a change
+const SHIFT_MS = 150;          // windows making room for one that is dragged
+const SCROLL_MS = 120;
+const SCROLL_STEP = 0.5;       // of a row: one step of the wheel
+
+const MODE = Clutter.AnimationMode.EASE_OUT_CUBIC;
+const WINDOW_TYPES = new Set([
+    Meta.WindowType.NORMAL, Meta.WindowType.DIALOG,
+    Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY,
+]);
+
+function scaleFactor() {
+    return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+}
+
+function lerp(a, b, t) {
+    return a + (b - a) * t;
+}
+
+function clamp(v, lo, hi) {
+    return Math.max(lo, Math.min(hi, v));
+}
+
+/** px a row at index slides from or to, beside the row at from. */
+function slideOf(index, from) {
+    return Math.sign(index - from) * SLIDE * scaleFactor();
+}
+
+// The round corners of a window and its outline, as on the strip.
+const WindowCorners = GObject.registerClass(
+class KelpOverviewCorners extends CornerEffect {
+    get _shaded() {
+        return false;
+    }
+});
+
+export class Overview {
+    constructor({config, backdrop, tiling}) {
+        this._config = config;
+        this._backdrop = backdrop;
+        this._tiling = tiling;
+        this.isOpen = false;
+        this._nodes = new Set();     // what moves: {kind, actor, now, from, to, ...}
+        this._thumbs = new Map();    // Meta.Window -> node
+        this._rows = new Map();      // workspace -> node
+        this._pool = [];             // row widgets that are not used now
+    }
+
+    enable() {
+        this._overlay = new St.Widget({
+            reactive: true,
+            clip_to_allocation: true,
+            visible: false,
+        });
+        // The wallpaper, the blurred wallpaper of the cards over it, and
+        // the shade: opaque together, so the sidebar fades out under it.
+        this._veil = new Clutter.Actor();
+        this._wallpaper = new Clutter.Clone({source: Main.layoutManager._backgroundGroup});
+        this._material = new St.Widget();
+        this._shade = new St.Widget({style_class: 'kelp-overview-shade'});
+        this._veil.add_child(this._wallpaper);
+        this._veil.add_child(this._material);
+        this._veil.add_child(this._shade);
+        this._rowLayer = new Clutter.Actor();
+        this._windowLayer = new Clutter.Actor();
+        this._overlay.add_child(this._veil);
+        this._overlay.add_child(this._rowLayer);
+        this._overlay.add_child(this._windowLayer);
+        this._backdrop.attach(this._material);
+
+        this._overlay.connect('button-press-event', (_a, event) => this._onPress(event));
+        this._overlay.connect('motion-event', (_a, event) => this._onMotion(event));
+        this._overlay.connect('button-release-event', (_a, event) => this._onRelease(event));
+        this._overlay.connect('scroll-event', (_a, event) => this._onScroll(event));
+        this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
+        Main.layoutManager.addTopChrome(this._overlay);
+
+        this._tiling.onChanged(this._changedFn = () => this._queueSync());
+        global.workspace_manager.connectObject(
+            'notify::n-workspaces', () => this._queueSync(),
+            'workspaces-reordered', () => this._queueSync(),
+            this);
+    }
+
+    disable() {
+        this.close(null, {animate: false});
+        global.workspace_manager.disconnectObject(this);
+        this._tiling.offChanged(this._changedFn);
+        if (this._syncId)
+            global.compositor.get_laters().remove(this._syncId);
+        this._syncId = 0;
+        this._backdrop.detach(this._material);
+        Main.layoutManager.removeChrome(this._overlay);
+        this._overlay.destroy();
+        this._overlay = this._veil = this._wallpaper = this._material = this._shade = null;
+        this._rowLayer = this._windowLayer = null;
+        this._rows.clear();
+        this._pool = [];
+    }
+
+    toggle() {
+        if (this.isOpen)
+            this.close();
+        else if (Main.actionMode === Shell.ActionMode.NORMAL)
+            this.open();
+    }
+
+    /**
+     * For lib/warm.js: the rows and the wallpaper as they open, without the
+     * windows. null while it is open or closing.
+     */
+    rehearse() {
+        if (this.isOpen || !this._overlay || this._overlay.visible || this._closing)
+            return null;
+        const monitor = this._monitor();
+        if (!monitor)
+            return null;
+        this._place(monitor);
+        const layout = this._layout(this._model());
+        this._syncRows(layout);
+        for (const node of this._nodes)
+            this._apply(node, node.to);
+        return {actor: this._overlay, isOpen: () => this.isOpen || !!this._closing};
+    }
+
+    _monitor() {
+        return Main.layoutManager.primaryMonitor;
+    }
+
+    /** The overlay and the cover of the windows on monitor. */
+    _place(monitor) {
+        this._monitorRect = monitor;
+        this._overlay.set_position(monitor.x, monitor.y);
+        this._overlay.set_size(monitor.width, monitor.height);
+        this._wallpaper.set_position(-monitor.x, -monitor.y);
+        this._material.set_size(monitor.width, monitor.height);
+        this._shade.set_size(monitor.width, monitor.height);
+    }
+
+    // ---- opening and closing ----
+
+    open() {
+        if (this.isOpen)
+            return;
+        const monitor = this._monitor();
+        if (!monitor)
+            return;
+        this._finishClose();
+        endRehearsal(this._overlay);
+        const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
+        if (!grab)
+            return;
+        this._grab = grab;
+        this.isOpen = true;
+        this._scrollY = 0;
+        this._press = this._drag = null;
+        this._place(monitor);
+        this._cover(monitor);
+
+        const active = global.workspace_manager.get_active_workspace();
+        this._openedOn = active;
+        const model = this._model();
+        this._signature = this._signatureOf(model);
+        this._scrollToRow(model, active.index());
+        const layout = this._layout(model);
+        this._syncRows(layout);
+        this._syncThumbs(layout);
+        this._floats = this._floatingThumbs(active);
+
+        // Where each part starts: the windows of the active workspace where
+        // they are drawn, the other rows a little off their places and
+        // clear, the floating windows where they are.
+        const activeIndex = active.index();
+        for (const node of this._nodes) {
+            const to = node.to;
+            if (node.kind === 'veil') {
+                node.now = {...to, o: 0};
+            } else if (node.kind === 'thumb' && node.ws === active) {
+                node.now = this._drawnRect(node.win, to.o) ?? {...to, o: 0};
+            } else if (node.kind === 'float') {
+                node.now = {...node.now};
+            } else {
+                const dy = slideOf(node.ws?.index() ?? activeIndex, activeIndex);
+                node.now = {...to, y: to.y + dy, o: 0};
+            }
+            this._apply(node, node.now);
+        }
+        this._raiseActive(active);
+
+        this._overlay.reactive = true;
+        this._overlay.show();
+        this._overlay.grab_key_focus();
+        // Once the first frame, which looks as the screen did, is drawn.
+        afterSettle(this._overlay, () => {
+            if (this.isOpen)
+                this._animate(ZOOM_MS);
+        });
+    }
+
+    /**
+     * Close into a workspace: win gets the focus, or with none the
+     * workspace at index is shown. Neither: back to where it opened.
+     */
+    close(win = null, {index = null, animate = true} = {}) {
+        if (!this.isOpen)
+            return;
+        this.isOpen = false;
+        this._endDrag(false);
+        Main.popModal(this._grab);
+        this._grab = null;
+        this._overlay.reactive = false;
+
+        const wm = global.workspace_manager;
+        const target = win?.get_workspace() ??
+            (index !== null ? wm.get_workspace_by_index(index) : null) ??
+            wm.get_active_workspace();
+        // The overlay covers the switch: the shell's slide is not run.
+        this._withoutSlide(() => {
+            if (win)
+                Main.activateWindow(win);
+            else if (target !== wm.get_active_workspace())
+                target.activate(global.get_current_time());
+        });
+
+        if (!animate || !St.Settings.get().enable_animations) {
+            this._finishClose();
+            return;
+        }
+        // The windows of that workspace go to where they are drawn,
+        // followed for as long as they move there. The rest fades.
+        const targetIndex = target.index();
+        if (target !== this._openedOn) {
+            for (const node of this._floats)
+                node.to = {...node.now, o: 0};
+            this._floats = this._floatingThumbs(target, true);
+        }
+        for (const node of this._nodes) {
+            const now = node.now;
+            if (node.kind === 'veil') {
+                node.to = {...now, o: 0};
+            } else if (node.kind === 'float') {
+                if (node.ws === target)
+                    node.to = {...now, o: 255};
+            } else if (node.kind === 'thumb' && node.ws === target) {
+                const shown = node.win;
+                node.to = () => this._drawnRect(shown, 255) ?? {...now, o: 0};
+            } else {
+                const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
+                node.to = {...now, y: now.y + dy, o: 0};
+            }
+        }
+        this._raiseActive(target);
+        this._closing = this._animate(ZOOM_MS, () => this._finishClose());
+    }
+
+    _finishClose() {
+        if (!this._overlay)
+            return;
+        this._closing = null;
+        this._timeline?.stop();
+        this._timeline = null;
+        this._base?.destroy();
+        this._base = null;
+        for (const node of [...this._nodes]) {
+            if (node.kind !== 'row' && node.kind !== 'veil')
+                this._drop(node);
+        }
+        this._floats = [];
+        if (!this.isOpen)
+            this._overlay.hide();
+    }
+
+    /**
+     * Run fn with the shell's slide between workspaces turned off, as it is
+     * while the shell's own overview is shown.
+     */
+    _withoutSlide(fn) {
+        const wm = Main.wm;
+        const own = Object.hasOwn(wm, '_shouldAnimate');
+        const before = wm._shouldAnimate;
+        wm._shouldAnimate = () => false;
+        try {
+            fn();
+        } finally {
+            if (own)
+                wm._shouldAnimate = before;
+            else
+                delete wm._shouldAnimate;
+        }
+    }
+
+    /**
+     * A picture of the wallpaper over the windows of the monitor, under
+     * the sidebar: the windows are seen only through their clones. The
+     * shell's slide between workspaces is drawn under it too.
+     */
+    _cover(monitor) {
+        this._base?.destroy();
+        const base = new St.Widget({
+            x: monitor.x, y: monitor.y,
+            width: monitor.width, height: monitor.height,
+            clip_to_allocation: true,
+        });
+        base.add_child(new Clutter.Clone({
+            source: Main.layoutManager._backgroundGroup,
+            x: -monitor.x, y: -monitor.y,
+        }));
+        Main.uiGroup.insert_child_above(base, global.window_group);
+        this._base = base;
+    }
+
+    // ---- the model and its layout ----
+
+    /**
+     * The workspaces of the primary monitor, each with its columns in
+     * order: [{ws, columns: [{width, tiles: [{win, weight}]}]}].
+     */
+    _model() {
+        const wm = global.workspace_manager;
+        const primary = global.display.get_primary_monitor();
+        const strips = [...this._tiling.strips.values()];
+        const rows = [];
+        for (let i = 0; i < wm.get_n_workspaces(); i++) {
+            const ws = wm.get_workspace_by_index(i);
+            const strip = strips.find(st => st.workspace === ws && st.monitor === primary);
+            const columns = (strip?.columns ?? [])
+                .filter(col => !col.pending && col.tiles.length > 0)
+                .map(col => ({
+                    width: col.width,
+                    tiles: col.tiles
+                        .filter(t => t.win.get_compositor_private())
+                        .map(t => ({win: t.win, weight: t.weight || 1})),
+                }))
+                .filter(col => col.tiles.length > 0);
+            rows.push({ws, columns});
+        }
+        return rows;
+    }
+
+    _signatureOf(model) {
+        const tiles = col => col.tiles.map(t => `${t.win.get_stable_sequence()}*${t.weight}`).join(',');
+        return model.map(row => {
+            const columns = row.columns.map(col => `${col.width}/${tiles(col)}`).join('|');
+            return `${this._tiling.workspaceId(row.ws)}:${columns}`;
+        }).join(';');
+    }
+
+    /** The work area of the strips and the room between their windows. */
+    _strip() {
+        const primary = global.display.get_primary_monitor();
+        const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(primary);
+        const gap = this._config.values.layout.gap * scaleFactor();
+        return {area, gap};
+    }
+
+    /** The row heights, the scale of the strips and where the rows start. */
+    _metrics(n) {
+        const s = scaleFactor();
+        const m = this._monitorRect;
+        const {area, gap} = this._strip();
+        const stripH = Math.max(1, area.height - 2 * gap);
+        const avail = m.height - 2 * OUTER * s;
+        const fair = (avail - (n - 1) * ROW_GAP * s) / Math.max(1, n);
+        const rowH = Math.round(clamp(fair, MIN_ROW * s, MAX_SCALE * stripH + 2 * ROW_PAD * s));
+        const total = n * rowH + (n - 1) * ROW_GAP * s;
+        const maxScroll = Math.max(0, total - avail);
+        const top = total <= avail ? OUTER * s + (avail - total) / 2 : OUTER * s;
+        return {rowH, top, total, maxScroll, avail, stripH, gap, area};
+    }
+
+    /** The scroll that has the row at index in the middle, as far as it goes. */
+    _scrollToRow(model, index) {
+        const s = scaleFactor();
+        const {rowH, maxScroll, avail} = this._metrics(model.length);
+        const y = index * (rowH + ROW_GAP * s) - (avail - rowH) / 2;
+        this._scrollY = clamp(y, 0, maxScroll);
+    }
+
+    /**
+     * Where everything of a model is drawn: {rows: [{ws, rect, columns:
+     * [{x, width, wins}]}], wins: Map(win -> rect), wsOf: Map(win ->
+     * workspace)}, in the coordinates of the overlay. A rect is {x, y, w,
+     * h, o}.
+     */
+    _layout(model) {
+        const s = scaleFactor();
+        const m = this._monitorRect;
+        const metrics = this._metrics(model.length);
+        const {rowH, top, gap, stripH} = metrics;
+        this._maxScroll = metrics.maxScroll;
+        this._scrollY = clamp(this._scrollY ?? 0, 0, metrics.maxScroll);
+        const rowX = OUTER * s;
+        const rowW = m.width - 2 * OUTER * s;
+        const innerX = rowX + GUTTER * s;
+        const innerW = Math.max(1, rowW - 2 * GUTTER * s);
+        const innerH = rowH - 2 * ROW_PAD * s;
+        const rows = [];
+        const wins = new Map();
+        const wsOf = new Map();
+        model.forEach((row, i) => {
+            const y = Math.round(top + i * (rowH + ROW_GAP * s) - this._scrollY);
+            const rect = {x: rowX, y, w: rowW, h: rowH, o: 255};
+            const stripW = row.columns.reduce((sum, col) => sum + col.width, 0) +
+                Math.max(0, row.columns.length - 1) * gap;
+            const k = Math.min(innerH / stripH, stripW > 0 ? innerW / stripW : Infinity);
+            const left = innerX + (innerW - stripW * k) / 2;
+            const y0 = y + (rowH - stripH * k) / 2;
+            const columns = [];
+            let x = 0;
+            for (const col of row.columns) {
+                const cx = left + x * k;
+                columns.push({x: cx, width: col.width * k, wins: col.tiles.map(t => t.win)});
+                // The heights the strip gives the windows of a column.
+                const n = col.tiles.length;
+                const avail = stripH - (n - 1) * gap;
+                const total = col.tiles.reduce((sum, t) => sum + t.weight, 0);
+                let ty = 0;
+                let used = 0;
+                for (let j = 0; j < n; j++) {
+                    const t = col.tiles[j];
+                    const h = j === n - 1 ? avail - used : Math.round(avail * t.weight / total);
+                    used += h;
+                    wsOf.set(t.win, row.ws);
+                    wins.set(t.win, {
+                        x: cx, y: y0 + ty * k,
+                        w: col.width * k, h: Math.max(1, h * k), o: 255,
+                    });
+                    ty += h + gap;
+                }
+                x += col.width + gap;
+            }
+            rows.push({ws: row.ws, rect, columns});
+        });
+        return {rows, wins, wsOf};
+    }
+
+    /** Where a window is drawn on the screen now, in the overlay's coordinates. */
+    _drawnRect(win, o) {
+        if (!win.get_compositor_private())
+            return null;
+        const r = this._tiling.drawnRect(win);
+        const m = this._monitorRect;
+        return {x: r.x - m.x, y: r.y - m.y, w: r.width, h: r.height, o};
+    }
+
+    // ---- the actors ----
+
+    /** A row for each workspace of the layout, and the veil. */
+    _syncRows(layout) {
+        if (!this._veilNode) {
+            this._veilNode = {kind: 'veil', actor: this._veil, now: {x: 0, y: 0, w: 0, h: 0, o: 0}};
+            this._nodes.add(this._veilNode);
+        }
+        this._veilNode.to = {x: 0, y: 0, w: 0, h: 0, o: 255};
+        const active = global.workspace_manager.get_active_workspace();
+        const seen = new Set();
+        layout.rows.forEach((row, i) => {
+            seen.add(row.ws);
+            let node = this._rows.get(row.ws);
+            if (!node) {
+                node = this._newRow(row.ws);
+                node.now = {...row.rect, o: 0};
+                this._apply(node, node.now);
+            }
+            node.label.text = `${i + 1}`;
+            if (row.ws === active)
+                node.actor.add_style_pseudo_class('checked');
+            else
+                node.actor.remove_style_pseudo_class('checked');
+            node.to = row.rect;
+            node.columns = row.columns;
+        });
+        for (const [ws, node] of this._rows) {
+            if (!seen.has(ws)) {
+                this._rows.delete(ws);
+                node.to = {...node.now, o: 0};
+                node.gone = true;
+            }
+        }
+    }
+
+    _newRow(ws) {
+        let actor = this._pool.pop();
+        if (!actor) {
+            actor = new St.Widget({
+                style_class: 'kelp-overview-row',
+                layout_manager: new Clutter.BinLayout(),
+                reactive: true,
+            });
+            actor._label = new St.Label({
+                style_class: 'kelp-overview-number',
+                x_expand: true,
+                y_expand: true,
+                x_align: Clutter.ActorAlign.START,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            actor.add_child(actor._label);
+            this._rowLayer.add_child(actor);
+        }
+        actor.show();
+        actor.remove_style_pseudo_class('drop');
+        const node = {kind: 'row', actor, ws, label: actor._label, columns: []};
+        actor._kelpNode = node;
+        this._rows.set(ws, node);
+        this._nodes.add(node);
+        return node;
+    }
+
+    /** A thumbnail for each window of the layout. */
+    _syncThumbs(layout) {
+        // In the order the windows are stacked, so the clones overlap as
+        // the windows do when they leave and come back.
+        const order = global.get_window_actors().map(a => a.meta_window);
+        const wins = [...layout.wins.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+        for (const win of wins) {
+            let node = this._thumbs.get(win);
+            if (!node) {
+                node = this._newThumb(win, 'thumb');
+                if (!node)
+                    continue;
+                node.now = {...layout.wins.get(win), o: 0};
+                this._apply(node, node.now);
+            } else {
+                this._refit(node);
+            }
+            node.ws = layout.wsOf.get(win) ?? null;
+            if (node !== this._drag?.node)
+                node.to = layout.wins.get(win);
+        }
+        // The held window is in no row while it is between them.
+        for (const [win, node] of this._thumbs) {
+            if (!layout.wins.has(win) && node !== this._drag?.node) {
+                this._thumbs.delete(win);
+                node.to = {...node.now, o: 0};
+                node.gone = true;
+            }
+        }
+    }
+
+    /**
+     * Clones of the windows of a workspace that are on no strip, where
+     * they are drawn: they fade where they are. hidden: from no opacity, to full.
+     */
+    _floatingThumbs(ws, hidden = false) {
+        const primary = global.display.get_primary_monitor();
+        const floats = [];
+        for (const actor of global.get_window_actors()) {
+            const win = actor.meta_window;
+            if (!win || win.minimized || !WINDOW_TYPES.has(win.get_window_type()) ||
+                win.get_monitor() !== primary || !win.located_on_workspace(ws) ||
+                this._tiling.tiles.get(win)?.strip || this._thumbs.has(win))
+                continue;
+            const rect = this._drawnRect(win, 255);
+            const node = rect && this._newThumb(win, 'float');
+            if (!node)
+                continue;
+            node.ws = ws;
+            node.now = hidden ? {...rect, o: 0} : rect;
+            node.to = hidden ? {...rect, o: 255} : {...rect, o: 0};
+            this._apply(node, node.now);
+            floats.push(node);
+        }
+        return floats;
+    }
+
+    _newThumb(win, kind) {
+        const source = win.get_compositor_private()?.get_first_child();
+        if (!source)
+            return null;
+        const box = new St.Widget({
+            reactive: kind === 'thumb',
+            clip_to_allocation: true,
+        });
+        box.set_pivot_point(0, 0);
+        const clone = new Thumbnail({source});
+        box.add_child(clone);
+        const node = {kind, actor: box, clone, win};
+        box._kelpNode = node;
+        this._refit(node);
+        const values = this._config.values;
+        if (HAVE_SNIPPETS && (values.windows.clipCorners || values.windows.outline)) {
+            node.corners = new WindowCorners();
+            box.add_effect(node.corners);
+            this._shape(node);
+        }
+        this._windowLayer.add_child(box);
+        this._nodes.add(node);
+        if (kind === 'thumb')
+            this._thumbs.set(win, node);
+        win.connectObject('unmanaging', () => this._queueSync(), box);
+        return node;
+    }
+
+    /** The clone at the window's size now: the frame at the box's corner. */
+    _refit(node) {
+        const win = node.win;
+        const frame = contentRect(this._config, win);
+        const buffer = win.get_buffer_rect();
+        if (node.fw === frame.width && node.fh === frame.height &&
+            node.bx === buffer.x - frame.x && node.by === buffer.y - frame.y)
+            return;
+        node.fw = Math.max(1, frame.width);
+        node.fh = Math.max(1, frame.height);
+        node.bx = buffer.x - frame.x;
+        node.by = buffer.y - frame.y;
+        node.actor.set_size(node.fw, node.fh);
+        node.clone.set_position(node.bx, node.by);
+        node.clone.set_size(buffer.width, buffer.height);
+        this._shape(node);
+    }
+
+    _shape(node) {
+        if (!node.corners)
+            return;
+        const values = this._config.values;
+        const s = scaleFactor();
+        const radius = values.windows.clipCorners ? values.focusRing.radius * s : 0;
+        let line = null;
+        if (values.windows.outline)
+            line = isLight() ? OUTLINE_LIGHT : OUTLINE;
+        node.corners.setShape([0, 0, node.fw, node.fh], radius, line, s);
+    }
+
+    _drop(node) {
+        this._nodes.delete(node);
+        if (node.kind === 'row') {
+            node.actor.hide();
+            node.actor._kelpNode = null;
+            this._pool.push(node.actor);
+            return;
+        }
+        if (this._thumbs.get(node.win) === node)
+            this._thumbs.delete(node.win);
+        node.actor.destroy();
+    }
+
+    /** The windows of ws over the others. */
+    _raiseActive(ws) {
+        for (const node of this._nodes) {
+            if ((node.kind === 'thumb' || node.kind === 'float') && node.ws === ws)
+                this._windowLayer.set_child_above_sibling(node.actor, null);
+        }
+        if (this._drag)
+            this._windowLayer.set_child_above_sibling(this._drag.node.actor, null);
+    }
+
+    _apply(node, r) {
+        const actor = node.actor;
+        if (!actor)
+            return;
+        node.now = r;
+        actor.opacity = clamp(Math.round(r.o), 0, 255);
+        if (node.kind === 'veil')
+            return;
+        actor.set_position(Math.round(r.x), Math.round(r.y));
+        if (node.kind === 'row') {
+            actor.set_size(Math.max(0, Math.round(r.w)), Math.max(0, Math.round(r.h)));
+            return;
+        }
+        actor.set_scale(r.w / node.fw, r.h / node.fh);
+    }
+
+    // ---- motion ----
+
+    /**
+     * Every part from where it is now to its .to (a rect, or a function
+     * that gives one at each frame) over ms. Returns the timeline.
+     */
+    _animate(ms, done = null) {
+        this._timeline?.stop();
+        this._timeline = null;
+        const duration = adjustAnimationTime(ms);
+        const nodes = [...this._nodes];
+        for (const node of nodes)
+            node.from = {...node.now};
+        const resolve = node => typeof node.to === 'function' ? node.to() : node.to;
+        const step = t => {
+            for (const node of nodes) {
+                if (!this._nodes.has(node) || !node.to)
+                    continue;
+                const to = resolve(node);
+                const f = node.from;
+                this._apply(node, {
+                    x: lerp(f.x, to.x, t), y: lerp(f.y, to.y, t),
+                    w: lerp(f.w, to.w, t), h: lerp(f.h, to.h, t),
+                    o: lerp(f.o, to.o, t),
+                });
+            }
+        };
+        const end = () => {
+            step(1);
+            for (const node of nodes) {
+                if (node.gone && this._nodes.has(node))
+                    this._drop(node);
+            }
+            done?.();
+        };
+        if (duration <= 0) {
+            end();
+            return null;
+        }
+        const timeline = new Clutter.Timeline({actor: this._overlay, duration});
+        timeline.set_progress_mode(MODE);
+        timeline.connect('new-frame', () => step(timeline.get_progress()));
+        timeline.connect('completed', () => {
+            if (this._timeline === timeline)
+                this._timeline = null;
+            end();
+        });
+        this._timeline = timeline;
+        timeline.start();
+        return timeline;
+    }
+
+    _queueSync() {
+        if (!this.isOpen || this._syncId)
+            return;
+        this._syncId = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._syncId = 0;
+            this._sync();
+            return false;
+        });
+    }
+
+    /** The places of everything after a change of the strips. */
+    _sync(ms = MOVE_MS) {
+        if (!this.isOpen || this._drag)
+            return;
+        const model = this._model();
+        const signature = this._signatureOf(model);
+        if (signature === this._signature)
+            return;
+        this._signature = signature;
+        const layout = this._layout(model);
+        this._syncRows(layout);
+        this._syncThumbs(layout);
+        this._animate(ms);
+    }
+
+    // ---- pointer and keys ----
+
+    _nodeAt(actor) {
+        for (let a = actor; a && a !== this._overlay; a = a.get_parent()) {
+            if (a._kelpNode)
+                return a._kelpNode;
+        }
+        return null;
+    }
+
+    _local(event) {
+        const [x, y] = event.get_coords();
+        return [x - this._monitorRect.x, y - this._monitorRect.y];
+    }
+
+    _onPress(event) {
+        if (!this.isOpen || event.get_button() !== Clutter.BUTTON_PRIMARY)
+            return Clutter.EVENT_STOP;
+        const [x, y] = this._local(event);
+        this._press = {node: this._nodeAt(global.stage.get_event_actor(event)), x, y};
+        return Clutter.EVENT_STOP;
+    }
+
+    _onMotion(event) {
+        if (!this.isOpen || !this._press)
+            return Clutter.EVENT_PROPAGATE;
+        const [x, y] = this._local(event);
+        if (this._drag) {
+            this._dragTo(x, y);
+            return Clutter.EVENT_STOP;
+        }
+        const node = this._press.node;
+        const threshold = DRAG_THRESHOLD * scaleFactor();
+        if (node?.kind === 'thumb' && !this._closing &&
+            Math.hypot(x - this._press.x, y - this._press.y) >= threshold)
+            this._startDrag(node, this._press.x, this._press.y, x, y);
+        return Clutter.EVENT_STOP;
+    }
+
+    _onRelease(event) {
+        if (!this.isOpen || event.get_button() !== Clutter.BUTTON_PRIMARY)
+            return Clutter.EVENT_STOP;
+        const press = this._press;
+        this._press = null;
+        if (this._drag) {
+            this._endDrag(true);
+            return Clutter.EVENT_STOP;
+        }
+        if (!press)
+            return Clutter.EVENT_STOP;
+        const node = this._nodeAt(global.stage.get_event_actor(event));
+        if (node !== press.node)
+            return Clutter.EVENT_STOP;
+        if (node?.kind === 'thumb')
+            this.close(node.win);
+        else if (node?.kind === 'row')
+            this.close(null, {index: node.ws.index()});
+        else
+            this.close();
+        return Clutter.EVENT_STOP;
+    }
+
+    _onScroll(event) {
+        if (!this.isOpen || this._maxScroll <= 0)
+            return Clutter.EVENT_STOP;
+        const [dx, dy] = event.get_scroll_delta?.() ?? [0, 0];
+        let delta = 0;
+        const direction = event.get_scroll_direction();
+        if (direction === Clutter.ScrollDirection.UP)
+            delta = -1;
+        else if (direction === Clutter.ScrollDirection.DOWN)
+            delta = 1;
+        else if (direction === Clutter.ScrollDirection.SMOOTH)
+            delta = Math.abs(dy) >= Math.abs(dx) ? dy : 0;
+        if (!delta)
+            return Clutter.EVENT_STOP;
+        const {rowH} = this._metrics(this._rows.size);
+        this._scrollY = clamp(this._scrollY + delta * rowH * SCROLL_STEP, 0, this._maxScroll);
+        this._relayout(SCROLL_MS);
+        return Clutter.EVENT_STOP;
+    }
+
+    _onKey(event) {
+        const symbol = event.get_key_symbol();
+        if (symbol === Clutter.KEY_Escape || symbol === Clutter.KEY_Return ||
+            symbol === Clutter.KEY_KP_Enter) {
+            this.close();
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    /** The places of the model as it is, or with a held window put in its drop place. */
+    _relayout(ms) {
+        const model = this._drag
+            ? this._dragModel(this._drag.node.win, this._drag.target) : this._model();
+        const layout = this._layout(model);
+        this._syncRows(layout);
+        this._syncThumbs(layout);
+        if (this._drag)
+            this._holdSlot(layout);
+        this._animate(ms);
+    }
+
+    // ---- dragging a window ----
+
+    _startDrag(node, px, py, x, y) {
+        const r = node.now;
+        this._drag = {
+            node,
+            // Where the pointer took it, as a share of its size.
+            fx: r.w > 0 ? (px - r.x) / r.w : 0.5,
+            fy: r.h > 0 ? (py - r.y) / r.h : 0.5,
+            x, y,
+            w: r.w, h: r.h,
+            target: null,
+        };
+        node.actor.reactive = false;
+        this._windowLayer.set_child_above_sibling(node.actor, null);
+        // The model without the window: the places it can be dropped.
+        this._drag.base = this._layout(this._dragModel(node.win, null));
+        this._dragTo(x, y);
+    }
+
+    /**
+     * The model with the held window taken out of its column, and put as a
+     * column of its own at target {row, gap} when there is one.
+     */
+    _dragModel(win, target) {
+        let width = 0;
+        const model = this._model().map(row => ({
+            ws: row.ws,
+            columns: row.columns.map(col => {
+                if (col.tiles.some(t => t.win === win))
+                    width = col.width;
+                return {...col, tiles: col.tiles.filter(t => t.win !== win)};
+            }).filter(col => col.tiles.length > 0),
+        }));
+        if (target)
+            model[target.row]?.columns.splice(target.gap, 0, {width, tiles: [{win, weight: 1}]});
+        return model;
+    }
+
+    /** The row and the place between two columns under the pointer, or null. */
+    _targetAt(x, y) {
+        const rows = this._drag.base.rows;
+        const row = rows.findIndex(r => y >= r.rect.y && y < r.rect.y + r.rect.h);
+        if (row < 0 || x < rows[row].rect.x || x >= rows[row].rect.x + rows[row].rect.w)
+            return null;
+        const gap = rows[row].columns.filter(c => c.x + c.width / 2 < x).length;
+        return {row, gap};
+    }
+
+    _dragTo(x, y) {
+        const drag = this._drag;
+        drag.x = x;
+        drag.y = y;
+        const target = this._targetAt(x, y);
+        const same = target?.row === drag.target?.row && target?.gap === drag.target?.gap;
+        if (!same) {
+            drag.target = target;
+            for (const node of this._rows.values()) {
+                if (target && node.ws.index() === target.row)
+                    node.actor.add_style_pseudo_class('drop');
+                else
+                    node.actor.remove_style_pseudo_class('drop');
+            }
+            drag.node.to = () => this._heldRect();
+            this._relayout(SHIFT_MS);
+            return;
+        }
+        if (!this._timeline)
+            this._apply(drag.node, this._heldRect());
+    }
+
+    /** The size the held window has in the place it would be dropped in. */
+    _holdSlot(layout) {
+        const drag = this._drag;
+        const slot = drag.target ? layout.wins.get(drag.node.win) : null;
+        if (slot) {
+            drag.w = slot.w;
+            drag.h = slot.h;
+        }
+        drag.node.to = () => this._heldRect();
+    }
+
+    /** The held window under the pointer, where the pointer took it. */
+    _heldRect() {
+        const d = this._drag;
+        if (!d)
+            return null;
+        return {x: d.x - d.fx * d.w, y: d.y - d.fy * d.h, w: d.w, h: d.h, o: 255};
+    }
+
+    /** drop: put the window where it is held; else it goes back. */
+    _endDrag(drop) {
+        const drag = this._drag;
+        if (!drag)
+            return;
+        this._drag = null;
+        drag.node.actor.reactive = true;
+        drag.node.to = {...drag.node.now};
+        for (const node of this._rows.values())
+            node.actor.remove_style_pseudo_class('drop');
+        const target = drag.target;
+        if (drop && target) {
+            // Between the windows of the columns on either side.
+            const columns = drag.base.rows[target.row]?.columns ?? [];
+            const prev = columns[target.gap - 1]?.wins[0] ?? null;
+            const next = columns[target.gap]?.wins[0] ?? null;
+            try {
+                this._tiling.placeWindow(drag.node.win, target.row, prev, next);
+            } catch (e) {
+                console.warn(`kelpshell: overview, drop: ${e.message}`);
+            }
+        }
+        if (!this.isOpen)
+            return;
+        this._signature = null;
+        this._sync(MOVE_MS);
+    }
+}

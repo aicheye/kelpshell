@@ -1,0 +1,29 @@
+@use 'theme' as *;
+
+/* ---------- workspace overview ---------- */
+
+/* Over the material of the whole monitor (lib/overview.js), a little
+   darker, so that the rows and the windows stand out from the wallpaper. */
+.kelp-overview-shade {
+  background-color: pick(rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.06));
+}
+/* A workspace: its strip of windows on a fill, lit for the active one. */
+.kelp-overview-row {
+  border-radius: $radius-panel;
+  background-color: $fill-subtle;
+}
+.kelp-overview-row:checked {
+  background-color: $fill-selected;
+}
+.kelp-overview-row:drop {
+  background-color: st-transparentize(-st-accent-color, 0.7);
+}
+.kelp-overview-number {
+  padding-left: $space-6;
+  font-size: $text-title;
+  font-weight: $weight-bold;
+  color: $text-tertiary;
+}
+.kelp-overview-row:checked .kelp-overview-number {
+  color: $text-strong;
+}
