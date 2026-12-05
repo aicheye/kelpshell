@@ -60,6 +60,7 @@ const DRAG_THRESHOLD = 8;      // the pointer moves this far with the button dow
 // ms, before the slow-down of the animation settings.
 const FLY_MS = 420;            // the opening: a window of the active workspace to its place
 const FLY_STAGGER_MS = 22;     // from one of those windows to the next, the nearest the middle first
+const AWAY_MS = 560;           // the opening: a window of another workspace from where it is, off the screen
 const ROW_MS = 400;            // the opening: a row in
 const ROW_STAGGER_MS = 45;     // from one row to the next, out from the active one
 const STAGGER_MOST = 4;        // steps of a stagger, at most
@@ -276,8 +277,10 @@ export class Overview {
         // the active workspace where they are drawn, the nearest the middle
         // of the monitor first; the rows a little smaller and clear, those
         // of other workspaces off their places above or below, one after
-        // another out from the active one, with their windows; the windows
-        // on no strip where they are, to fade there.
+        // another out from the active one; the windows of other workspaces
+        // where they are on their workspace, which is a whole screen above
+        // or below for each workspace between (_awayRect), at full size;
+        // the windows on no strip where they are, to fade there.
         const activeIndex = active.index();
         const indexOf = ws => ws?.index() ?? activeIndex;
         const rowStart = ws => {
@@ -304,6 +307,14 @@ export class Overview {
                 const dy = slideOf(indexOf(node.ws), activeIndex);
                 node.now = {...to, y: to.y + dy, s: ROW_FROM, o: 0};
                 node.timing = rowTiming(node.ws);
+            } else if (node.kind === 'thumb' && node.ws) {
+                const away = this._awayRect(node.win, indexOf(node.ws) - activeIndex, to.o);
+                const row = rowStart(node.ws);
+                node.now = away ?? (row ? aroundRow(to, row.to, ROW_FROM, row.dy) : {...to, o: 0});
+                node.timing = {
+                    delay: steps(indexOf(node.ws) - activeIndex) * ROW_STAGGER_MS,
+                    ms: away ? AWAY_MS : ROW_MS, ease: EASE.expo,
+                };
             } else {
                 const row = rowStart(node.ws);
                 node.now = row ? aroundRow(to, row.to, ROW_FROM, row.dy) : {...to, o: 0};
@@ -393,6 +404,13 @@ export class Overview {
                 const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
                 node.to = {...now, y: now.y + dy, s: ROW_FROM, o: 0};
                 node.timing = leave;
+            } else if (node.kind === 'thumb' && node.ws &&
+                       this._awayRect(node.win, node.ws.index() - targetIndex, 255)) {
+                // Back to where it is on its workspace, off the screen.
+                const shown = node.win;
+                const by = node.ws.index() - targetIndex;
+                node.to = () => this._awayRect(shown, by, 255) ?? {...now, o: 0};
+                node.timing = {ms: BACK_MS, ease: EASE.quint};
             } else {
                 const row = this._rows.get(node.ws)?.now;
                 const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
@@ -620,6 +638,20 @@ export class Overview {
     }
 
     /** Where a window is drawn on the screen now, in the overlay's coordinates. */
+    /**
+     * Where a window of another workspace is, by workspaces away from the
+     * one shown: its place on its strip, a monitor's height above or below
+     * for each.
+     */
+    _awayRect(win, by, o) {
+        if (by === 0)
+            return null;
+        const r = this._drawnRect(win, o);
+        if (!r)
+            return null;
+        return {...r, y: r.y + by * this._monitorRect.height};
+    }
+
     _drawnRect(win, o) {
         if (!win.get_compositor_private())
             return null;
