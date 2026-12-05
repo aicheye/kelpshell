@@ -14,7 +14,6 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gvc from 'gi://Gvc';
-import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -26,7 +25,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {SideMenu} from './menu.js';
-import {iconButton, menuRow, menuSeparator, panelGroup, sliderRow, tile, toggleButton} from './ui.js';
+import {iconButton, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
 // Do Not Disturb, and the apps without a window are in the controls card.
@@ -39,9 +38,6 @@ const SMALL_COLUMNS = 4;
 // s: how often an open page looks whether the rows of the shell's menu
 // have changed. The menus have no one signal for that.
 const PAGE_POLL_S = 1;
-
-// ms after a slider is let go before it follows what it sets again.
-const SETTLE_MS = 400;
 
 function scaleFactor() {
     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -580,31 +576,13 @@ export class ControlCenter extends SideMenu {
         const row = sliderRow({more: hasMenu});
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
-            if (!row.slider._held && !row.slider._settling)
+            if (!row.slider.held)
                 row.slider.value = shell.value;
         };
         sync();
-        row.slider._resync = sync;
         this._watch(shell, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
-        this._hold(row.slider);
-        // The brightness is set once a frame at most: the shell writes it
-        // to the display, which takes longer than the pointer moves.
-        let later = 0;
-        row.slider.connect('notify::value', () => {
-            if (!row.slider._held || later)
-                return;
-            later = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
-                later = 0;
-                shell.value = row.slider.value;
-                return GLib.SOURCE_REMOVE;
-            });
-        });
-        row.actor.connect('destroy', () => {
-            if (later)
-                global.compositor.get_laters().remove(later);
-            later = 0;
-        });
+        this._steady(row.slider, value => (shell.value = value), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)
@@ -626,7 +604,7 @@ export class ControlCenter extends SideMenu {
                 return;
             const muted = sink.is_muted;
             const level = muted ? 0 : sink.volume / max();
-            if (!row.slider._held && !row.slider._settling)
+            if (!row.slider.held)
                 row.slider.value = Math.min(1, level);
             const steps = ['low', 'medium', 'high'];
             const step = muted || level === 0 ? 'muted' : steps[Math.min(2, Math.floor(level * 3))];
@@ -643,17 +621,15 @@ export class ControlCenter extends SideMenu {
         this._watch(control, ['active-output-update', follow], ['default-sink-changed', follow]);
         row.actor.connect('destroy', () => watched?.disconnectObject(row));
         follow();
-        row.slider._resync = sync;
-        this._hold(row.slider);
-        row.slider.connect('notify::value', () => {
+        this._steady(row.slider, value => {
             const sink = stream();
-            if (!sink || !row.slider._held)
+            if (!sink)
                 return;
-            sink.volume = row.slider.value * max();
+            sink.volume = value * max();
             sink.push_volume();
-            if (sink.is_muted && row.slider.value > 0)
+            if (sink.is_muted && value > 0)
                 sink.change_is_muted(false);
-        });
+        }, sync);
         row.button.connect('clicked', () => {
             const sink = stream();
             sink?.change_is_muted(!sink.is_muted);
@@ -662,49 +638,18 @@ export class ControlCenter extends SideMenu {
         return row.actor;
     }
 
-    /**
-     * slider._held is true while the pointer moves it, so that only a move
-     * of the user's is passed on, and the panel does not fill under it.
-     */
-    _hold(slider) {
-        slider._held = false;
-        const hold = held => {
-            // Let go, the slider stays where it was put while the values
-            // set during the drag come back: they are older than it is,
-            // and taking them made the knob jump back and forth.
-            if (slider._held && !held) {
-                slider._settling = true;
-                GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
-                    slider._settling = false;
-                    // A slider of a panel that closed is gone.
-                    if (!slider._held && slider.mapped)
-                        slider._resync?.();
-                    return GLib.SOURCE_REMOVE;
-                });
-            }
-            slider._held = held;
-            this._holding = held;
-            if (!held && this._soonAfterHold) {
-                this._soonAfterHold = false;
-                this._soon();
-            }
-        };
-        slider.connect('drag-begin', () => hold(true));
-        slider.connect('drag-end', () => hold(false));
-        // A click or a scroll moves it with no drag.
-        for (const [signal, held] of [['button-press-event', true], ['button-release-event', false]]) {
-            slider.connect(signal, () => {
-                hold(held);
-                return Clutter.EVENT_PROPAGATE;
-            });
-        }
-        slider.connect('scroll-event', () => {
-            hold(true);
-            GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-                hold(false);
-                return GLib.SOURCE_REMOVE;
-            });
-            return Clutter.EVENT_PROPAGATE;
+    /** steadySlider(), and the panel does not fill again under a held slider. */
+    _steady(slider, write, resync) {
+        steadySlider(slider, {
+            write,
+            resync,
+            onHold: held => {
+                this._holding = held;
+                if (!held && this._soonAfterHold) {
+                    this._soonAfterHold = false;
+                    this._soon();
+                }
+            },
         });
     }
 

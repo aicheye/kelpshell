@@ -5,13 +5,18 @@
 // menu puts these together and styles none of them itself.
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
+// After a slider is let go, how long the values set during the drag may
+// still come back, ms.
+const SLIDER_SETTLE_MS = 400;
 const CENTER = Clutter.ActorAlign.CENTER;
 
 function check(actor, on) {
@@ -262,4 +267,82 @@ export function disclosure(open = false) {
     };
     set(open);
     return {actor, set};
+}
+
+/**
+ * A slider the user moves and the system also sets (volume, brightness).
+ * Only the user's moves are passed to write(value), once a frame at most:
+ * a Bluetooth output or a display takes longer to apply a level than the
+ * pointer takes to move. While it is held, and for SLIDER_SETTLE_MS after,
+ * slider.held is true and the levels that come back are not shown (they
+ * are older than the knob, and showing them made it jump back and forth);
+ * then resync() shows the level the system has. onHold(held) is told each
+ * change. A click, a drag, a key and a scroll all count as the user's.
+ */
+export function steadySlider(slider, {write, resync = null, onHold = null}) {
+    slider.held = false;
+    let pressed = false;
+    let settle = 0;
+    let later = 0;
+    const laters = global.compositor.get_laters();
+    const hold = on => {
+        if (on === pressed)
+            return;
+        pressed = on;
+        if (settle)
+            GLib.source_remove(settle);
+        settle = 0;
+        if (on) {
+            slider.held = true;
+        } else {
+            settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SLIDER_SETTLE_MS, () => {
+                settle = 0;
+                slider.held = false;
+                if (slider.mapped)
+                    resync?.();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        onHold?.(on);
+    };
+    slider.connect('drag-begin', () => hold(true));
+    slider.connect('drag-end', () => hold(false));
+    for (const [signal, on] of [['button-press-event', true], ['button-release-event', false], ['touch-event', null]]) {
+        slider.connect(signal, (_a, event) => {
+            if (on !== null)
+                hold(on);
+            else if (event.type() === Clutter.EventType.TOUCH_BEGIN)
+                hold(true);
+            else if (event.type() === Clutter.EventType.TOUCH_END || event.type() === Clutter.EventType.TOUCH_CANCEL)
+                hold(false);
+            return Clutter.EVENT_PROPAGATE;
+        });
+    }
+    // A scroll or a key moves it with no press: held for that one move.
+    const once = () => {
+        hold(true);
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            hold(false);
+            return GLib.SOURCE_REMOVE;
+        });
+        return Clutter.EVENT_PROPAGATE;
+    };
+    slider.connect('scroll-event', once);
+    slider.connect('key-press-event', once);
+    slider.connect('notify::value', () => {
+        if (!pressed || later)
+            return;
+        later = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            later = 0;
+            write(slider.value);
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+    slider.connect('destroy', () => {
+        if (later)
+            laters.remove(later);
+        if (settle)
+            GLib.source_remove(settle);
+        later = settle = 0;
+    });
 }
