@@ -71,6 +71,12 @@ const SIDEBAR_MS = 320;        // the sidebar out and back
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const SCROLL_MS = 120;
+// A workspace that goes away, as a row of the sidebar's list does: its row
+// slides REMOVE_SHIFT of its width to the left and fades over
+// REMOVE_SLIDE_MS, then the rows under it move up over REMOVE_CLOSE_MS.
+const REMOVE_SHIFT = 0.25;
+const REMOVE_SLIDE_MS = 250;
+const REMOVE_CLOSE_MS = 300;
 const SCROLL_STEP = 0.5;       // of a row: one step of the wheel
 
 // How far a window flies past its place: the c1 of an ease-out-back
@@ -82,6 +88,7 @@ const EASE = {
     cubic: t => 1 - (1 - t) ** 3,
     quint: t => 1 - (1 - t) ** 5,
     expo: t => t >= 1 ? 1 : 1 - 2 ** (-10 * t),
+    inOutQuad: t => t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2,
     back: t => {
         const u = t - 1;
         return 1 + (OVERSHOOT + 1) * u ** 3 + OVERSHOOT * u ** 2;
@@ -631,6 +638,21 @@ export class Overview {
         }
         this._veilNode.to = {x: 0, y: 0, w: 0, h: 0, o: 255};
         const active = global.workspace_manager.get_active_workspace();
+        // The empty row at the end stays where it is, as in the sidebar:
+        // when the last window of a workspace closes, the shell removes
+        // the empty workspace at the end, and the row that goes is the one
+        // whose window closed.
+        const last = layout.rows[layout.rows.length - 1];
+        const shown = new Set(layout.rows.map(row => row.ws));
+        const bottom = [...this._rows].reduce((a, b) => !a || b[1].now.y > a[1].now.y ? b : a, null);
+        const emptied = last && this._rows.get(last.ws);
+        if (bottom && emptied && bottom[1] !== emptied && !shown.has(bottom[0]) &&
+            last.columns.length === 0) {
+            this._rows.set(bottom[0], emptied);
+            this._rows.set(last.ws, bottom[1]);
+            emptied.ws = bottom[0];
+            bottom[1].ws = last.ws;
+        }
         const seen = new Set();
         layout.rows.forEach((row, i) => {
             seen.add(row.ws);
@@ -976,6 +998,21 @@ export class Overview {
         const layout = this._layout(model);
         this._syncRows(layout);
         this._syncThumbs(layout);
+        const leaving = [...this._nodes].filter(n => n.kind === 'row' && n.gone && !n.leaving);
+        if (leaving.length > 0) {
+            for (const node of leaving) {
+                node.leaving = true;
+                const now = node.now;
+                node.to = {...now, x: now.x - now.w * REMOVE_SHIFT, o: 0};
+                node.timing = {ms: REMOVE_SLIDE_MS, ease: EASE.inOutQuad};
+            }
+            for (const node of this._nodes) {
+                if (!node.leaving)
+                    node.timing = {delay: REMOVE_SLIDE_MS, ms: REMOVE_CLOSE_MS, ease: EASE.cubic};
+            }
+            this._animate(REMOVE_CLOSE_MS);
+            return;
+        }
         this._animate(ms);
     }
 
