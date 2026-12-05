@@ -22,7 +22,9 @@ UUID="kelpshell@aicheye"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # Socket paths are limited to 108 bytes, so this lives in the runtime dir.
 # KELP_TEST_NAME gives a test shell a folder of its own, for several at once.
-ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${KELP_TEST_NAME:-kelpshell-test}"
+NAME="${KELP_TEST_NAME:-kelpshell-test}"
+[[ "$NAME" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "KELP_TEST_NAME: letters, digits, . _ - only" >&2; exit 1; }
+ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$NAME"
 
 session_env() {
     export XDG_RUNTIME_DIR="$ROOT/run"
@@ -55,7 +57,7 @@ session_pids() {
         [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
         [[ -O "/proc/$p" ]] || continue
         { tr '\0' '\n' < "/proc/$p/environ"; } 2>/dev/null \
-            | grep -qx 'XDG_RUNTIME_DIR=.*/kelpshell-test/run' && echo "$p"
+            | grep -qx "XDG_RUNTIME_DIR=.*/${NAME//./\\.}/run" && echo "$p"
     done
     return 0
 }
@@ -79,7 +81,7 @@ stop() {
     fi
     # gvfsd-fuse and the document portal leave FUSE mounts that rm cannot remove.
     local m
-    awk '$2 ~ /\/kelpshell-test\/run\// {print $2}' /proc/self/mounts | while read -r m; do
+    awk -v run="/$NAME/run/" 'index($2, run) {print $2}' /proc/self/mounts | while read -r m; do
         fusermount -uz "$m" 2>/dev/null || true
     done
     command rm -rf "$ROOT"
