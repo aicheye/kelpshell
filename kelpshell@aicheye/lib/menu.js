@@ -24,6 +24,40 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 // ms: a page that comes in, and the height that follows it.
 const PAGE_MS = 200;
 
+// The menus that are open, and what is told when one opens, closes or moves.
+const openMenus = new Set();
+const watchers = new Set();
+
+function menusChanged() {
+    for (const fn of watchers)
+        fn();
+}
+
+/**
+ * Where the open menus are on the stage: [{x, y, width, height}], each at
+ * the place it is moving to. A card beside the sidebar keeps clear of them.
+ */
+export function openMenuRects() {
+    const rects = [];
+    for (const menu of openMenus) {
+        const box = menu._box;
+        if (!box?.mapped)
+            continue;
+        const width = box.width;
+        const easing = box.get_transition('height');
+        const height = easing ? easing.get_interval().peek_final_value() : box.height;
+        const {x, y} = menu._placeFor(width, height);
+        rects.push({x, y, width, height});
+    }
+    return rects;
+}
+
+/** fn() whenever a menu opens, closes or moves. Returns the function that stops it. */
+export function watchMenus(fn) {
+    watchers.add(fn);
+    return () => watchers.delete(fn);
+}
+
 function scaleFactor() {
     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
 }
@@ -250,6 +284,8 @@ export class SideMenu {
                 }
             },
         });
+        // The place it moves to, see openMenuRects().
+        menusChanged();
     }
 
     open(anchor) {
@@ -262,6 +298,7 @@ export class SideMenu {
             return;
         this._grab = grab;
         this.isOpen = true;
+        openMenus.add(this);
         this._anchor = anchor;
         // A page turn that was cut short by a close left a height.
         this._box.remove_transition('height');
@@ -314,6 +351,8 @@ export class SideMenu {
         if (!this.isOpen)
             return;
         this.isOpen = false;
+        openMenus.delete(this);
+        menusChanged();
         this._leaveAll();
         if (this._blocksBanners)
             Main.messageTray.bannerBlocked = false;
@@ -353,6 +392,8 @@ export class SideMenu {
         const [, , width, height] = this._box.get_preferred_size();
         const {x, y} = this._placeFor(width, height);
         this._box.set_position(x - monitor.x, y - monitor.y);
+        if (this.isOpen)
+            menusChanged();
     }
 
     /** The place on the stage of the menu at width x height: level with the actor it opened from. */

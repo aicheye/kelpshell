@@ -29,7 +29,7 @@ import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
-import {SideMenu} from './menu.js';
+import {SideMenu, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
@@ -5403,12 +5403,12 @@ const AIRPODS_MODES = {
 const AIRPODS_LOW = 20;
 // Logical px: the picture in the popup.
 const AIRPODS_PICTURE_POPUP = 64;   // also in .kelp-airpods-popup-picture
-// ms: the button and the line of text fade into each other.
-const AIRPODS_FADE_MS = 180;
 // The popup is shown this long after AirPods connect, ms.
 const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
+// Logical px between the popup and a panel it moves out of the way of.
+const AIRPODS_MENU_GAP = 12;
 // ms: AirPods connected this recently are taken for connecting.
 const AIRPODS_CONNECTING_MS = 2000;
 // ms: AirPods that connect this soon after their opened case was shown get
@@ -5677,11 +5677,11 @@ class AirPodsLevels {
 
 // The card of the AirPods next to the sidebar, laid out as the one macOS
 // shows: their picture at the left, their name and the battery of each part
-// beside it, and a Connect button at the right. It comes when the case of the AirPods opens
-// nearby (from their advertisement), and when they connect. AirPods that
-// connect by themselves get no words on it, as on iOS; AirPods another
-// device uses get a Connect button. It goes after a few seconds, when a bud
-// comes out of the case, or when the lid closes.
+// beside it. It comes when the case of the AirPods opens nearby (from their
+// advertisement), and when they connect. It has no button: the AirPods
+// connect by themselves once a bud is out of the case (lib/airpods.js). It
+// goes after a few seconds, when a bud comes out of the case, or when the
+// lid closes.
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -5694,18 +5694,6 @@ class AirPodsPopup {
         this._picture.set_pivot_point(0.5, 0.5);
         this._name = label('', 'kelp-airpods-popup-name');
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
-        // Whether it is there is set as the card comes, so the card keeps
-        // its height: clicked, it fades and keeps its place.
-        this._button = new St.Button({
-            style_class: 'kelp-airpods-popup-button',
-            label: 'Connect',
-            y_align: Clutter.ActorAlign.CENTER,
-            can_focus: true,
-        });
-        this._button.connect('clicked', () => {
-            this._pods?.claim();
-            this._fadeButton();
-        });
         const text = new St.BoxLayout({
             style_class: 'kelp-airpods-popup-text', orientation: VERTICAL,
             x_expand: true, y_align: Clutter.ActorAlign.CENTER,
@@ -5713,8 +5701,8 @@ class AirPodsPopup {
         text.add_child(this._name);
         text.add_child(this._levels.actor);
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-airpods-popup'});
-        for (const child of [this._picture, text, this._button])
-            surface.add_child(child);
+        surface.add_child(this._picture);
+        surface.add_child(text);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
             reactive: true, visible: false, opacity: 0,
         }, true);
@@ -5735,10 +5723,36 @@ class AirPodsPopup {
             if (this.actor.visible)
                 this._place();
         });
+        // A panel that opens where the card is would cover it: the card
+        // moves over the panel, or under it when there is no room over it.
+        this._unwatchMenus = watchMenus(() => {
+            if (this.actor.visible && !isLeaving(this.actor))
+                this._place(true);
+        });
     }
 
-    _place() {
+    /** animate: move to the place over CARD_MS, for a card that is shown. */
+    _place(animate = false) {
+        const from = this.actor.y;
         placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
+        let y = this.actor.y;
+        const height = this.actor.get_preferred_height(this.actor.get_preferred_width(-1)[1])[1];
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const gap = AIRPODS_MENU_GAP * s;
+        const monitor = Main.layoutManager.primaryMonitor;
+        const top = monitor.y + this._sidebar.config.values.sidebar.margin * s;
+        for (const r of openMenuRects()) {
+            if (y + height <= r.y - gap || y >= r.y + r.height + gap)
+                continue;
+            y = r.y - gap - height >= top ? r.y - gap - height : r.y + r.height + gap;
+        }
+        this.actor.remove_transition('y');
+        if (!animate || from === y) {
+            this.actor.y = y;
+            return;
+        }
+        this.actor.y = from;
+        this.actor.ease({y, duration: CARD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
     }
 
     _makeTurns() {
@@ -5774,15 +5788,6 @@ class AirPodsPopup {
         return this._sidebar.config.values.airpods.popup;
     }
 
-    _fadeButton() {
-        this._button.reactive = false;
-        this._button.remove_transition('opacity');
-        if (St.Settings.get().enable_animations)
-            this._button.ease({opacity: 0, duration: AIRPODS_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-        else
-            this._button.opacity = 0;
-    }
-
     /** ms: hide after this long, 0 for not. */
     _hideAfter(ms) {
         if (this._hideId)
@@ -5797,18 +5802,12 @@ class AirPodsPopup {
         });
     }
 
-    /** button: a card that comes now has the Connect button. */
-    _show(pods, battery, button = false) {
+    _show(pods, battery) {
         const fresh = !this.actor.visible || this.actor.opacity === 0 || isLeaving(this.actor) || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
             this._setPicture(pods);
             this._name.text = pods.name;
-            this._button.remove_transition('opacity');
-            this._button.visible = this._button.reactive = button;
-            this._button.opacity = 255;
-        } else if (!button && this._button.reactive) {
-            this._fadeButton();
         }
         this._levels.set(battery, pods.kind, fresh);
         this._place();
@@ -5840,9 +5839,9 @@ class AirPodsPopup {
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
         // They connect by themselves once a bud is out of the case
-        // (lib/airpods.js); until then a click takes them.
+        // (lib/airpods.js).
         const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
-        this._show(pods, battery, !connecting);
+        this._show(pods, battery);
         this._openedAt.set(pods, GLib.get_monotonic_time());
         this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
@@ -5866,13 +5865,9 @@ class AirPodsPopup {
         const opened = GLib.get_monotonic_time() - (this._openedAt.get(pods) ?? 0) < AIRPODS_OPENED_MS * 1000;
         this._openedAt.delete(pods);
         if (opened) {
-            // The case's card is still up: it loses its Connect button and
-            // goes as a connection's card does.
-            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !isLeaving(this.actor)) {
-                if (this._button.reactive)
-                    this._fadeButton();
+            // The case's card is still up: it goes as a connection's card does.
+            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !isLeaving(this.actor))
                 this._hideAfter(AIRPODS_POPUP_MS);
-            }
             return;
         }
         this._show(pods, pods.battery);
@@ -5886,6 +5881,7 @@ class AirPodsPopup {
 
     destroy() {
         this._hideAfter(0);
+        this._unwatchMenus();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
         this._picture.child = null;
