@@ -2541,6 +2541,7 @@ class MediaDetails {
         this._cover = new St.Bin({style_class: 'kelp-media-details-cover'});
         this._title = label('', 'kelp-media-details-title');
         this._artist = label('', 'kelp-media-details-artist');
+        this._album = label('', 'kelp-media-details-album');
         this._progress = new FillBar('kelp-media-progress-fill', {
             style_class: 'kelp-media-details-progress',
             x_expand: true,
@@ -2564,6 +2565,7 @@ class MediaDetails {
         });
         text.add_child(this._title);
         text.add_child(this._artist);
+        text.add_child(this._album);
         const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
         column.add_child(text);
         column.add_child(this._timeBox);
@@ -2592,10 +2594,12 @@ class MediaDetails {
     }
 
     /** cover: the media card's cover box, whose picture or icon is shown larger. */
-    setTrack({title, artist, cover}) {
+    setTrack({title, artist, album, cover}) {
         this._title.text = title;
         this._artist.text = artist;
         this._artist.visible = artist !== '';
+        this._album.text = album;
+        this._album.visible = album !== '';
         if (cover.child instanceof St.Icon) {
             this._cover.style = null;
             this._cover.child = new St.Icon({
@@ -2859,6 +2863,14 @@ class MediaCard {
     }
 
     /** Track length in microseconds, 0 when the player does not give one. */
+    _trackAlbum(p) {
+        try {
+            return p._playerProxy?.Metadata?.['xesam:album']?.deepUnpack() ?? '';
+        } catch {
+            return '';
+        }
+    }
+
     _trackLength(p) {
         try {
             return Number(p._playerProxy?.Metadata?.['mpris:length']?.deepUnpack() ?? 0) || 0;
@@ -2874,6 +2886,7 @@ class MediaCard {
         this._details.setTrack({
             title: this._title.text,
             artist: this._artist.text,
+            album: this._trackAlbum(p),
             cover: this._cover,
         });
     }
@@ -3879,6 +3892,9 @@ const BATTERY_FULL_PERCENT = 95;
 // The status row is filled up to this many places. An icon is one place, the
 // battery icon with its time is two.
 const STATUS_PLACES = 4;
+// ms: the icons of the status row slide to their new places when one comes
+// or goes, and one that comes grows in.
+const STATUS_MOVE_MS = 200;
 
 // Icons that can fill the status row, by their name in sidebar.statusFill.
 // Each follows a toggle of quick settings. The shell has an icon of its own
@@ -3969,6 +3985,10 @@ class ControlsCard {
         // The shell makes its icons after its own startup, so they are
         // looked for again whenever one is added.
         this._watched = new Set();
+        this._shownIcons = null;
+        this._statusFrom = null;
+        this._statusPaintId = 0;
+        this._status.connect('notify::mapped', () => this._iconsWillMove());
         this._indicators?.connectObject('child-added', () => {
             this._bindBatteryIcon();
             this._watchIndicators();
@@ -4104,6 +4124,7 @@ class ControlsCard {
      * mains power with a full battery, and the row keeps about its width.
      */
     _syncStatus() {
+        this._iconsWillMove();
         if (this._syncing || !this._fills)
             return;
         this._syncing = true;
@@ -4160,6 +4181,74 @@ class ControlsCard {
     /** The config has changed. */
     sync() {
         this._syncStatus();
+    }
+
+    /** Each icon the status row shows, the shell's one by one. */
+    _icons() {
+        const icons = [];
+        for (const child of this._statusBox.get_children()) {
+            if (child === this._indicators)
+                icons.push(...child.get_children().filter(box => box.visible));
+            else if (child.visible)
+                icons.push(child);
+        }
+        return icons;
+    }
+
+    /** The x of icon in the status button, from the allocations. */
+    _iconX(icon) {
+        let x = icon.get_allocation_box().x1;
+        for (let parent = icon.get_parent(); parent && parent !== this._status; parent = parent.get_parent())
+            x += parent.get_allocation_box().x1;
+        return x;
+    }
+
+    /**
+     * Icons of the status row are about to be shown or hidden. Their
+     * allocations are still the old ones until the next layout, so the
+     * places of the icons that were shown are read now; before the next
+     * frame is painted, each one moves from there to its new place and the
+     * new ones grow in, so the row changes width over STATUS_MOVE_MS.
+     */
+    _iconsWillMove() {
+        if (this._statusPaintId)
+            return;
+        if (!this._status.mapped) {
+            this._shownIcons = null;
+            return;
+        }
+        // Only icons still in the row: one the shell has taken out may be destroyed.
+        const children = new Set([...this._statusBox.get_children(), ...this._indicators?.get_children() ?? []]);
+        this._statusFrom = this._shownIcons
+            ? new Map([...this._shownIcons].filter(i => children.has(i)).map(i => [i, this._iconX(i) + i.translation_x]))
+            : null;
+        this._statusPaintId = global.stage.connect('before-paint', () => {
+            global.stage.disconnect(this._statusPaintId);
+            this._statusPaintId = 0;
+            const from = this._statusFrom;
+            this._statusFrom = null;
+            const icons = this._icons();
+            this._shownIcons = new Set(icons);
+            if (!from)
+                return;
+            for (const icon of icons) {
+                if (from.has(icon)) {
+                    const dx = from.get(icon) - this._iconX(icon);
+                    if (Math.abs(dx) < 0.5)
+                        continue;
+                    icon.remove_transition('translation-x');
+                    icon.translation_x = dx;
+                    icon.ease({translation_x: 0, duration: STATUS_MOVE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+                } else {
+                    // The dim fills keep their own opacity: only the size grows.
+                    icon.set_pivot_point(0.5, 0.5);
+                    icon.remove_transition('scale-x');
+                    icon.remove_transition('scale-y');
+                    icon.set_scale(0.4, 0.4);
+                    icon.ease({scale_x: 1, scale_y: 1, duration: STATUS_MOVE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+                }
+            }
+        });
     }
 
     get backgroundState() {
@@ -4253,6 +4342,9 @@ class ControlsCard {
     }
 
     destroy() {
+        if (this._statusPaintId)
+            global.stage.disconnect(this._statusPaintId);
+        this._statusPaintId = 0;
         if (this._fillId)
             GLib.source_remove(this._fillId);
         this._fillId = 0;
