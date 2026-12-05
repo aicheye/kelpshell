@@ -75,6 +75,7 @@
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
+import Gvc from 'gi://Gvc';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
@@ -297,6 +298,14 @@ const KEYS_FILE = GLib.build_filenamev([GLib.get_user_state_dir(), 'kelpshell', 
 
 // A part at or under these, not charging, gives a notification.
 const LOW_BATTERY = [20, 10];
+
+// The audio sink profile. AirPods whose control channel is open and that have
+// no PipeWire output this long after it opened, or after WirePlumber
+// started again (it does at each login, while BlueZ keeps the AirPods
+// connected), get this profile connected again, at most AUDIO_TRIES times.
+const A2DP_SINK_UUID = '0000110b-0000-1000-8000-00805f9b34fb';
+const AUDIO_CHECK_MS = 6000;
+const AUDIO_TRIES = 2;
 
 // Tries of ConnectProfile for one connection of the audio, 3 s apart.
 // BlueZ can still be busy with the audio profiles at the first.
@@ -1019,6 +1028,35 @@ class Pods {
             });
     }
 
+    /**
+     * In AUDIO_CHECK_MS: connected AirPods with no output get their audio
+     * profile connected again.
+     */
+    checkAudioSoon() {
+        if (this._audioId)
+            GLib.source_remove(this._audioId);
+        this._audioId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, AUDIO_CHECK_MS, () => {
+            this._audioId = 0;
+            if (!this.open || !this.connected || this._manager.hasOutput(this) ||
+                (this._audioTries ?? 0) >= AUDIO_TRIES)
+                return GLib.SOURCE_REMOVE;
+            this._audioTries = (this._audioTries ?? 0) + 1;
+            log(`${this.name}: connected with no output: connecting the audio`);
+            this._proxy.call('ConnectProfile', new GLib.Variant('(s)', [A2DP_SINK_UUID]),
+                Gio.DBusCallFlags.NONE, 15000, null, (proxy, result) => {
+                    try {
+                        proxy.call_finish(result);
+                    } catch (e) {
+                        if (!/AlreadyConnected|InProgress/.test(e.message))
+                            console.warn(`kelpshell: AirPods ${this.name}: audio: ${e.message}`);
+                    }
+                    if (this.open)
+                        this.checkAudioSoon();
+                });
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     /** fd: the socket of the channel, which this now owns. */
     attach(fd) {
         this.close(false);
@@ -1041,6 +1079,8 @@ class Pods {
             }
             return GLib.SOURCE_REMOVE;
         });
+        this._audioTries = 0;
+        this.checkAudioSoon();
         if (this._manager.switching)
             this._tipi.linkOpened();
         if (!this._manager.keysOf(this)) {
@@ -1104,6 +1144,9 @@ class Pods {
         if (this._askAgainId)
             GLib.source_remove(this._askAgainId);
         this._askAgainId = 0;
+        if (this._audioId)
+            GLib.source_remove(this._audioId);
+        this._audioId = 0;
         if (!this._input)
             return;
         log(`${this.name}: channel closed${left ? ' by the AirPods' : ''}`);
@@ -1578,7 +1621,23 @@ export class AirPods {
 
         const control = Volume.getMixerControl();
         this._output = control.get_default_sink();
-        control.connectObject('default-sink-changed', () => this._defaultSinkChanged(), this);
+        control.connectObject(
+            'default-sink-changed', () => this._defaultSinkChanged(),
+            // WirePlumber started again: the AirPods' audio may not have.
+            'state-changed', (_c, state) => {
+                if (state !== Gvc.MixerControlState.READY)
+                    return;
+                for (const pods of this._pods.values()) {
+                    pods._audioTries = 0;
+                    pods.checkAudioSoon();
+                }
+            },
+            this);
+    }
+
+    /** Whether PipeWire has an output for the AirPods. */
+    hasOutput(pods) {
+        return !!this._sinkOf(pods);
     }
 
     disable() {
