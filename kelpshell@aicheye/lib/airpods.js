@@ -54,9 +54,9 @@
 // no AirPods are connected, an LE discovery runs. The advertisement's
 // random address is checked with the AirPods' IRK and its battery decrypted
 // with their ENC key, both of which they give over the control channel
-// (opcode 0x30) and which are kept in the state folder. Open nearby and
-// connected to no other device, the AirPods are connected at once; in use
-// by another device, the card that shows them offers to connect.
+// (opcode 0x30) and which are kept in the state folder. An opened case
+// shows the AirPods in a card, which offers to connect them; they connect
+// by themselves once they are worn and no other device plays from them.
 //
 // What else is done, as macOS does it:
 //
@@ -1739,9 +1739,11 @@ export class AirPods {
     }
 
     /**
-     * Connect AirPods that their advertisement says are free: open or worn,
-     * and with no other device. Not those another device uses, or audio
-     * would jump away from it (EarPort's autoconnect_allowed()).
+     * Connect AirPods that their advertisement says are free: worn, and
+     * with no other device. Not those another device uses, or audio would
+     * jump away from it (EarPort's autoconnect_allowed()). Not when only
+     * the case is open: connected in the case, they take the sound before
+     * they are in an ear.
      */
     _maybeConnect(pods, trigger) {
         const a = pods.freshAdvert;
@@ -1753,19 +1755,14 @@ export class AirPods {
         const worn = a.inEar && !a.bothInCase;
         const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
         // Idle with another device while this computer is in use: as a Mac
-        // in use, it takes them when the case opens or they are put in.
+        // in use, it takes them when they are put in.
         // Not for a while after another device took them from here: they
         // went back and forth.
         const takenLately = GLib.get_monotonic_time() - pods.movedAt < RECLAIM_AFTER_MS * 1000;
-        // Other AirPods are worn here: an opened case only shows the card,
-        // these connect once they are put in. Connecting them broke the
-        // sound to the worn ones.
-        const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
-        if (otherWorn && !worn)
+        if (!worn)
             return;
-        if ((free && (trigger === 'lid' || worn)) ||
-            (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
-            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
+        if (free || (idle && inUse && !takenLately)) {
+            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and worn, connecting`);
             pods.connect();
         // Idle with another device: only for playback started here.
         } else if (trigger === 'playback' && a.inEar && (free || idle)) {

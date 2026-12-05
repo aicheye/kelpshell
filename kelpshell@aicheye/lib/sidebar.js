@@ -5550,6 +5550,9 @@ const AIRPODS_POPUP_MS = 4000;
 const AIRPODS_NEARBY_MS = 12000;
 // ms: AirPods connected this recently are taken for connecting.
 const AIRPODS_CONNECTING_MS = 2000;
+// ms: AirPods that connect this soon after their opened case was shown get
+// no card of their own: the case's card, with the case battery, is the one.
+const AIRPODS_OPENED_MS = 60000;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5846,6 +5849,9 @@ class AirPodsPopup {
         // The arrivals, by AirPods, made as AirPods are known so that their
         // sheet is read before the card first comes.
         this._turns = new Map();
+        // When the card last came for an opened case, µs of the monotonic
+        // clock, by AirPods.
+        this._openedAt = new Map();
         this._airpods = sidebar.airpods;
         this._airpodsId = this._airpods?.connect('changed', () => this._makeTurns()) ?? 0;
         this._makeTurns();
@@ -5955,10 +5961,11 @@ class AirPodsPopup {
         if (!this._enabled || !advert || pods.open)
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
-        // Free, or idle with another device while this computer is in use,
-        // they connect by themselves (lib/airpods.js); else a click takes them.
+        // They connect by themselves once they are worn (lib/airpods.js);
+        // until then a click takes them.
         const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
         this._show(pods, battery, !connecting);
+        this._openedAt.set(pods, GLib.get_monotonic_time());
         this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
 
@@ -5972,6 +5979,18 @@ class AirPodsPopup {
     arrived(pods) {
         if (!this._enabled)
             return;
+        const opened = GLib.get_monotonic_time() - (this._openedAt.get(pods) ?? 0) < AIRPODS_OPENED_MS * 1000;
+        this._openedAt.delete(pods);
+        if (opened) {
+            // The case's card is still up: it loses its Connect button and
+            // goes as a connection's card does.
+            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0) {
+                if (this._button.reactive)
+                    this._fadeButton();
+                this._hideAfter(AIRPODS_POPUP_MS);
+            }
+            return;
+        }
         this._show(pods, pods.battery);
         this._hideAfter(AIRPODS_POPUP_MS);
     }
