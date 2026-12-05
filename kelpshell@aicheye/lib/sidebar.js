@@ -4002,7 +4002,7 @@ class ControlsCard {
         this._volume = new VolumeRow(sidebar);
         this._volume.actor.connect('notify::visible', () => this._syncStatus());
         // The system controls, in place of the shell's quick settings.
-        this._center = new ControlCenter(sidebar, this._volume.output);
+        this._center = new ControlCenter(sidebar, this._volume.output, this._volume);
         this._background = new TrayRow(sidebar, background);
         // After the battery group and the volume row exist: the count of
         // the places looks at both.
@@ -5253,11 +5253,68 @@ class TrayRow {
  * it is. Muted, it is the muted speaker for every device. Hidden while there
  * is no output device. Collapsed, the icon alone is shown.
  */
+/**
+ * The level of the output next to the volume icon of the collapsed sidebar,
+ * while it changes: a bar on a small card that comes out of the sidebar
+ * and goes back VOLUME_FLYOUT_MS after the last change.
+ */
+class VolumeFlyout {
+    constructor(sidebar) {
+        this._sidebar = sidebar;
+        this._bar = new FillBar('kelp-volume-flyout-fill', {
+            style_class: 'kelp-volume-flyout-bar',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
+        surface.add_child(this._bar);
+        this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
+            reactive: false, visible: false, opacity: 0,
+        }, true);
+        Main.layoutManager.addTopChrome(this.actor);
+        this._hideId = 0;
+    }
+
+    /** Show level (0 to 1) next to anchor, and go after a while. */
+    show(level, anchor) {
+        this._bar.fraction = level;
+        if (!this.actor.visible || isLeaving(this.actor)) {
+            placeBeside(this._sidebar, this.actor, anchor);
+            showBeside(this.actor);
+        }
+        if (this._hideId)
+            GLib.source_remove(this._hideId);
+        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
+            this._hideId = 0;
+            hideBeside(this.actor);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    hide() {
+        if (this._hideId)
+            GLib.source_remove(this._hideId);
+        this._hideId = 0;
+        hideBeside(this.actor);
+    }
+
+    destroy() {
+        if (this._hideId)
+            GLib.source_remove(this._hideId);
+        this._hideId = 0;
+        Main.layoutManager.removeChrome(this.actor);
+        this.actor.destroy();
+    }
+}
+
 class VolumeRow {
     constructor(sidebar) {
         this._control = Volume.getMixerControl();
+        this._flyout = new VolumeFlyout(sidebar);
         this._stream = null;
         this._collapsed = false;
+        // Told each level the slider shows, also the ones AirPods send
+        // before PipeWire has them: fn(level, fromUser).
+        this._levelWatchers = new Set();
 
         this._icon = new St.Icon({style_class: 'kelp-icon'});
         this._mute = new St.Button({
@@ -5338,6 +5395,7 @@ class VolumeRow {
         // back to the stream.
         if (!this._slider.held)
             this._slider.value = level;
+        this._tell(level);
         const names = ['muted', 'low', 'medium', 'high'];
         const device = this._control.lookup_device_from_stream(stream);
         const kind = level > 0
@@ -5349,12 +5407,37 @@ class VolumeRow {
     /** The level the AirPods sent, before PipeWire applies it to their output. */
     _airpodsVolume(pods, level) {
         const stream = this._stream;
-        if (!stream || stream.is_muted || this._collapsed)
+        if (!stream || stream.is_muted)
             return;
         const device = this._control.lookup_device_from_stream(stream);
         if (airpodsOf(this._airpods, device, stream) !== pods || this._slider.held)
             return;
         this._slider.value = Math.min(1, level);
+        this._tell(Math.min(1, level));
+    }
+
+    /**
+     * fn(level) for each level of the output the row shows, at once for
+     * the one it shows now. Returns the function that stops it.
+     */
+    watchLevel(fn) {
+        this._levelWatchers.add(fn);
+        if (this._stream)
+            fn(this._slider.value);
+        return () => this._levelWatchers.delete(fn);
+    }
+
+    _tell(level) {
+        if (level === this._told && this._stream === this._toldStream)
+            return;
+        // A change of the same output's level, not another output.
+        const changed = this._stream === this._toldStream && this._told !== undefined;
+        this._told = level;
+        this._toldStream = this._stream;
+        for (const fn of this._levelWatchers)
+            fn(level);
+        if (changed && this._collapsed && this._mute.mapped)
+            this._flyout.show(level, this._mute);
     }
 
     _write(value) {
@@ -5372,10 +5455,13 @@ class VolumeRow {
 
     setCollapsed(collapsed) {
         this._collapsed = collapsed;
+        if (!collapsed)
+            this._flyout.hide();
         this._sync();
     }
 
     destroy() {
+        this._flyout.destroy();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
         if (this._airpodsVolumeId)
@@ -5407,6 +5493,8 @@ const AIRPODS_PICTURE_POPUP = 64;   // also in .kelp-airpods-popup-picture
 const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
+// ms: the volume bar beside the collapsed sidebar stays this long after the last change.
+const VOLUME_FLYOUT_MS = 1500;
 // Logical px between the popup and a panel it moves out of the way of.
 const AIRPODS_MENU_GAP = 12;
 // ms: AirPods connected this recently are taken for connecting.

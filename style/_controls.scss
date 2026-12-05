@@ -76,3 +76,21 @@
   border-radius: $radius-card-row-collapsed;
   padding: $space-4 $space-4;
 }
+
+/* The level beside the volume icon of the collapsed sidebar while it
+   changes (VolumeFlyout in lib/sidebar.js): a bar as the media card's. */
+.kelp-volume-flyout {
+  padding: $space-5;
+  border-radius: $radius-popup;
+}
+.kelp-volume-flyout-bar {
+  width: 160px;
+  height: 6px;
+  border-radius: $radius-tiny;
+  background-color: $fill-selected;
+}
+.kelp-volume-flyout-fill {
+  height: 6px;
+  border-radius: $radius-tiny;
+  background-color: $track-fill;
+}
