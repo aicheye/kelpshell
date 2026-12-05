@@ -218,6 +218,9 @@ const KEYS_DELAY_MS = 2000;
 
 // Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
 const HANDOFF_KEEP_MS = 300;
+// How long after the sound to the AirPods stopped they are taken for
+// another device's, unless they say they play from here.
+const HANDOFF_LOST_MS = 1500;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
 const HANDOFF_CHECK_MS = 2500;
@@ -501,9 +504,20 @@ class Handoff {
      * The sound to the AirPods stopped while players here played, and the
      * AirPods said nothing of another device: one took them all the same.
      */
-    transportLost() {
+    transportLost(playsHere) {
         if (this._paused || this._source === 'other')
             return;
+        // The sound stops for a moment also when the AirPods switch codec or
+        // the sound here is started again: they are taken only if they do
+        // not say a while later that they play from here.
+        this._after('lost', HANDOFF_LOST_MS, () => {
+            if (this._paused || this._source === 'other' || playsHere())
+                return;
+            this._lost();
+        });
+    }
+
+    _lost() {
         log('the sound to the AirPods stopped while playing: another device took them');
         this.taken = true;
         this._call = false;
@@ -646,6 +660,11 @@ class Tipi {
 
     sourceChanged(source) {
         this._playingHere = source === 'computer';
+    }
+
+    /** Whether the hosts table has this computer as the one they play from. */
+    get playsHere() {
+        return this._known && (this._myFlags & HOST_PLAYS) !== 0;
     }
 
     /** left: the AirPods closed the channel, not this computer. */
@@ -805,8 +824,11 @@ class Pods {
     /** The name of the other device the AirPods are with, or null. */
     /** BlueZ's audio stream to the AirPods stopped or went away. */
     transportLost() {
-        if (this.open && this._manager.switching && this._manager.playsTo(this))
-            this._handoff.transportLost();
+        if (this.open && this._manager.switching && this._manager.playsTo(this) &&
+            !this._manager.restarting) {
+            this._handoff.transportLost(() =>
+                this.source === 'computer' || this._tipi.playsHere);
+        }
     }
 
     get otherDevice() {
@@ -1842,6 +1864,11 @@ export class AirPods {
             control.set_default_sink(sink);
     }
 
+    /** Whether the sound to AirPods is being started again (RESTART_SCRIPT). */
+    get restarting() {
+        return !!this._restarting;
+    }
+
     /** Start the sound to the AirPods again, see RESTART_SCRIPT. */
     restartAudio(pods, how) {
         if (this._restarting || !pods.address)
@@ -1861,7 +1888,13 @@ export class AirPods {
         }
         this._restarting = true;
         log(`restarting the sound to ${pods.name} (${how})`);
-        proc.wait_async(null, () => (this._restarting = false));
+        // The sound to them stops for a moment after the script too.
+        proc.wait_async(null, () => {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, HANDOFF_LOST_MS, () => {
+                this._restarting = false;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     _lowerVolume() {
