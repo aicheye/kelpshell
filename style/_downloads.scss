@@ -11,13 +11,15 @@
 .kelp-pile-icon {
   icon-shadow: pick(0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.22));
 }
-/* A picture of the pile or the grid: a line around it, so that a white page
+/* A picture of the pile or the fan: a line around it, so that a white page
    shows on a white window. */
 .kelp-file-thumb {
   border: 1px solid rgba(0, 0, 0, 0.26);
 }
-/* The name of the file under the pointer. */
-.kelp-tip {
+/* The name of the file under the pointer, and the names of the fan: they
+   lie on windows, not on a card. */
+.kelp-tip,
+.kelp-fan-name {
   font-size: $text-small;
   font-weight: 600;
   padding: $space-2 $space-4;
@@ -28,29 +30,18 @@
   border: 1px solid $line;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30);
 }
-.kelp-downloads-popup {
-  padding: $space-4;
-  border-radius: $radius-popup;
+/* The fan: files with nothing drawn but the file, and their names. */
+.kelp-fan-file {
+  padding: 0;
 }
-/* Concentric with the popup: behind its border and padding. */
-.kelp-download-tile {
-  border-radius: inset($radius-popup, $space-4, $border);
-  padding: $space-5 $space-3 $space-4 $space-3;
-  transition-duration: $motion-fast;
-}
-.kelp-download-tile:hover,
-.kelp-download-tile:selected {
-  background-color: $fill-hover;
-}
-.kelp-download-tile:active {
-  background-color: $fill-pressed;
-}
-.kelp-download-tile-box {
+.kelp-fan-row {
   spacing: $space-3;
 }
-.kelp-download-name {
-  width: 92px;
-  font-size: $text-small;
-  text-align: center;
-  color: $icon;
+.kelp-fan-name {
+  transition-duration: $motion-fast;
+}
+.kelp-fan-name:selected {
+  color: -st-accent-fg-color;
+  background-color: -st-accent-color;
+  border-color: transparent;
 }

@@ -7,7 +7,7 @@ import gnome from 'eslint-config-gnome';
 export default defineConfig([
     gnome.configs.recommended,
     {
-        ignores: ['node_modules/', 'extras/'],
+        ignores: ['node_modules/', 'extras/', '.claude/'],
     },
     {
         files: ['kelpshell@aicheye/**/*.js'],

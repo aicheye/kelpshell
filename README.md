@@ -15,6 +15,7 @@ Kelpshell changes how the GNOME desktop is laid out and keeps GNOME's apps, sett
 - **Launcher**: apps, windows, browser history, files, settings, arithmetic and commands from one search field
 - **Clipboard history and emoji picker**: opened at the text cursor
 - **Window switcher**: live thumbnails of every window on every workspace
+- **Workspace overview**: every workspace as a row of its columns, to pick a window or move one to another place
 - **Lock screen**: the same look as the desktop
 - **One look for the shell**: everything the shell draws (cards, popups, menus, prompts, the volume popup, the input switcher) has the card material, with no grey from the GNOME theme. App windows keep their own look.
 - **Light and dark**: follows the style chosen in Settings
@@ -86,6 +87,14 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 <img src="docs/screenshots/switcher.png" width="640" alt="The window switcher with four thumbnails">
 
+### Workspace overview
+
+`Super+O` zooms out to every workspace at once, one row each, with the columns of its strip in their order and at their widths, stacked windows still stacked. The row of the current workspace is lit, and an empty workspace is an empty row.
+
+- Click a window to focus it, on its workspace and with its column in view. Click elsewhere in a row to go to that workspace.
+- Drag a window between two columns of any row to move it there. The other windows make room while it is held.
+- Escape, a click outside the rows or `Super+O` again goes back. More rows than fit scroll with the wheel.
+
 ### Clipboard, emoji and symbols
 
 `Super+V` lists the text and images copied lately. `Super+.` opens the same picker on its emoji page. Tab moves between the pages: emoji, emoticons, symbols and clipboard.
@@ -103,7 +112,7 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 ### Downloads
 
-The newest files of the downloads folder lie in a pile in the lower part of the sidebar. Under the pointer the pile spreads out. Click a file to open it, right-click to show it in the file manager, or drag it out and drop it on a window. A click on the folder opens a grid of the newest files.
+The newest files of the downloads folder lie in a pile in the lower part of the sidebar. Under the pointer the pile spreads out. Click a file to open it, right-click to show it in the file manager, or drag it out and drop it on a window. A click on the folder fans the newest files out of the pile, each with its name.
 
 <p>
   <img src="docs/screenshots/downloads.png" width="38%" alt="The downloads pile spread out, with the name of the file under the pointer">
@@ -169,6 +178,7 @@ Every key is set in the config file. These are the defaults.
 | `Super+1` to `9` | Go to a workspace |
 | `Super+Ctrl+1` to `9` | Move the window to a workspace |
 | `Super+Ctrl+Page Up` / `Page Down` | Move the window to the previous or next workspace |
+| `Super+O` | Workspace overview |
 | `Super` or `Super+Space` | Launcher |
 | `Super+V` | Clipboard history |
 | `Super+.` | Emoji and symbols |

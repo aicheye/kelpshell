@@ -15,9 +15,13 @@
 //     window, which gets it as a file (lib/dragout.js).
 //   - A click on a file opens it. A right or middle click shows it in the
 //     file manager.
-//   - A click on the folder opens a grid of the eleven newest files next to
-//     the sidebar, with the folder itself as the last tile. The tiles are
-//     dragged and clicked like the files of the pile.
+//   - A click on the folder fans the ten newest files out of the pile, as
+//     the Fan view of the stack: a column that rises from the pile next to
+//     the sidebar and bends away from it as it goes up, the newest at the
+//     bottom, each file with its name beside it. The last of the column
+//     opens the folder and counts the files the fan leaves out. The files
+//     are dragged and clicked like those of the pile, and chosen with the
+//     arrow keys.
 //
 // With the sidebar collapsed the pile spreads too, into one column straight
 // up: the cards are 52 px wide there, which is room for one file. The files
@@ -77,8 +81,6 @@ import {besidePlace} from './apart.js';
 import {comeOut, goIn} from './motion.js';
 import {easeSettled} from './settle.js';
 
-const VERTICAL = Clutter.Orientation.VERTICAL;
-
 const ATTRIBUTES = 'standard::name,standard::display-name,standard::is-hidden,' +
     'standard::content-type,standard::icon,standard::size,' +
     'time::changed,time::modified,thumbnail::path';
@@ -87,8 +89,7 @@ const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/b
     'image/svg+xml', 'image/avif'];
 const MAX_PICTURE = 40 * 1024 * 1024;   // bytes: a larger picture shows the icon of its type
 
-const KEPT = 11;            // files in the grid, which has the folder as a 12th tile
-const COLUMNS = 4;
+const KEPT = 10;            // files in the fan, which has the folder after them
 const PILE = 5;             // files in the spread pile
 // The sizes of the pile, in px before scaling, with the sidebar expanded and
 // collapsed.
@@ -119,7 +120,17 @@ const SPREAD_ANGLES = [-7, 6, 4, -8, 5];
 const SPREAD_TURN = 5;
 const SPREAD_REACH = 10;    // px around the spread pile that the pointer can be in without closing it
 const SPREAD_DELAY = 18;    // ms each file starts to rise after the one before
-const TILE_ICON = 56;       // px, a file in the grid
+// The fan, in px before scaling.
+const FAN_ICON = 52;        // a file
+const FAN_STEP = 62;        // from the middle of a file to the middle of the next
+const FAN_RADIUS = 1700;    // the column bends along a circle this large
+const FAN_HOVER = 1.12;     // the chosen file grows to this
+const FAN_FROM = 0.4;       // the size a file leaves the pile at and goes back in at
+const FAN_OUT_MS = 260;     // a file on its way out
+const FAN_IN_MS = 190;      // and back in
+const FAN_OUT_STAGGER = 26; // ms each file leaves after the one before
+const FAN_IN_STAGGER = 18;
+const FAN_HOVER_MS = 120;
 const DRAG_ICON = 56;       // px, the picture that follows the pointer
 const PILE_STEP = 8;        // px between two files of the pile
 const PILE_PAD = 6;         // px over and under the pile
@@ -661,22 +672,47 @@ class Tip {
     }
 }
 
-/** The grid of the newest files, shown next to the sidebar. */
-class Popup {
+/**
+ * The newest files fanned out of the pile, as the Fan view of the downloads
+ * stack in the macOS Dock.
+ *
+ * The files stand in a column next to the sidebar. The newest is level with
+ * the pile, and each one after it is FAN_STEP higher and a little further
+ * right, along a circle of FAN_RADIUS, so the column bends away from the
+ * sidebar as it rises. The last of the column is the folder. A file is not
+ * turned, and its name is on its right, level with its middle, as the names
+ * of the Dock's fan are beside their files. A name never moves to keep clear
+ * of another: the column is FAN_STEP apart, which is more than a name is
+ * high.
+ *
+ * On opening the files leave the pile one after the other, the newest
+ * first: each flies from the middle of the pile to its place and grows
+ * there with a small overshoot, and its name comes out beside it as the
+ * floating cards come out of the sidebar (lib/motion.js) once it is there.
+ * On closing they fly back into the pile, the last one first.
+ *
+ * As many files are shown as fit between the pile and the top of the
+ * monitor, up to KEPT.
+ */
+class Fan {
     constructor(card) {
         this._card = card;
         this._sidebar = card._sidebar;
         this._selected = -1;
-        this._tiles = [];
+        this._items = [];       // {actor, icon, name, run}, from the pile up
+        this._origin = null;    // the middle of the pile on the stage, {x, y}
+        this._serial = 0;       // the opening or closing that runs now
         this.isOpen = false;
 
+        // A press outside the files closes the fan, as one outside a popup
+        // of lib/launcher.js: the focus goes to what was pressed, and the
+        // event is not stopped.
         this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
-        // As in lib/launcher.js: a press outside closes the grid, the focus
-        // goes to what was pressed, and the event is not stopped.
         this._overlay.connect('button-press-event', (_a, event) => {
-            if (!this._box.contains(global.stage.get_event_actor(event))) {
+            const target = global.stage.get_event_actor(event);
+            if (!this._items.some(item => item.actor.contains(target))) {
                 const [x, y] = event.get_coords();
-                // Closed, the grid takes no events, so the focus goes to
+                // Closed, the fan takes no events, so the focus goes to
                 // what is under it.
                 this.close();
                 this._sidebar.tiling.focusAt(x, y);
@@ -684,22 +720,6 @@ class Popup {
             return Clutter.EVENT_PROPAGATE;
         });
         this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
-
-        this._grid = new St.Widget({
-            layout_manager: new Clutter.GridLayout(),
-            style_class: 'kelp-downloads-grid',
-        });
-        const surface = new St.BoxLayout({
-            style_class: 'kelp-card kelp-downloads-popup',
-            orientation: VERTICAL,
-            reactive: true,
-        });
-        surface.add_child(this._grid);
-        this._box = this._sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {}, true);
-        this._overlay.add_child(this._box);
-        // The height is only right once the grid has been laid out: see
-        // open(). A file that arrives changes it too.
-        this._box.connect('notify::height', () => this._place());
         Main.layoutManager.addTopChrome(this._overlay);
     }
 
@@ -707,7 +727,8 @@ class Popup {
         this.close(false);
         Main.layoutManager.removeChrome(this._overlay);
         this._overlay.destroy();
-        this._overlay = this._box = this._grid = null;
+        this._overlay = null;
+        this._items = [];
     }
 
     toggle() {
@@ -721,10 +742,9 @@ class Popup {
         const monitor = Main.layoutManager.primaryMonitor;
         if (this.isOpen || !monitor)
             return;
-        // Open before the grab. The grab sends the pile a leave event at
-        // once, and a pile that is not held spread by the grid closes on
-        // it and spreads again in grabbed(): every spread draws new random
-        // places for the files, so they moved at each click.
+        // The middle of the pile, taken before the grab, which closes the
+        // spread pile.
+        this._origin = this._card.origin();
         this.isOpen = true;
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab) {
@@ -734,167 +754,252 @@ class Popup {
         }
         this._grab = grab;
         this._card.grabbed();
-        this.rebuild();
 
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
         this._overlay.reactive = true;
-        this._anchor = this._card.anchor();
-        // Shown before it is placed. Hidden, the grid reports a height of
-        // 0 until it has been shown once, so the first time it would open
-        // 95 px lower than every time after.
         this._overlay.show();
-        this._place();
+        this.rebuild(true);
         this._overlay.grab_key_focus();
-
-        // Out of the sidebar as its floating cards come (lib/motion.js).
-        comeOut(this._box, 0, {fresh: true});
-        // The tiles grow in one after the other, from the newest.
-        if (St.Settings.get().enable_animations) {
-            this._tiles.forEach((tile, i) => {
-                tile.actor.set_pivot_point(0.5, 0.5);
-                tile.actor.set_scale(0.8, 0.8);
-                tile.actor.opacity = 0;
-                easeSettled(tile.actor, {
-                    scale_x: 1, scale_y: 1, opacity: 255,
-                    delay: 14 * i,
-                    duration: 180,
-                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                });
-            });
-        }
-    }
-
-    /**
-     * Next to the cards as the sidebar's floating cards and menus are,
-     * level with what it was opened from (besidePlace() in lib/apart.js).
-     */
-    _place() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        const anchor = this._anchor;
-        if (!this.isOpen || !anchor || !monitor)
-            return;
-        const [, , width, height] = this._box.get_preferred_size();
-        const {x, y} = besidePlace(this._sidebar, width, height, anchor);
-        this._box.set_position(x - monitor.x, y - monitor.y);
     }
 
     close(animate = true) {
         if (!this.isOpen)
             return;
         this.isOpen = false;
-        this._anchor = null;
+        const serial = ++this._serial;
         Main.popModal(this._grab);
         this._grab = null;
-        // The pointer is over what is under the grid again at once, and
-        // not only when the grid has faded.
+        // The pointer is over what is under the fan again at once, and not
+        // only when the files are back in the pile.
         this._overlay.reactive = false;
         this._card.released();
-        goIn(this._box, {
-            animate,
-            onStopped: finished => {
-                if (finished)
-                    this._overlay.hide();
-            },
+        const items = this._items;
+        const hidden = () => {
+            if (serial === this._serial)
+                this._overlay.hide();
+        };
+        if (!animate || !St.Settings.get().enable_animations || items.length === 0) {
+            for (const item of items)
+                item.actor.remove_all_transitions();
+            hidden();
+            return;
+        }
+        const last = items.length - 1;
+        items.forEach((item, i) => {
+            const {actor, icon, name} = item;
+            actor.reactive = false;
+            actor.remove_all_transitions();
+            icon.remove_all_transitions();
+            goIn(name);
+            const delay = (last - i) * FAN_IN_STAGGER;
+            const mode = Clutter.AnimationMode.EASE_IN_OUT_CUBIC;
+            actor.ease({
+                translation_x: item.fromX, translation_y: item.fromY,
+                delay, duration: FAN_IN_MS, mode,
+                // The newest goes in last.
+                onComplete: i === 0 ? hidden : undefined,
+            });
+            actor.ease({
+                opacity: 0,
+                delay: delay + FAN_IN_MS / 2, duration: FAN_IN_MS / 2,
+                mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            });
+            icon.ease({scale_x: FAN_FROM, scale_y: FAN_FROM, delay, duration: FAN_IN_MS, mode});
+        });
+        // The chosen name goes in drawn as the others.
+        this._select(-1);
+    }
+
+    /**
+     * Fill the fan from the card's files and place them. fanOut: they come
+     * out of the pile; otherwise they are in their places at once, as when
+     * a file arrives while the fan is open.
+     */
+    rebuild(fanOut = false) {
+        if (!this.isOpen)
+            return;
+        ++this._serial;
+        for (const item of this._items)
+            item.actor.destroy();
+        this._items = [];
+        this._selected = -1;
+
+        const monitor = Main.layoutManager.primaryMonitor;
+        const s = scaleFactor();
+        const size = FAN_ICON * s, step = FAN_STEP * s, radius = FAN_RADIUS * s;
+        const origin = this._origin;
+        const margin = this._sidebar.config.values.sidebar.margin * s;
+        // As many as fit over the pile, the folder always among them.
+        const room = origin.y + size / 2 - (monitor.y + margin);
+        const fit = Math.max(1, Math.floor((room - size) / step) + 1);
+        const files = this._card.items.slice(0, Math.min(KEPT, fit - 1));
+        const count = files.length + 1;
+        const bend = h => radius - Math.sqrt(radius * radius - h * h);
+        // The column's box, its bottom level with the pile, placed next to
+        // the sidebar as the floating cards are.
+        const height = (count - 1) * step + size;
+        const width = size + bend((count - 1) * step);
+        const {x, y} = besidePlace(this._sidebar, width, height,
+            {y: origin.y + size / 2 - height, height});
+
+        for (const item of files) {
+            this._add(iconOf(item, FAN_ICON, 'kelp-pile-icon'), item.info.get_display_name(),
+                reveal => reveal ? this._card.reveal(item.file) : this._card.open(item.file),
+                item);
+        }
+        const dir = this._card.dir;
+        const folder = dir.get_basename() ?? 'Downloads';
+        const more = this._card.total - files.length;
+        this._add(folderIcon(FAN_ICON, 'kelp-pile-icon'),
+            more > 0 ? `${more} more in ${folder}` : `Open ${folder}`,
+            () => this._card.open(dir));
+
+        // The newest is drawn over the others, as in the pile.
+        for (const item of [...this._items].reverse())
+            this._overlay.add_child(item.actor);
+
+        const animate = fanOut && St.Settings.get().enable_animations;
+        this._items.forEach((item, i) => {
+            const {actor, icon, name} = item;
+            const left = x + bend(i * step);
+            const top = y + height - size - i * step;
+            actor.set_position(Math.round(left - monitor.x), Math.round(top - monitor.y));
+            // From the middle of the pile to the middle of the file.
+            item.fromX = Math.round(origin.x - (left + size / 2));
+            item.fromY = Math.round(origin.y - (top + size / 2));
+            if (!animate) {
+                actor.reactive = true;
+                return;
+            }
+            actor.reactive = false;
+            actor.set_translation(item.fromX, item.fromY, 0);
+            actor.opacity = 0;
+            icon.set_scale(FAN_FROM, FAN_FROM);
+            name.opacity = 0;
+            const delay = i * FAN_OUT_STAGGER;
+            // The file takes the pointer once it is in its place: on its
+            // way it passes under a pointer that is still on the pile.
+            const landed = () => {
+                actor.reactive = true;
+                comeOut(name);
+                actor.sync_hover();
+            };
+            easeSettled(actor, {
+                translation_x: 0, translation_y: 0,
+                delay, duration: FAN_OUT_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onComplete: landed,
+            });
+            easeSettled(actor, {
+                opacity: 255,
+                delay, duration: FAN_OUT_MS / 2,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            // The overshoot of EASE_OUT_BACK is a spring at the end. Not on
+            // the way there: that is up to 600 px, 10 % past it is too far.
+            easeSettled(icon, {
+                scale_x: 1, scale_y: 1,
+                delay, duration: FAN_OUT_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_BACK,
+            });
         });
     }
 
-    /** Fill the grid from the card's files. */
-    rebuild() {
-        this._grid.destroy_all_children();
-        this._tiles = [];
-        const layout = this._grid.layout_manager;
-        const add = (icon, name, run) => {
-            const label = new St.Label({text: name, style_class: 'kelp-download-name'});
-            label.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
-            const box = new St.BoxLayout({
-                orientation: VERTICAL, style_class: 'kelp-download-tile-box',
-            });
-            icon.x_align = Clutter.ActorAlign.CENTER;
-            box.add_child(icon);
-            box.add_child(label);
-            const actor = new St.Button({
-                style_class: 'kelp-download-tile',
-                child: box,
-                button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.MIDDLE | St.ButtonMask.SECONDARY,
-            });
-            const index = this._tiles.length;
-            actor.connect('clicked', (_b, button) => {
-                this.close();
-                run(button !== 1);
-            });
-            actor.connect('motion-event', () => {
-                if (this._selected !== index)
-                    this._select(index);
-                return Clutter.EVENT_PROPAGATE;
-            });
-            layout.attach(actor, index % COLUMNS, Math.floor(index / COLUMNS), 1, 1);
-            this._tiles.push({actor, run});
-            return actor;
-        };
-        for (const item of this._card.items) {
-            const icon = iconOf(item, TILE_ICON, 'kelp-download-icon');
-            const tile = add(icon, item.info.get_display_name(),
-                reveal => reveal ? this._card.reveal(item.file) : this._card.open(item.file));
-            // The grid covers the monitor and would be what the file is
-            // dragged over, so it closes when a drag starts.
-            //
-            // The picture starts over the tile's icon, which has its size.
-            // Started at the top left corner of the tile, 24 px left of and
-            // 10 px over the icon, it would jump by that much from under
-            // the pointer.
-            makeFileDraggable(tile, {
+    /** One file of the fan, or the folder: icon, then its name. */
+    _add(icon, text, run, item = null) {
+        icon.set_pivot_point(0.5, 0.5);
+        const name = new St.Label({
+            text, style_class: 'kelp-fan-name', y_align: Clutter.ActorAlign.CENTER,
+        });
+        name.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
+        const row = new St.BoxLayout({style_class: 'kelp-fan-row'});
+        row.add_child(icon);
+        row.add_child(name);
+        const actor = new St.Button({
+            style_class: 'kelp-fan-file',
+            child: row,
+            button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.MIDDLE | St.ButtonMask.SECONDARY,
+        });
+        const index = this._items.length;
+        actor.connect('clicked', (_b, button) => {
+            this.close();
+            run(button !== 1);
+        });
+        actor.connect('notify::hover', () => {
+            if (actor.hover)
+                this._select(index);
+            else if (this._selected === index)
+                this._select(-1);
+        });
+        if (item) {
+            // The fan covers the monitor and would be what the file is
+            // dragged over, so it closes when a drag starts. The picture
+            // starts over the file's icon, which has its size.
+            makeFileDraggable(actor, {
                 file: item.file,
                 source: icon,
-                picture: () => iconOf(item, DRAG_ICON, 'kelp-download-icon'),
+                picture: () => iconOf(item, DRAG_ICON, 'kelp-pile-icon'),
                 begin: () => this.close(false),
             });
         }
-        const dir = this._card.dir;
-        add(folderIcon(TILE_ICON, 'kelp-download-icon'), dir.get_basename() ?? 'Downloads',
-            () => this._card.open(dir));
-        this._selected = -1;
+        this._items.push({actor, icon, name, run});
     }
 
+    /** The chosen file grows and its name is drawn as chosen. -1: none. */
     _select(index) {
-        const n = this._tiles.length;
-        if (n === 0)
-            return;
-        this._selected = Math.max(0, Math.min(n - 1, index));
-        this._tiles.forEach((tile, i) => {
-            if (i === this._selected)
-                tile.actor.add_style_pseudo_class('selected');
+        this._selected = index;
+        this._items.forEach((item, i) => {
+            const chosen = i === index;
+            if (chosen)
+                item.name.add_style_pseudo_class('selected');
             else
-                tile.actor.remove_style_pseudo_class('selected');
+                item.name.remove_style_pseudo_class('selected');
+            // Not while it grows in: its own ease brings it to 1.
+            if (!item.actor.reactive)
+                return;
+            const scale = chosen ? FAN_HOVER : 1;
+            item.icon.ease({
+                scale_x: scale, scale_y: scale,
+                duration: FAN_HOVER_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
         });
     }
 
+    /** Up goes away from the pile, down back towards it. */
     _onKey(event) {
         const at = this._selected;
+        const last = this._items.length - 1;
         switch (event.get_key_symbol()) {
         case Clutter.KEY_Escape:
             this.close();
             return Clutter.EVENT_STOP;
+        case Clutter.KEY_Up:
         case Clutter.KEY_Right:
         case Clutter.KEY_Tab:
-            this._select(at + 1);
-            return Clutter.EVENT_STOP;
-        case Clutter.KEY_Left:
-        case Clutter.KEY_ISO_Left_Tab:
-            this._select(at < 0 ? 0 : at - 1);
+            this._select(Math.min(last, at + 1));
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Down:
-            this._select(at < 0 ? 0 : at + COLUMNS);
+        case Clutter.KEY_Left:
+        case Clutter.KEY_ISO_Left_Tab:
+            this._select(Math.max(0, at - 1));
             return Clutter.EVENT_STOP;
-        case Clutter.KEY_Up:
-            this._select(at < 0 ? 0 : at - COLUMNS);
+        case Clutter.KEY_Home:
+            this._select(0);
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_End:
+            this._select(last);
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Return:
-        case Clutter.KEY_KP_Enter: {
-            const tile = this._tiles[at];
-            if (tile) {
+        case Clutter.KEY_KP_Enter:
+        case Clutter.KEY_Menu: {
+            // The menu key shows the file in the file manager, as a right
+            // click does.
+            const item = this._items[at];
+            if (item) {
                 this.close();
-                tile.run(false);
+                item.run(event.get_key_symbol() === Clutter.KEY_Menu);
             }
             return Clutter.EVENT_STOP;
         }
@@ -919,6 +1024,7 @@ export class DownloadsCard {
         this._tried = new Set();    // "uri mtime" of the files a thumbnail was asked for
         this._making = Promise.resolve();   // ends when the last of them is made
         this.items = [];        // {file, info, time}, newest first
+        this.total = 0;         // files in the folder
         this.dir = null;
 
         this._pile = new Pile();
@@ -928,7 +1034,7 @@ export class DownloadsCard {
         this._pile.onLanded = () => this._syncLanded();
         this.actor = this._pile;
         this._tip = new Tip();
-        this._popup = new Popup(this);
+        this._fan = new Fan(this);
         this.sync();
     }
 
@@ -937,14 +1043,14 @@ export class DownloadsCard {
      * with the cards and not when the folder has been read again.
      */
     get state() {
-        return {path: this._watched, items: this.items, known: this._known};
+        return {path: this._watched, items: this.items, total: this.total, known: this._known};
     }
 
     destroy() {
         // Thumbnails, drags and D-Bus calls can still end after this.
         this._destroyed = true;
         this._unwatch();
-        this._popup.destroy();
+        this._fan.destroy();
         this._tip.destroy();
     }
 
@@ -981,6 +1087,7 @@ export class DownloadsCard {
         this._known = null;
         this._tried.clear();
         this.items = [];
+        this.total = 0;
         const kept = this._kept;
         this._kept = null;
         if (this.dir) {
@@ -989,6 +1096,7 @@ export class DownloadsCard {
             // screen was locked arrives then.
             if (kept?.path === path) {
                 this.items = kept.items;
+                this.total = kept.total ?? kept.items.length;
                 this._known = kept.known;
             }
             try {
@@ -1078,6 +1186,7 @@ export class DownloadsCard {
         const known = this._known;
         this._known = new Set(found.map(item => item.file.get_uri()));
         this.items = found.slice(0, KEPT);
+        this.total = found.length;
         // A file is not taken from under a drag: the pile is drawn again
         // when the drag has ended.
         if (this._dragging) {
@@ -1086,8 +1195,7 @@ export class DownloadsCard {
         }
         // Nothing has arrived on the first scan.
         this._show(known ? this.items.filter(item => !known.has(item.file.get_uri())) : []);
-        if (this._popup.isOpen)
-            this._popup.rebuild();
+        this._fan.rebuild();
         this._thumbnail(this.items);
     }
 
@@ -1194,7 +1302,7 @@ export class DownloadsCard {
             });
             folder.connect('clicked', () => {
                 this._tip.hide();
-                this._popup.toggle();
+                this._fan.toggle();
             });
             this._name(folder, this.dir.get_basename() ?? 'Downloads');
             buttons.push(folder);
@@ -1211,8 +1319,8 @@ export class DownloadsCard {
 
     /**
      * The pile is spread while the pointer is over it and nothing is
-     * dragged, and for as long as the grid is open. The folder is then
-     * drawn as the file under the pointer is: the grid came from it.
+     * dragged. It closes while the fan is open: the fan is its files, come
+     * out of it.
      */
     _syncSpread() {
         // The pile reports the end of its hover when the sidebar is taken
@@ -1222,35 +1330,24 @@ export class DownloadsCard {
         // The files of a pile that fades out stay where they are.
         if (this._pile.leaving)
             return;
-        const open = this._popup?.isOpen;
-        const spread = open || (this._pile.hover && !this._dragging);
+        const spread = !this._fan?.isOpen && this._pile.hover && !this._dragging;
         this._pile.setSpread(spread);
-        if (open) {
-            this._pile.setHovered(this._pile.folder);
-        } else if (!spread && !this._pile.hover) {
+        if (!spread) {
             this._pile.setHovered(null);
             this._tip.hide();
         }
     }
 
-    /**
-     * Where the grid opens next to, {x, y, width, height} on the stage: the
-     * folder of the spread pile, or the pile.
-     */
-    anchor() {
-        const folder = this._pile.folder;
-        if (folder && this._pile.spread)
-            return this._pile.restBox(folder);
+    /** Where the fan comes out of and goes back into: the middle of the pile, {x, y} on the stage. */
+    origin() {
         const [x, y] = this._pile.get_transformed_position();
         const box = this._pile.get_allocation_box();
-        return {x, y, width: box.get_width(), height: box.get_height()};
+        return {x: x + box.get_width() / 2, y: y + box.get_height() / 2};
     }
 
     /**
-     * The grid has taken the pointer. The pile and its files are sent no
-     * leave event, so their hover is cleared here. The pile stays spread:
-     * if it closed, the folder that was clicked would be gone while its
-     * grid is open.
+     * The fan has taken the pointer. The pile and its files are sent no
+     * leave event, so their hover is cleared here, and the pile closes.
      */
     grabbed() {
         for (const button of this._pile.buttons)
@@ -1261,9 +1358,8 @@ export class DownloadsCard {
     }
 
     /**
-     * The grid has closed. The pile closes too, unless the pointer is on
-     * it. St only sets the hover when the pointer next moves, and the pile
-     * would close and spread again in between.
+     * The fan has closed. The pile spreads again if the pointer is on it:
+     * St only sets the hover when the pointer next moves.
      */
     released() {
         const [x, y] = global.get_pointer();
@@ -1273,8 +1369,7 @@ export class DownloadsCard {
     }
 
     /**
-     * Something else has taken the pointer with a grab: the grid, or a
-     * drag. The pile and its files are sent no leave event then, and their
+     * Something else has taken the pointer with a grab: a drag. The pile and its files are sent no leave event then, and their
      * hover stays set until the pointer has been over them again. St sets
      * it again by itself when the pointer comes back.
      */
@@ -1360,7 +1455,7 @@ export class DownloadsCard {
         if (this.actor.visible && !was && !arrived)
             this._pile.enter();
         if (!this.actor.visible) {
-            this._popup.close(false);
+            this._fan.close(false);
             this._tip.hide();
         }
         // The room the pile needs has changed with the number of files.
