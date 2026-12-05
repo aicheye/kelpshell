@@ -94,6 +94,17 @@ export default class Kelpshell extends Extension {
             console.warn(`kelpshell: output devices: ${e.message}`);
         }
 
+        // In both modes too: AirPods taken out pause the media, and other
+        // Apple devices take them, while the screen is locked. Before the
+        // sidebar, which has them in its output list.
+        try {
+            this.airpods = new AirPods(() => (this.config ?? this.lockConfig)?.values.airpods);
+            this.airpods.enable();
+        } catch (e) {
+            console.warn(`kelpshell: AirPods: ${e.message}`);
+            this.airpods = null;
+        }
+
         // In both modes too: the lid can close while the screen is locked.
         try {
             this.x11Size = new X11Size();
@@ -254,15 +265,6 @@ export default class Kelpshell extends Extension {
         this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
 
-        // Before the sidebar, which has a card for them.
-        try {
-            this.airpods = new AirPods(this.config);
-            this.airpods.enable();
-        } catch (e) {
-            console.warn(`kelpshell: AirPods: ${e.message}`);
-            this.airpods = null;
-        }
-
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
         this.shot.sidebar = this.sidebar;
@@ -357,6 +359,8 @@ export default class Kelpshell extends Extension {
         this.lidLock = null;
         this.outputs?.disable();
         this.outputs = null;
+        this.airpods?.disable();
+        this.airpods = null;
         this.x11Size?.disable();
         this.x11Size = null;
     }
@@ -386,7 +390,6 @@ export default class Kelpshell extends Extension {
             () => this.saver?.disable(),
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
-            () => this.airpods?.disable(),
             () => this.shot?.disable(),
             () => this.privacy?.disable(),
             () => this.cheatsheet?.disable(),
@@ -428,7 +431,7 @@ export default class Kelpshell extends Extension {
         this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.airpods = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
     }
 
     _reportConfigError() {
@@ -449,6 +452,7 @@ export default class Kelpshell extends Extension {
         this.sidebar.reposition(true);
         this.tiling.ring.restyle();
         this.privacy.sync();
+        this.airpods?.sync();
         this.shot.sync();
         this.saver.sync();
         this.decorations.apply();

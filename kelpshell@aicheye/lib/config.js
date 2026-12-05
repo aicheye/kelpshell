@@ -113,7 +113,9 @@ export const DEFAULTS = {
         earDetection: true,   // taking a bud out, or AirPods Max off, pauses the media players; putting it back plays them
         switchOutput: true,   // AirPods that are put in become the output device
         conversationVolume: 0.3,  // share of the volume while Conversation Awareness hears the wearer speak
-        popup: true,          // a card with the battery levels next to the sidebar when AirPods connect
+        popup: true,          // a card with the battery levels next to the sidebar when AirPods connect, and when their case opens nearby
+        switching: true,      // share the AirPods with the user's iPhone and Mac: the device that starts playing gets them, as between Apple devices
+        caseOpen: true,       // AirPods whose case opens nearby connect at once when no other device uses them; an LE scan runs while none is connected
         maxColor: '',         // the colour of AirPods Max in their picture: 'midnight', 'starlight', 'blue', 'purple', 'orange'; Lightning ones: 'spacegray', 'silver', 'skyblue', 'pink', 'green'
     },
     commands: {
