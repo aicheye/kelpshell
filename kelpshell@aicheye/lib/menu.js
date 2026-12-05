@@ -21,6 +21,8 @@ import {endRehearsal} from './warm.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
+// The back button on the side of a mouse, as X11 and libinput number it.
+const BACK_BUTTON = 8;
 // ms: a page that comes in, and the height that follows it.
 const PAGE_MS = 200;
 
@@ -95,6 +97,12 @@ export class SideMenu {
         // As in lib/downloads.js: a press outside closes the menu, the
         // focus goes to what was pressed, and the event is not stopped.
         this._overlay.connect('button-press-event', (_a, event) => {
+            // The mouse's back button leads back a page, as Escape does.
+            if (event.get_button() === BACK_BUTTON) {
+                if (this._pages.length > 0)
+                    this.pop();
+                return Clutter.EVENT_STOP;
+            }
             if (!this._box.contains(global.stage.get_event_actor(event))) {
                 const [x, y] = event.get_coords();
                 this.close();
