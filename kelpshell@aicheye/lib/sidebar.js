@@ -4406,6 +4406,10 @@ class OutputMenu extends SideMenu {
         this._hosts = new Set([this]);
         // The AirPods whose settings are shown under their row, by address.
         this._opened = new Set();
+        // The Reveal each opened group is in, by the same key, and the key
+        // of the group that is opening while the menu fills.
+        this._reveals = new Map();
+        this._opening = null;
 
         this._control.connectObject(
             'output-added', (_c, id) => {
@@ -4473,9 +4477,18 @@ class OutputMenu extends SideMenu {
      * Conversation Awareness, and a row for the rest of their settings. A
      * choice leaves the menu open.
      */
-    _addAirPods(pods, menu) {
+    _addAirPods(pods, menu, key) {
         const group = menuGroup();
-        menu._list.add_child(group);
+        const reveal = new Reveal(group);
+        menu._list.add_child(reveal);
+        this._reveals.set(key, reveal);
+        if (key === this._opening) {
+            reveal.share = 0;
+            reveal.ease_property('share', 1, {
+                duration: CARD_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        }
         if (pods.mode !== null && pods.modes.length > 0) {
             group.add_child(menuHeading('Listening Mode'));
             for (const mode of pods.modes) {
@@ -4566,13 +4579,34 @@ class OutputMenu extends SideMenu {
             // AirPods have a › that opens their settings under them.
             const open = pods ? this._opened.has(pods.address ?? name) : false;
             let more = null;
+            // The group opens from its row down and closes up into it, over
+            // CARD_MS (Reveal), and the menu's height follows it.
             const toggleOpen = () => {
                 const key = pods.address ?? name;
-                if (this._opened.has(key))
-                    this._opened.delete(key);
-                else
+                if (!this._opened.has(key)) {
                     this._opened.add(key);
-                menu._rebuild();
+                    this._opening = key;
+                    menu._rebuild();
+                    this._opening = null;
+                    return;
+                }
+                const reveal = this._reveals.get(key);
+                if (!reveal || reveal.get_stage() === null) {
+                    this._opened.delete(key);
+                    menu._rebuild();
+                    return;
+                }
+                reveal.remove_transition('share');
+                reveal.ease_property('share', 0, {
+                    duration: CARD_MS,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onStopped: finished => {
+                        if (!finished)
+                            return;
+                        this._opened.delete(key);
+                        menu._rebuild();
+                    },
+                });
             };
             if (pods) {
                 more = disclosure(open);
@@ -4601,7 +4635,7 @@ class OutputMenu extends SideMenu {
             };
             menu._add(row, run);
             if (pods && open)
-                this._addAirPods(pods, menu);
+                this._addAirPods(pods, menu, pods.address ?? name);
         }
         if (!menu._list.get_children().some(c => c.has_style_class_name?.('kelp-row') && !c.has_style_class_name('kelp-row-back')))
             menu._list.add_child(label('No output devices', 'kelp-row-empty'));
