@@ -20,6 +20,7 @@ import St from 'gi://St';
 
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
@@ -38,6 +39,7 @@ import {picture} from './picture.js';
 import {endRehearsal} from './warm.js';
 import {Spring} from './spring.js';
 import {steadyLine} from './text.js';
+import {BANNER_SLIDE} from './tweaks.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 const HORIZONTAL = Clutter.Orientation.HORIZONTAL;
@@ -5553,9 +5555,6 @@ const AIRPODS_CONNECTING_MS = 2000;
 // ms: AirPods that connect this soon after their opened case was shown get
 // no card of their own: the case's card, with the case battery, is the one.
 const AIRPODS_OPENED_MS = 60000;
-// ms: the card slides out of the edge of the cards, and back in.
-const AIRPODS_SLIDE_OUT_MS = 260;
-const AIRPODS_SLIDE_IN_MS = 200;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5865,73 +5864,47 @@ class AirPodsPopup {
             if (this.actor.visible)
                 this._place();
         });
-        // While it slides, nothing of it shows left of the cards' edge.
-        this.actor.connect('notify::translation-x', () => this._clipToEdge());
     }
 
-    /** Cut the card at the cards' right edge while it is moved left of its place. */
-    _clipToEdge() {
-        const actor = this.actor;
-        if (actor.translation_x >= 0) {
-            actor.remove_clip();
-            return;
-        }
-        const big = 100000;
-        const edge = this._sidebar.rightEdge - actor.x - actor.translation_x;
-        actor.set_clip(edge, -big, 2 * big, 2 * big);
-    }
-
-    /** px the card moves: from its place to behind the cards' edge. */
-    _slideDistance() {
-        return Math.max(0, this.actor.x - this._sidebar.rightEdge) + this.actor.width;
-    }
-
-    /** The card slides out of the cards' edge, from where it is. */
+    /**
+     * The card comes out of the sidebar as a notification banner by it
+     * does (lib/tweaks.js): BANNER_SLIDE px to the right, fading in.
+     */
     _slideOut() {
         const actor = this.actor;
         const hidden = !actor.visible || actor.opacity === 0;
         this._leaving = false;
         actor.remove_all_transitions();
         actor.show();
-        actor.opacity = 255;
-        if (!St.Settings.get().enable_animations) {
-            actor.translation_x = 0;
-            return;
-        }
         if (hidden)
-            actor.translation_x = -this._slideDistance();
+            actor.translation_x = -BANNER_SLIDE * scaleFactor();
         // Once what is in it has been drawn, see settle.js.
         easeSettled(actor, {
+            opacity: 255,
             translation_x: 0,
-            duration: AIRPODS_SLIDE_OUT_MS,
+            duration: MessageTray.ANIMATION_TIME,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
     }
 
-    /** The card slides back into the cards' edge and is hidden. */
+    /** The card goes back into the sidebar as a banner does, and is hidden. */
     _slideIn() {
         const actor = this.actor;
         if (!actor.visible)
             return;
         actor.remove_all_transitions();
         this._leaving = true;
-        const done = () => {
-            this._leaving = false;
-            actor.hide();
-            actor.opacity = 0;
-            actor.translation_x = 0;
-        };
-        if (!St.Settings.get().enable_animations) {
-            done();
-            return;
-        }
         actor.ease({
-            translation_x: -this._slideDistance(),
-            duration: AIRPODS_SLIDE_IN_MS,
-            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            opacity: 0,
+            translation_x: -BANNER_SLIDE * scaleFactor(),
+            duration: MessageTray.ANIMATION_TIME,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             onStopped: finished => {
-                if (finished)
-                    done();
+                if (!finished)
+                    return;
+                this._leaving = false;
+                actor.hide();
+                actor.translation_x = 0;
             },
         });
     }
