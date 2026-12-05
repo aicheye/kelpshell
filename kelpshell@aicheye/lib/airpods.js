@@ -122,6 +122,8 @@ const FEATURES = [...HEADER, 0x4d, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0
 const NOTIFICATIONS = [...HEADER, 0x0f, 0x00, 0xff, 0xff, 0xff, 0xff];
 // The IRK and the ENC key.
 const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
+// The state is asked for again when none came this long after the channel opened.
+const ASK_AGAIN_MS = 2000;
 
 const OP_BATTERY = 0x04;
 const OP_EAR = 0x06;
@@ -440,7 +442,9 @@ class Handoff {
     }
 
     _check() {
-        if (this.here || this._triedAgain)
+        // AirPods that report no source give no sign the sound came back:
+        // one restart is enough.
+        if (this.here || this._triedAgain || this._source === null)
             return;
         // The AirPods did not come back: once more, with the sink.
         this._triedAgain = true;
@@ -540,7 +544,9 @@ class Handoff {
     }
 
     playbackStarted() {
-        if (this.taken)
+        // Only AirPods that report their source say whether another device
+        // still has them.
+        if (this.taken && this._source !== null)
             this._restartIn(HANDOFF_PLAY_DELAY_MS);
     }
 }
@@ -909,6 +915,14 @@ class Pods {
         this._send(FEATURES);
         this._send(NOTIFICATIONS);
         this._read();
+        this._askAgainId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ASK_AGAIN_MS, () => {
+            this._askAgainId = 0;
+            if (!this.ready && this.ears === null) {
+                log(`${this.name}: no battery or ears reported: asking again`);
+                this._send(NOTIFICATIONS);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
         if (this._manager.switching)
             this._tipi.linkOpened();
         if (!this._manager.keysOf(this)) {
@@ -957,6 +971,9 @@ class Pods {
         if (this._keysId)
             GLib.source_remove(this._keysId);
         this._keysId = 0;
+        if (this._askAgainId)
+            GLib.source_remove(this._askAgainId);
+        this._askAgainId = 0;
         if (!this._input)
             return;
         log(`${this.name}: channel closed${left ? ' by the AirPods' : ''}`);
