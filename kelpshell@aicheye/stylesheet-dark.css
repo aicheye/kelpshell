@@ -862,29 +862,26 @@
 /* ---------- AirPods ---------- */
 
 .kelp-airpods-levels {
-  spacing: 6px;
-  padding: 0 4px;
+  spacing: 14px;
 }
-.kelp-airpods-level {
-  spacing: 4px;
+.kelp-airpods-ring-box {
+  spacing: 5px;
 }
-.kelp-airpods-level-bar {
-  height: 4px;
-  border-radius: 2px;
-  background-color: rgba(255, 255, 255, 0.12);
+.kelp-airpods-ring {
+  width: 40px;
+  height: 40px;
+  color: #ffffff;
 }
-.kelp-airpods-level-fill {
-  height: 4px;
-  border-radius: 2px;
-  background-color: rgba(255, 255, 255, 0.80);
+.kelp-airpods-ring-sign {
+  icon-size: 16px;
+  color: rgba(255, 255, 255, 0.80);
 }
-.kelp-airpods-level.low .kelp-airpods-level-fill {
-  background-color: #e01b24; /* light: keep */
+.kelp-airpods-ring-letter {
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.80);
 }
-.kelp-airpods-level.charging .kelp-airpods-level-fill {
-  background-color: #2ec27e; /* light: keep */
-}
-.kelp-airpods-level-text {
+.kelp-airpods-ring-text {
   font-size: 11px;
   font-feature-settings: "tnum";
   color: rgba(255, 255, 255, 0.62);
@@ -920,13 +917,17 @@
   color: rgba(255, 255, 255, 0.62);
 }
 .kelp-airpods-popup {
-  padding: 14px 18px;
-  spacing: 10px;
+  padding: 16px 20px 14px 20px;
+  spacing: 12px;
   border-radius: 14px;
-  min-width: 180px;
+  min-width: 220px;
 }
 .kelp-airpods-popup-picture {
-  padding: 4px 0;
+  padding: 2px 0;
+}
+/* As high as the button, which is in it with the line of text. */
+.kelp-airpods-popup-action {
+  min-height: 32px;
 }
 .kelp-airpods-popup-name {
   font-size: 14px;
