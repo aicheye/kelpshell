@@ -25,7 +25,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {SideMenu} from './menu.js';
-import {iconButton, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
+import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
 // Do Not Disturb, and the apps without a window are in the controls card.
@@ -661,7 +661,7 @@ export class ControlCenter extends SideMenu {
             sink.push_volume();
             if (sink.is_muted && value > 0)
                 sink.change_is_muted(false);
-        }, sync);
+        }, sync, true);
         row.button.connect('clicked', () => {
             const sink = stream();
             sink?.change_is_muted(!sink.is_muted);
@@ -671,10 +671,11 @@ export class ControlCenter extends SideMenu {
     }
 
     /** steadySlider(), and the panel does not fill again under a held slider. */
-    _steady(slider, write, resync) {
+    _steady(slider, write, resync, volume = false) {
         steadySlider(slider, {
             write,
             resync,
+            ...volume ? {every: VOLUME_WRITE_MS, settle: VOLUME_SETTLE_MS} : {},
             onHold: held => {
                 this._holding = held;
                 if (!held && this._soonAfterHold) {
