@@ -1526,6 +1526,19 @@ class Minimap {
         const old = this._rows.rows;
         const ease = !this._plain && old.length > 0 && this._rows.mapped &&
             St.Settings.get().enable_animations;
+        // The empty row at the end stays where it is. With two empty
+        // workspaces at the end, after the last window of one closed, the
+        // shell removes the last one: the row that closes is the one
+        // whose window closed, and the row at the end stands for the
+        // workspace that is left.
+        const end = old[old.length - 1];
+        const endSpace = spaces[spaces.length - 1];
+        const emptied = old.find(row => row._space === endSpace);
+        if (end && emptied && end !== emptied && !spaces.includes(end._space) &&
+            !end._slots?.length && model[model.length - 1].length === 0) {
+            emptied._space = end._space;
+            end._space = endSpace;
+        }
         this._plain = false;
         const heights = new Map(old.map(row => [row._space, row.height]));
         const spacing = this._rows.layout_manager?.spacing ?? 0;
@@ -1556,14 +1569,19 @@ class Minimap {
         if (ease) {
             // The row of a workspace that is gone closes where it is,
             // before the row of the workspace that came after it (_next).
-            // Its icons are in other rows by now, or their windows gone.
+            // The icons of windows that are in other rows by now are taken
+            // out of it; the icon of a window that closed goes out with it.
+            const shown = new Set(model.flat());
             old.forEach((row, index) => {
                 if (spaces.includes(row._space)) {
                     row.destroy();
                     return;
                 }
                 row._next = old.slice(index + 1).find(r => spaces.includes(r._space))?._space ?? null;
-                row._slots?.forEach(({cell}) => (cell.opacity = 0));
+                row._slots?.forEach(({win, cell}) => {
+                    if (shown.has(win))
+                        cell.opacity = 0;
+                });
                 row.close();
             });
         } else {
