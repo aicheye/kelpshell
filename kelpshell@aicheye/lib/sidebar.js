@@ -4313,13 +4313,18 @@ function outputKindIcon(device, stream, pods = null) {
     return null;
 }
 
-/** The AirPods among airpods' connected ones that a device or its stream stands for, or null. */
+/**
+ * The AirPods whose audio is connected that a device or its stream stands
+ * for, or null. Their control channel opens a moment after the audio, so
+ * the output is known as AirPods before it: their icon from the first
+ * frame, no headphones icon until the channel is open.
+ */
 function airpodsOf(airpods, device, stream) {
     if (!airpods || !device)
         return null;
     const name = (stream?.get_name() ?? '').toUpperCase();
     const description = device.get_description();
-    return airpods.connected.find(pods => {
+    return airpods.all.filter(pods => pods.connected || pods.open).reverse().find(pods => {
         const address = pods.address.replace(/:/g, '_');
         return (address && name.includes(address)) || description === pods.name;
     }) ?? null;
@@ -4647,7 +4652,7 @@ class OutputMenu extends SideMenu {
         super.destroy();
     }
 
-    /** The AirPods whose control channel is open that are this device, or null. */
+    /** The AirPods whose audio is connected that are this device, or null. */
     _podsOf(device, stream) {
         return airpodsOf(this._airpods, device, stream);
     }
