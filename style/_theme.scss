@@ -136,11 +136,12 @@ $text-selection: fg(0.30);
 // Control Center (lib/control.js): its tiles are rows of the popup, and the
 // round icon in a tile is a capsule, so it needs no radius of its own.
 $panel-width: 372px;
+$section-head: $icon-small + 2 * $space-3;   // a ‹ or › button: the height of a section head
 $tile-icon: $row-height;
 $tile-radius: $radius-popup-row;
 $tile-padding: $space-4;
 
 // A notification, in a banner and in Today (style/_notification-banners.scss):
 // the room inside its card and the size of its picture.
-$note-padding: $space-4;
+$note-padding: $row-padding-x;   // its text starts where the heads and the rows start theirs
 $note-picture: $icon-huge;
