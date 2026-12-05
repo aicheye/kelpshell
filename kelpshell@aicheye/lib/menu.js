@@ -173,12 +173,8 @@ export class SideMenu {
     push(page) {
         if (!this.isOpen)
             return;
-        // A page is at least as tall as the menu it opened from, as a
-        // module of Control Center on macOS opens in place: the menu keeps
-        // its edge level with what it opened from, and the row back stays
-        // near the top, where the tiles that open pages are.
-        if (this._pages.length === 0)
-            this._rootHeight = this._box.height;
+        // A page has its own height, with no room kept empty: the menu
+        // takes it and moves to its place for it (_easeHeight()).
         this._pages.push(page);
         page.enter?.();
         this._turn(1);
@@ -222,12 +218,9 @@ export class SideMenu {
 
     /** From height from to the height of what is shown, moving to its place over the same time. */
     _easeHeight(from) {
-        // A page is no shorter than the menu it opened from (push()).
-        const floor = this._pages.length > 0 ? this._rootHeight ?? 0 : 0;
-        const [, natural] = this._box.get_preferred_height(this._box.width);
-        const to = Math.max(natural, floor);
+        const [, to] = this._box.get_preferred_height(this._box.width);
         if (Math.abs(to - from) < 1 && !this._turning) {
-            this._box.height = natural < floor ? floor : -1;
+            this._box.height = -1;
             return;
         }
         // The menu moves to its place for the page over the same time.
@@ -252,7 +245,7 @@ export class SideMenu {
             onStopped: finished => {
                 this._turning = false;
                 if (finished && this._box) {
-                    this._box.height = natural < floor ? floor : -1;
+                    this._box.height = -1;
                     this._place();
                 }
             },
