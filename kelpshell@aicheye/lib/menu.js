@@ -348,7 +348,7 @@ export class SideMenu {
     /**
      * A row that can be chosen: row.actor is the button, row.run() is what
      * a click on it or Return does. The row under the pointer is the
-     * chosen one.
+     * chosen one, and a row the pointer leaves is chosen no longer.
      */
     _row(row) {
         row.actor.connect('clicked', () => row.run());
@@ -358,7 +358,20 @@ export class SideMenu {
                 this._select(index);
             return Clutter.EVENT_PROPAGATE;
         });
+        row.actor.connect('leave-event', (_a, event) => {
+            const to = event.get_related();
+            if (this._rows[this._selected] === row && !(to && row.actor.contains(to)))
+                this._unselect();
+            return Clutter.EVENT_PROPAGATE;
+        });
         return row;
+    }
+
+    /** No row is chosen. */
+    _unselect() {
+        this._selected = -1;
+        for (const row of this._rows)
+            row.actor.remove_style_pseudo_class('selected');
     }
 
     /**
