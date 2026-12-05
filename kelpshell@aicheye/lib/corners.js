@@ -163,6 +163,17 @@ export const HAVE_SNIPPETS = typeof Cogl.Snippet?.new === 'function' &&
 // pipelines that hold the same snippet object.
 let snippet = null;
 
+// The texture is read no higher than kelp_top, a y of the texture from 0 to
+// 1. Under a drawn title bar that is the middle of the content's top row. A
+// window without focus is drawn at windows.unfocusedScale with linear
+// filtering, and the content's top row then lands between two pixels of the
+// screen: read from the buffer, the pixel on that line would be half the
+// content and half the clear row above it, and show as a line between the
+// bar and the content.
+const LOOKUP_DECLARATIONS = 'uniform float kelp_top;\n';
+const LOOKUP_CODE = 'cogl_tex_coord.y = max(cogl_tex_coord.y, kelp_top);\n';
+let lookupSnippet = null;
+
 // More than 0 while a window is painted by itself: a Thumbnail, or the
 // picture of a window for a recording of it (paintAlone). The window is
 // drawn without the shade in it then. The other clones of a window, those
@@ -224,16 +235,19 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
      * frame: the part of the window that is drawn, in the actor's own
      * coordinates, as [x1, y1, x2, y2]. radius and outlineWidth are in the
      * same units. line is the outline's premultiplied colour [r, g, b, a],
-     * null for none. topRadius is for the top corners.
+     * null for none. topRadius is for the top corners. contentTop: the y
+     * of the top of the client's content where a drawn title bar is above
+     * it, null for none; the texture is not read above it.
      */
-    setShape(frame, radius, line = null, outlineWidth = 1, topRadius = radius) {
-        const key = `${frame.join(',')},${radius},${line?.join('/')},${outlineWidth},${topRadius}`;
+    setShape(frame, radius, line = null, outlineWidth = 1, topRadius = radius, contentTop = null) {
+        const key = `${frame.join(',')},${radius},${line?.join('/')},${outlineWidth},${topRadius},${contentTop}`;
         if (key === this._shapeKey)
             return;
         this._shapeKey = key;
         this._frame = frame;
         this._radius = radius;
         this._topRadius = topRadius;
+        this._contentTop = contentTop;
         this._line = line ?? [0, 0, 0, 0];
         this._outlineWidth = outlineWidth;
         this._uniformKey = null;
@@ -249,6 +263,12 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
             this._uniformKey = null;
             this._filters = NEAREST;
             pipeline.add_snippet(this._snippet());
+            if (!lookupSnippet) {
+                lookupSnippet = Cogl.Snippet.new(Cogl.SnippetHook.TEXTURE_LOOKUP,
+                    LOOKUP_DECLARATIONS, null);
+                lookupSnippet.set_pre(LOOKUP_CODE);
+            }
+            pipeline.add_layer_snippet(0, lookupSnippet);
         }
         // Clutter samples the buffer with the nearest texel, which is exact
         // at full size. A clone gets mipmaps (see above). A
@@ -300,6 +320,9 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
         pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_line'), 4, 1, this._line);
         pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_width'), 1, 1,
             [this._outlineWidth * scale]);
+        const contentTop = this._contentTop ?? null;
+        pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_top'), 1, 1,
+            [contentTop === null ? 0 : ((contentTop - top) * scale + 0.5) / texHeight]);
         this._shadeKey = null;
     }
 
@@ -475,7 +498,7 @@ export class Corners {
         effect.setShape(
             [x + crop.left, y + crop.top - (bar ? crop.bar : 0),
                 x + frame.width - crop.right, y + frame.height - crop.bottom],
-            radius, line, scale);
+            radius, line, scale, radius, bar ? y + crop.top : null);
     }
 
     _clear(win) {
