@@ -33,9 +33,16 @@
   -kelp-shadow-blur: 7px;
   -kelp-shadow-color: rgba(0, 0, 0, 0.30);
 }
+/* A menu or a panel beside the sidebar: the soft shadow of lib/backdrop.js
+   too, not a box-shadow. St draws a box-shadow again in software at each
+   new size, so a panel that eases to the height of a page drew a new one
+   each frame, and one a frame late at the edge it had grown past. */
 .kelp-shadow-float {
   border-radius: $radius-popup;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+  box-shadow: none;
+  -kelp-shadow-y: 12px;   /* own: as deep as the launcher's is less */
+  -kelp-shadow-blur: 24px; /* own: reaches about 30px, as the box-shadow did */
+  -kelp-shadow-color: rgba(0, 0, 0, 0.36);
 }
 .kelp-shadow-launcher {
   border-radius: $radius-panel;
