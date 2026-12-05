@@ -151,6 +151,7 @@ export class Overview {
     }
 
     toggle() {
+        console.log(`kelpshell: overview: toggle, open ${this.isOpen}`);
         if (this.isOpen)
             this.close();
         else if (Main.actionMode === Shell.ActionMode.NORMAL)
@@ -195,13 +196,17 @@ export class Overview {
         if (this.isOpen)
             return;
         const monitor = this._monitor();
-        if (!monitor)
+        if (!monitor) {
+            console.log('kelpshell: overview: no monitor to open on');
             return;
+        }
         this._finishClose();
         endRehearsal(this._overlay);
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
-        if (!grab)
+        if (!grab) {
+            console.log('kelpshell: overview: no grab');
             return;
+        }
         this._grab = grab;
         this.isOpen = true;
         this._scrollY = 0;
