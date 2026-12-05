@@ -4385,7 +4385,9 @@ class OutputMenu extends SideMenu {
                     this._rebuildId = 0;
                     // A slider that is dragged would be taken from under
                     // the pointer: the rows follow once it is let go.
-                    const held = [...this._hosts].flatMap(m => m._list.get_children()).find(c => c.held);
+                    // It is in the group of the AirPods, under the list.
+                    const all = actor => actor.get_children().flatMap(c => [c, ...all(c)]);
+                    const held = [...this._hosts].flatMap(m => all(m._list)).find(c => c.held);
                     if (held)
                         held.connectObject('drag-end', () => this._rebuildAll(), this);
                     else
@@ -4564,16 +4566,17 @@ class OutputMenu extends SideMenu {
             // AirPods have a › that opens their settings under them.
             const open = pods ? this._opened.has(pods.address ?? name) : false;
             let more = null;
+            const toggleOpen = () => {
+                const key = pods.address ?? name;
+                if (this._opened.has(key))
+                    this._opened.delete(key);
+                else
+                    this._opened.add(key);
+                menu._rebuild();
+            };
             if (pods) {
                 more = disclosure(open);
-                more.actor.connect('clicked', () => {
-                    const key = pods.address ?? name;
-                    if (this._opened.has(key))
-                        this._opened.delete(key);
-                    else
-                        this._opened.add(key);
-                    menu._rebuild();
-                });
+                more.actor.connect('clicked', toggleOpen);
             }
             const row = menuRow({
                 icon: pods ? airpodsIcon(pods) : outputGicon(device),
@@ -4581,6 +4584,12 @@ class OutputMenu extends SideMenu {
                 end: more?.actor ?? null,
             });
             const run = () => {
+                // AirPods in use: the row opens or closes their settings,
+                // as the › does, as on macOS.
+                if (pods && id === active && pods.source !== 'other') {
+                    toggleOpen();
+                    return;
+                }
                 if (menu === this)
                     this.close();
                 const now = control.lookup_output_id(id);

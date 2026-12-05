@@ -34,6 +34,8 @@ const SKIP = new Set(['DoNotDisturbToggle', 'BackgroundAppsToggle']);
 // px, logical: between two tiles, the $space-3 of style/_theme.scss.
 const TILE_GAP = 8; // the gap between windows (layout.gap)
 const SMALL_COLUMNS = 4;
+// The most small toggles in one row.
+const SMALL_MAX = 5;
 
 // s: how often an open page looks whether the rows of the shell's menu
 // have changed. The menus have no one signal for that.
@@ -58,7 +60,19 @@ function symbolic(gicon) {
     const names = gicon.get_names();
     if (names.some(name => name.endsWith('-symbolic')))
         return gicon;
-    return Gio.ThemedIcon.new_from_names([...names.map(name => `${name}-symbolic`), ...names]);
+    // A device type with no symbolic icon in the theme (a Sonos is an
+    // audio-card) takes the one of its kind, never the coloured picture.
+    const theme = iconTheme();
+    const own = names.map(name => `${name}-symbolic`).filter(name => theme.has_icon(name));
+    const kind = names.some(name => name.startsWith('audio') || name.includes('speaker'))
+        ? 'audio-speakers-symbolic' : 'bluetooth-active-symbolic';
+    return Gio.ThemedIcon.new_from_names([...own, kind]);
+}
+
+let theme_ = null;
+function iconTheme() {
+    theme_ ??= new St.IconTheme();
+    return theme_;
 }
 
 /** What a shell toggle shows: for tile().sync() and toggleButton().sync(). */
@@ -455,8 +469,12 @@ export class ControlCenter extends SideMenu {
         group.add_child(tiles.actor);
         this._list.add_child(group);
 
-        // Small toggles: the rest of the shell's, then Keep Awake.
-        const toggleRow = grid(SMALL_COLUMNS);
+        // Small toggles: the rest of the shell's, then Keep Awake. Up to
+        // SMALL_MAX in one row, more in rows as even as they can be: five
+        // in four columns left one alone in a second row.
+        const count = small.length + 1;
+        const columns = count <= SMALL_COLUMNS ? SMALL_COLUMNS : Math.ceil(count / Math.ceil(count / SMALL_MAX));
+        const toggleRow = grid(columns);
         for (const toggle of small)
             toggleRow.add(this._smallToggle(toggle));
         toggleRow.add(this._awakeToggle());
@@ -545,6 +563,20 @@ export class ControlCenter extends SideMenu {
                         continue;
                     }
                     lastWasLine = false;
+                    // A Bluetooth device: its icon in a circle, filled while
+                    // it is connected, as the outputs of the sound page and
+                    // as macOS shows them, with no word for it.
+                    const device = item._device ?? null;
+                    if (device && 'connected' in device) {
+                        const row = menuRow({
+                            icon: state.gicon,
+                            title: device.alias || device.name || state.title,
+                            checked: device.connected,
+                            round: true,
+                        });
+                        menu._add(row, () => item.activate(Clutter.get_current_event()));
+                        continue;
+                    }
                     const hasIcon = state.gicon !== null;
                     const row = menuRow({
                         icon: hasIcon ? state.gicon : false,
