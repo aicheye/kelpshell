@@ -224,7 +224,8 @@ const CONNECT_TRIES = 3;
 const KEYS_DELAY_MS = 2000;
 
 // Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
-const HANDOFF_KEEP_MS = 300;
+// Shorter here than there: the switch is to feel instant.
+const HANDOFF_KEEP_MS = 150;
 // How long after the sound to the AirPods stopped they are taken for
 // another device's, unless they say they play from here.
 const HANDOFF_LOST_MS = 1500;
@@ -233,9 +234,12 @@ const TRANSPORT_VOLUME_MAX = 127;
 // AirPods that are not worn give the sound back this long after their
 // channel opened (AirPods._defaultSinkChanged).
 const OUTPUT_GIVE_BACK_MS = 15000;
-const HANDOFF_PLAY_DELAY_MS = 500;
+// After a claim: the AirPods answered one in 130 ms.
+const HANDOFF_PLAY_DELAY_MS = 150;
 const HANDOFF_SETTLE_MS = 1500;
-const HANDOFF_CHECK_MS = 2500;
+// A restart that did not bring the AirPods back is followed by the other
+// way this long after it started.
+const HANDOFF_CHECK_MS = 1200;
 const TIPI_RECONNECT_FIRST_MS = 2000;
 const TIPI_RECONNECT_NEXT_MS = 5000;
 const TIPI_RECONNECT_TRIES = 3;
@@ -277,27 +281,24 @@ const ADVERT_CONNECT_MS = 15000;
 
 // Starts the sound to the AirPods again, so that it comes from this
 // computer (EarPort's audio_route.c). $1: the address as in PipeWire's sink
-// names, $2: "streams" (what plays to them), "output" (the sink) or "any"
-// (the streams, or the sink when none plays). The streams go to a muted
-// sink for a moment, so nothing plays on the speakers meanwhile.
+// names, $2: "output" (the sink is suspended for a moment, which brought
+// them back in about 0.4 s) or "streams" (what plays to them goes to a
+// muted sink for a moment, so nothing plays on the speakers meanwhile).
 const RESTART_SCRIPT = `sink=$(pactl list sinks short | awk -v p="bluez_output.$1." 'index($2, p) == 1 { print $1; exit }')
 [ -n "$sink" ] || exit 2
 restart_output() {
-  pactl suspend-sink "$sink" 1 && sleep 0.5 && pactl suspend-sink "$sink" 0 || exit 4
+  pactl suspend-sink "$sink" 1 && sleep 0.15 && pactl suspend-sink "$sink" 0 || exit 4
   exit 0
 }
 [ "$2" = output ] && restart_output
 inputs=$(pactl list sink-inputs | awk -v s="$sink" '/^Sink Input #/ { id = substr($3, 2) } /^\\tSink: / { on = ($2 == s) } /^\\tCorked: no/ { if (on) print id }')
-if [ -z "$inputs" ]; then
-  [ "$2" = any ] && restart_output
-  exit 3
-fi
+[ -n "$inputs" ] || exit 3
 module=$(pactl load-module module-null-sink sink_name=kelpshell_handoff sink_properties=device.description=Kelpshell) || exit 4
-sleep 0.3
+sleep 0.15
 for i in $inputs; do pactl move-sink-input "$i" kelpshell_handoff; done
-sleep 0.3
+sleep 0.15
 for i in $inputs; do pactl move-sink-input "$i" "$sink"; done
-sleep 0.5
+sleep 0.3
 pactl unload-module "$module"
 `;
 
@@ -434,7 +435,7 @@ class Handoff {
             this._cancel(name);
     }
 
-    _restartIn(ms, how = 'streams') {
+    _restartIn(ms, how = 'output') {
         this._cancel('check');
         this._how = how;
         this._after('restart', ms, () => {
@@ -449,9 +450,9 @@ class Handoff {
         // one restart is enough.
         if (this.here || this._triedAgain || this._source === null)
             return;
-        // The AirPods did not come back: once more, with the sink.
+        // The AirPods did not come back: once more, with the streams.
         this._triedAgain = true;
-        this._cb.restart('output');
+        this._cb.restart('streams');
         this._after('check', HANDOFF_CHECK_MS, () => this._check());
     }
 
@@ -543,7 +544,7 @@ class Handoff {
             this._paused = false;
             this._cb.resume();
         }
-        this._restartIn(HANDOFF_PLAY_DELAY_MS, 'any');
+        this._restartIn(HANDOFF_PLAY_DELAY_MS);
     }
 
     playbackStarted() {
@@ -1310,7 +1311,7 @@ export class AirPods {
         this.adapterAddress = '';
         this._adapterPath = null;
         this._scanning = false;
-        this._restarting = false;
+        this._restarting = 0;
     }
 
     get values() {
@@ -2001,7 +2002,10 @@ export class AirPods {
 
     /** Start the sound to the AirPods again, see RESTART_SCRIPT. */
     restartAudio(pods, how) {
-        if (this._restarting || !pods.address)
+        // A second one may start once the first is done: the time after it
+        // in which the sound is still taken for stopped by it is no reason
+        // to wait.
+        if (this._restartRunning || !pods.address)
             return;
         let proc;
         try {
@@ -2016,12 +2020,14 @@ export class AirPods {
             console.warn(`kelpshell: AirPods audio: ${e.message}`);
             return;
         }
-        this._restarting = true;
+        this._restarting = (this._restarting ?? 0) + 1;
+        this._restartRunning = true;
         log(`restarting the sound to ${pods.name} (${how})`);
         // The sound to them stops for a moment after the script too.
         proc.wait_async(null, () => {
+            this._restartRunning = false;
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, HANDOFF_LOST_MS, () => {
-                this._restarting = false;
+                this._restarting--;
                 return GLib.SOURCE_REMOVE;
             });
         });
