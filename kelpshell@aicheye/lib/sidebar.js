@@ -30,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
 import {SideMenu} from './menu.js';
-import {disclosure, menuGroup, menuHeading, menuRow, menuSeparator} from './ui.js';
+import {disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -5211,7 +5211,7 @@ class VolumeRow {
         this._slider.add_style_class_name('kelp-volume-slider');
         this._slider.x_expand = true;
         this._slider.y_align = Clutter.ActorAlign.CENTER;
-        this._slider.connect('notify::value', () => this._onSlider());
+        steadySlider(this._slider, {write: value => this._write(value), resync: () => this._sync()});
 
         this.actor = new St.BoxLayout({
             style_class: 'kelp-volume',
@@ -5257,9 +5257,8 @@ class VolumeRow {
         const level = stream.is_muted ? 0 : Math.min(1, stream.volume / max);
         // The slider is set here from the stream, so that is not written
         // back to the stream.
-        this._setting = true;
-        this._slider.value = level;
-        this._setting = false;
+        if (!this._slider.held)
+            this._slider.value = level;
         const names = ['muted', 'low', 'medium', 'high'];
         const device = this._control.lookup_device_from_stream(stream);
         const kind = level > 0
@@ -5274,18 +5273,16 @@ class VolumeRow {
         if (!stream || stream.is_muted || this._collapsed)
             return;
         const device = this._control.lookup_device_from_stream(stream);
-        if (airpodsOf(this._airpods, device, stream) !== pods)
+        if (airpodsOf(this._airpods, device, stream) !== pods || this._slider.held)
             return;
-        this._setting = true;
         this._slider.value = Math.min(1, level);
-        this._setting = false;
     }
 
-    _onSlider() {
+    _write(value) {
         const stream = this._stream;
-        if (this._setting || !stream)
+        if (!stream)
             return;
-        const volume = Math.round(this._slider.value * this._control.get_vol_max_norm());
+        const volume = Math.round(value * this._control.get_vol_max_norm());
         if (stream.volume === volume && !stream.is_muted)
             return;
         stream.volume = volume;
