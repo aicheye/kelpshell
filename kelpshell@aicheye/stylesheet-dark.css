@@ -1054,25 +1054,6 @@
 }
 
 /* As a suggested action of Adwaita: the accent. */
-.kelp-airpods-popup-button {
-  padding: 8px 24px;
-  border-radius: 9px;
-  background-color: -st-accent-color;
-  color: -st-accent-fg-color;
-  font-size: 13px;
-  font-weight: 700;
-  transition-duration: 120ms;
-}
-
-.kelp-airpods-popup-button:hover,
-.kelp-airpods-popup-button:focus {
-  background-color: st-lighten(-st-accent-color, 6%);
-}
-
-.kelp-airpods-popup-button:active {
-  background-color: st-darken(-st-accent-color, 6%);
-}
-
 .kelp-airpods-menu {
   min-width: 250px;
 }
