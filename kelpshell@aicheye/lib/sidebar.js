@@ -26,7 +26,8 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
-import {apartRect, windowRects} from './apart.js';
+import {besidePlace} from './apart.js';
+import {menuHeading, menuRow, menuSeparator} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -1204,32 +1205,21 @@ class ClockCard {
 
 // ---------------------------------------------------------------- preview
 
-/**
- * Put a floating card next to the sidebar, with its middle level with the
- * middle of anchor where the monitor has room, and no edge along an edge of
- * a window behind (lib/apart.js). The first window starts about 8 px right
- * of the cards, so the 24 px of a banner would put the card over 30 px from
- * them; 12 px still keeps the two edges apart.
- */
+/** The place of an actor on the stage, {y, height}, or null when it is not shown. */
+function anchorRect(actor) {
+    if (!actor?.mapped)
+        return null;
+    const [, y] = actor.get_transformed_position();
+    const [, height] = actor.get_transformed_size();
+    return {y, height};
+}
+
+/** Put a floating card next to the sidebar, see besidePlace() in lib/apart.js. */
 function placeBeside(sidebar, actor, anchor) {
-    const s = scaleFactor();
-    const monitor = Main.layoutManager.primaryMonitor;
-    const [, ay] = anchor.get_transformed_position();
     const [, natW] = actor.get_preferred_width(-1);
     const [, natH] = actor.get_preferred_height(natW);
-    const left = sidebar.rightEdge + 8 * s;
-    const top = monitor.y + 8 * s;
-    const bottom = monitor.y + monitor.height - 8 * s;
-    const {x, y} = apartRect({
-        x: left,
-        y: Math.max(top, Math.min(ay + anchor.height / 2 - natH / 2, bottom - natH)),
-        width: natW,
-        height: natH,
-    }, windowRects(sidebar.tiling, monitor.index), {
-        xLo: left, xHi: monitor.x + monitor.width - 8 * s, yLo: top, yHi: bottom,
-        apart: 12,
-    });
-    actor.set_position(Math.round(x), Math.round(y));
+    const {x, y} = besidePlace(sidebar, natW, natH, anchorRect(anchor));
+    actor.set_position(x, y);
     // Under the cards: its shadow, 36 px wide, reaches over the cards 8 px
     // to its left, and darkened them for as long as it was shown.
     const cards = sidebar.actor;
@@ -4472,9 +4462,15 @@ class SideMenu {
         this._place();
         this._overlay.grab_key_focus();
 
+        const entrance = this._entrance();
+        if (!entrance) {
+            // Out of the sidebar as the floating cards come (lib/motion.js).
+            comeOut(this._box, 0, {fresh: true});
+            return;
+        }
         this._box.remove_all_transitions();
         this._box.opacity = 0;
-        const [property, offset, duration] = this._entrance();
+        const [property, offset, duration] = entrance;
         this._box[property] = offset * scaleFactor();
         // Once the first frame is drawn, see settle.js.
         easeSettled(this._box, {
@@ -4487,10 +4483,11 @@ class SideMenu {
 
     /**
      * How the menu comes in: [the translation it moves along, where it
-     * starts in logical px, ms]. Out of the sidebar, here.
+     * starts in logical px, ms], or null to come out of the sidebar and go
+     * back into it as the floating cards do (lib/motion.js).
      */
     _entrance() {
-        return ['translation_x', -8, 160];
+        return null;
     }
 
     close(animate = true) {
@@ -4502,6 +4499,16 @@ class SideMenu {
         // The pointer is over what is under the menu again at once, and
         // not only when the menu has faded.
         this._overlay.reactive = false;
+        if (!this._entrance()) {
+            goIn(this._box, {
+                animate,
+                onStopped: finished => {
+                    if (finished)
+                        this._overlay.hide();
+                },
+            });
+            return;
+        }
         this._box.remove_all_transitions();
         if (!animate) {
             this._overlay.hide();
@@ -4515,27 +4522,14 @@ class SideMenu {
         });
     }
 
-    /** Next to the cards, level with the anchor where the monitor has room. */
+    /** Next to the cards as the floating cards are, see besidePlace() in lib/apart.js. */
     _place() {
         const monitor = Main.layoutManager.primaryMonitor;
-        const anchor = this._anchor;
-        if (!this._box || !anchor || !monitor)
+        if (!this._box || !this._anchor || !monitor)
             return;
-        const s = scaleFactor();
-        // As far from the monitor's edge as the cards, so the menu ends
-        // level with the card it was opened from.
-        const margin = this._sidebar.config.values.sidebar.margin * s;
-        const [, , , height] = this._box.get_preferred_size();
-        // An anchor that is not shown has no place: the lower end of the
-        // monitor then, where the controls card is.
-        const [, anchorY] = anchor.mapped
-            ? anchor.get_transformed_position() : [0, monitor.y + monitor.height];
-        const [, anchorHeight] = anchor.mapped ? anchor.get_transformed_size() : [0, 0];
-        const x = this._sidebar.rightEdge + 8 * s - monitor.x;
-        const y = Math.max(margin, Math.min(
-            anchorY - monitor.y + anchorHeight / 2 - height / 2,
-            monitor.height - height - margin));
-        this._box.set_position(Math.round(x), Math.round(y));
+        const [, , width, height] = this._box.get_preferred_size();
+        const {x, y} = besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
+        this._box.set_position(x - monitor.x, y - monitor.y);
     }
 
     /**
@@ -4552,6 +4546,12 @@ class SideMenu {
             return Clutter.EVENT_PROPAGATE;
         });
         return row;
+    }
+
+    /** Add a row made with menuRow() (lib/ui.js); run(): what a click or Return does. */
+    _add(row, run) {
+        this._list.add_child(row.actor);
+        this._rows.push(this._row({actor: row.actor, run}));
     }
 
     _select(index) {
@@ -4608,11 +4608,17 @@ class OutputMenu extends SideMenu {
         this._airpodsId = this._airpods?.connect('changed', () => {
             const pods = this._settings.pods;
             this._settings.sync(pods?.open ? pods : null);
-            // After the click that changed a mode: its button is in the rows.
+            // After the click that changed a mode: its row is in the rows.
             if (!this._rebuildId) {
                 this._rebuildId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
                     this._rebuildId = 0;
-                    this._rebuild();
+                    // A slider that is dragged would be taken from under
+                    // the pointer: the rows follow once it is let go.
+                    const held = this._list.get_children().find(c => c.held);
+                    if (held)
+                        held.connectObject('drag-end', () => this._rebuild(), this);
+                    else
+                        this._rebuild();
                     return GLib.SOURCE_REMOVE;
                 });
             }
@@ -4652,53 +4658,37 @@ class OutputMenu extends SideMenu {
         return airpodsOf(this._airpods, device, stream);
     }
 
-    /** The modes of the AirPods in a row, the one in use marked, and a row for their settings. */
+    /**
+     * Under the AirPods, as in the sound menu of macOS: their listening
+     * modes, each with its glyph and the one in use checked, the level of
+     * Adaptive under it while it is in use, Conversation Awareness, and a
+     * row for the rest of their settings. A choice leaves the menu open.
+     */
     _addAirPods(pods) {
-        // All under the name of the AirPods, at the left of their name, so
-        // the rows read as one group with the row of the AirPods.
         if (pods.mode !== null && pods.modes.length > 0) {
-            const group = new St.BoxLayout({
-                style_class: 'kelp-airpods-menu-group',
-                orientation: Clutter.Orientation.VERTICAL,
-            });
-            // One track with the buttons in it, as a segmented control.
-            const modes = new St.BoxLayout({style_class: 'kelp-airpods-modes kelp-airpods-menu-modes'});
+            this._list.add_child(menuHeading('Listening Mode'));
             for (const mode of pods.modes) {
-                const button = new St.Button({
-                    style_class: 'kelp-airpods-mode',
-                    child: new St.Icon({gicon: airpodsModeIcon(mode), style_class: 'kelp-icon'}),
-                    accessible_name: AIRPODS_MODES[mode].name,
-                    can_focus: true,
-                    x_expand: true,
-                });
-                if (mode === pods.mode)
-                    button.add_style_pseudo_class('checked');
-                button.connect('clicked', () => pods.setMode(mode));
-                modes.add_child(button);
+                this._add(menuRow({
+                    icon: airpodsModeIcon(mode), title: AIRPODS_MODES[mode].name, checked: mode === pods.mode,
+                }), () => pods.setMode(mode));
+                if (mode === MODE.ADAPTIVE && mode === pods.mode && pods.settings.has(CONTROL.adaptiveLevel))
+                    this._list.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
             }
-            group.add_child(modes);
-            // The name of the mode in use, as macOS has it under the icons.
-            group.add_child(label(AIRPODS_MODES[pods.mode]?.name ?? '', 'kelp-airpods-mode-name',
-                {x_align: Clutter.ActorAlign.CENTER}));
-            this._list.add_child(group);
         }
-        const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-        box.add_child(new St.Label({
-            text: 'AirPods Settings', x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-origin',
-        }));
-        // It opens a menu of its own, in the column of the check marks.
-        box.add_child(new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-output-check'}));
-        const actor = new St.Button({
-            style_class: 'kelp-side-row kelp-airpods-settings-row', child: box, x_expand: true,
-        });
+        if (pods.settings.has(CONTROL.awareness)) {
+            this._list.add_child(menuHeading('Conversation Awareness'));
+            const on = pods.settings.get(CONTROL.awareness) === ON;
+            this._add(menuRow({icon: null, title: 'Off', checked: !on}),
+                () => pods.setControl(CONTROL.awareness, OFF));
+            this._add(menuRow({icon: null, title: 'On', checked: on}),
+                () => pods.setControl(CONTROL.awareness, ON));
+        }
+        this._list.add_child(menuSeparator());
         const anchor = this._anchor;
-        const run = () => {
+        this._add(menuRow({title: `${pods.name} Settings…`}), () => {
             this.close();
             this._settings.toggle(anchor, pods);
-        };
-        this._list.add_child(actor);
-        this._rows.push(this._row({actor, run}));
+        });
     }
 
     open(anchor) {
@@ -4753,37 +4743,10 @@ class OutputMenu extends SideMenu {
                 .filter(b => b).sort((x, y) => x.level - y.level) : [];
             if (worn.length > 0)
                 origin = `${worn[0].level}%`;
-            // x_expand on the box itself: with it only on a label inside,
-            // the box of a row does not take the width of the button, and
-            // the row is drawn in its middle.
-            const row = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-            row.add_child(new St.Icon({
-                gicon: pods ? airpodsIcon(pods) : outputGicon(device),
-                style_class: 'kelp-icon',
-            }));
-            // One of the two labels takes the room that is left, so the
-            // mark of every row is at the right end.
-            const title = new St.Label({
-                text: name, style_class: 'kelp-output-name',
-                y_align: Clutter.ActorAlign.CENTER, x_expand: !origin,
+            const row = menuRow({
+                icon: pods ? airpodsIcon(pods) : outputGicon(device),
+                title: name, detail: origin || null, checked: id === active,
             });
-            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-            row.add_child(title);
-            if (origin) {
-                const where = new St.Label({
-                    text: origin, style_class: 'kelp-output-origin',
-                    y_align: Clutter.ActorAlign.CENTER, x_expand: true,
-                });
-                where.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-                row.add_child(where);
-            }
-            // A row without the mark keeps its room.
-            row.add_child(new St.Icon({
-                icon_name: 'object-select-symbolic',
-                style_class: 'kelp-output-check',
-                opacity: id === active ? 255 : 0,
-            }));
-            const actor = new St.Button({style_class: 'kelp-side-row', child: row, x_expand: true});
             const run = () => {
                 this.close();
                 const now = control.lookup_output_id(id);
@@ -4793,13 +4756,12 @@ class OutputMenu extends SideMenu {
                 if (pods?.source === 'other')
                     pods.claim();
             };
-            this._list.add_child(actor);
-            this._rows.push(this._row({actor, run}));
+            this._add(row, run);
             if (pods)
                 this._addAirPods(pods);
         }
         if (this._rows.length === 0)
-            this._list.add_child(label('No output devices', 'kelp-side-empty'));
+            this._list.add_child(label('No output devices', 'kelp-row-empty'));
     }
 }
 
@@ -4906,16 +4868,9 @@ class ItemMenu extends SideMenu {
         end.add_child(quit);
         end.add_child(spinner);
 
-        const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-        box.add_child(new St.Icon({
-            gicon: item.gicon ?? Gio.ThemedIcon.new('application-x-executable'),
-            style_class: 'kelp-item-app-icon',
-            y_align: Clutter.ActorAlign.CENTER,
-        }));
-        box.add_child(text);
-        box.add_child(end);
-        const actor = new St.Button({
-            style_class: 'kelp-side-row kelp-item-row', child: box, x_expand: true,
+        const {actor} = menuRow({
+            icon: item.gicon ?? Gio.ThemedIcon.new('application-x-executable'),
+            iconClass: 'kelp-item-app-icon', title: text, end, styleClass: 'kelp-item-row',
         });
         // The spacing between two rows is in the rows, so a row that has
         // closed takes no room at all.
@@ -5101,23 +5056,11 @@ class WindowMenu extends SideMenu {
         if (!win)
             return;
         const app = Shell.WindowTracker.get_default().get_window_app(win);
-        const add = (iconName, text, run, styleClass = '') => {
-            const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-            box.add_child(new St.Icon({icon_name: iconName, style_class: 'kelp-icon'}));
-            box.add_child(new St.Label({
-                text, style_class: 'kelp-win-menu-label', y_align: Clutter.ActorAlign.CENTER,
-            }));
-            const actor = new St.Button({
-                style_class: `kelp-side-row ${styleClass}`, child: box, x_expand: true,
+        const add = (icon, title, run, styleClass = '') => {
+            this._add(menuRow({icon, title, styleClass}), () => {
+                this.close();
+                run();
             });
-            this._list.add_child(actor);
-            this._rows.push(this._row({
-                actor,
-                run: () => {
-                    this.close();
-                    run();
-                },
-            }));
         };
         if (app?.can_open_new_window())
             add('window-new-symbolic', 'New Window', () => app.open_new_window(-1));
@@ -5127,7 +5070,7 @@ class WindowMenu extends SideMenu {
             add('window-minimize-symbolic', 'Minimize', () => this._minimap.minimize(win, this._cell));
         if (win.can_close())
             add('window-close-symbolic', 'Close', () => win.delete(global.get_current_time()));
-        this._list.add_child(new St.Widget({style_class: 'kelp-side-separator', x_expand: true}));
+        this._list.add_child(menuSeparator());
         add('process-stop-symbolic', 'Force Quit', () => win.kill(), 'kelp-win-menu-kill');
     }
 
@@ -5561,10 +5504,38 @@ const AIRPODS_CONNECTING_MS = 2000;
 // no card of their own: the case's card, with the case battery, is the one.
 const AIRPODS_OPENED_MS = 60000;
 
+/**
+ * A slider of the level of Adaptive, from less noise to more, as in the
+ * sound menu of macOS. A value is sent once the slider has rested for a
+ * moment.
+ */
+function airpodsLevelSlider(pods, styleClass) {
+    const slider = new Slider(pods.settings.get(CONTROL.adaptiveLevel) / 100);
+    slider.add_style_class_name(`kelp-airpods-slider ${styleClass}`);
+    // Whether it is dragged now.
+    slider.held = false;
+    slider.connect('drag-begin', () => (slider.held = true));
+    slider.connect('drag-end', () => (slider.held = false));
+    let id = 0;
+    slider.connect('notify::value', () => {
+        if (id)
+            GLib.source_remove(id);
+        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
+            id = 0;
+            pods.setControl(CONTROL.adaptiveLevel, Math.round(slider.value * 100));
+            return GLib.SOURCE_REMOVE;
+        });
+    });
+    slider.connect('destroy', () => {
+        if (id)
+            GLib.source_remove(id);
+        id = 0;
+    });
+    return slider;
+}
+
 function airpodsModeIcon(mode) {
-    const uri = GLib.Uri.resolve_relative(import.meta.url,
-        `../data/icons/kelp-airpods-${AIRPODS_MODES[mode].icon}-symbolic.svg`, GLib.UriFlags.NONE);
-    return Gio.FileIcon.new(Gio.File.new_for_uri(uri));
+    return airpodsSymbol(`kelp-airpods-${AIRPODS_MODES[mode].icon}-symbolic`);
 }
 
 /**
@@ -6052,7 +6023,6 @@ class AirPodsMenu extends SideMenu {
         this._pods = null;
         this._updaters = [];
         this._rowsKey = null;
-        this._levelId = 0;
     }
 
     toggle(anchor, pods) {
@@ -6080,13 +6050,6 @@ class AirPodsMenu extends SideMenu {
         }
     }
 
-    destroy() {
-        if (this._levelId)
-            GLib.source_remove(this._levelId);
-        this._levelId = 0;
-        super.destroy();
-    }
-
     /** The settings that are listed: a row more or less builds the list again. */
     _key() {
         const pods = this._pods;
@@ -6094,27 +6057,15 @@ class AirPodsMenu extends SideMenu {
     }
 
     _caption(text) {
-        this._list.add_child(label(text, 'kelp-airpods-menu-caption'));
-    }
-
-    _button(box, run) {
-        const actor = new St.Button({style_class: 'kelp-side-row', child: box, x_expand: true});
-        this._list.add_child(actor);
-        this._rows.push(this._row({actor, run}));
+        this._list.add_child(menuHeading(text));
     }
 
     /** A setting that is on or off. on() says which, flip() changes it. */
     _switch(text, on, flip) {
-        const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-        box.add_child(new St.Label({
-            text, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-name',
-        }));
-        const mark = new St.Icon({icon_name: 'object-select-symbolic', style_class: 'kelp-output-check'});
-        box.add_child(mark);
-        const update = () => (mark.opacity = on() ? 255 : 0);
-        update();
+        const row = menuRow({title: text, checked: on()});
+        const update = () => (row.mark.opacity = on() ? 255 : 0);
         this._updaters.push(update);
-        this._button(box, () => {
+        this._add(row, () => {
             flip();
             update();
         });
@@ -6135,16 +6086,12 @@ class AirPodsMenu extends SideMenu {
         if (!pods.settings.has(id))
             return;
         const values = Object.keys(names).map(Number);
-        const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-        box.add_child(new St.Label({
-            text, x_expand: true, y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-name',
-        }));
-        const value = new St.Label({style_class: 'kelp-output-origin', y_align: Clutter.ActorAlign.CENTER});
-        box.add_child(value);
+        // The value at the end of the row, where a check mark would be.
+        const value = new St.Label({style_class: 'kelp-row-detail', y_align: Clutter.ActorAlign.CENTER});
         const update = () => (value.text = names[pods.settings.get(id)] ?? '');
         update();
         this._updaters.push(update);
-        this._button(box, () => {
+        this._add(menuRow({title: text, end: value}), () => {
             const at = values.indexOf(pods.settings.get(id));
             pods.setControl(id, values[(at + 1) % values.length]);
             update();
@@ -6192,19 +6139,7 @@ class AirPodsMenu extends SideMenu {
 
         if (pods.settings.has(CONTROL.adaptiveLevel) && pods.modes.includes(MODE.ADAPTIVE)) {
             this._caption('Adaptive: less noise to more');
-            const slider = new Slider(pods.settings.get(CONTROL.adaptiveLevel) / 100);
-            slider.add_style_class_name('kelp-airpods-slider');
-            slider.connect('notify::value', () => {
-                // Sent once the slider has rested for a moment.
-                if (this._levelId)
-                    GLib.source_remove(this._levelId);
-                this._levelId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
-                    this._levelId = 0;
-                    pods.setControl(CONTROL.adaptiveLevel, Math.round(slider.value * 100));
-                    return GLib.SOURCE_REMOVE;
-                });
-            });
-            this._list.add_child(slider);
+            this._list.add_child(airpodsLevelSlider(pods, 'kelp-airpods-settings-level'));
         }
 
         this._caption(pods.displayModel);

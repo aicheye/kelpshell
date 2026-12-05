@@ -73,6 +73,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {makeFileDraggable} from './dragout.js';
 import {picture} from './picture.js';
+import {besidePlace} from './apart.js';
+import {comeOut, goIn} from './motion.js';
 import {easeSettled} from './settle.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -734,7 +736,6 @@ class Popup {
         this._card.grabbed();
         this.rebuild();
 
-        const s = scaleFactor();
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
         this._overlay.reactive = true;
@@ -746,16 +747,8 @@ class Popup {
         this._place();
         this._overlay.grab_key_focus();
 
-        this._box.remove_all_transitions();
-        this._box.opacity = 0;
-        this._box.translation_x = -8 * s;
-        // Once the first frame is drawn, see settle.js.
-        easeSettled(this._box, {
-            opacity: 255,
-            translation_x: 0,
-            duration: 160,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
+        // Out of the sidebar as its floating cards come (lib/motion.js).
+        comeOut(this._box, 0, {fresh: true});
         // The tiles grow in one after the other, from the newest.
         if (St.Settings.get().enable_animations) {
             this._tiles.forEach((tile, i) => {
@@ -773,21 +766,17 @@ class Popup {
     }
 
     /**
-     * Next to the cards, level with what it was opened from where the
-     * monitor has room.
+     * Next to the cards as the sidebar's floating cards and menus are,
+     * level with what it was opened from (besidePlace() in lib/apart.js).
      */
     _place() {
         const monitor = Main.layoutManager.primaryMonitor;
         const anchor = this._anchor;
         if (!this.isOpen || !anchor || !monitor)
             return;
-        const s = scaleFactor();
-        const [, , , height] = this._box.get_preferred_size();
-        const x = this._sidebar.rightEdge + 8 * s - monitor.x;
-        const y = Math.max(8 * s, Math.min(
-            anchor.y - monitor.y + anchor.height / 2 - height / 2,
-            monitor.height - height - 8 * s));
-        this._box.set_position(Math.round(x), Math.round(y));
+        const [, , width, height] = this._box.get_preferred_size();
+        const {x, y} = besidePlace(this._sidebar, width, height, anchor);
+        this._box.set_position(x - monitor.x, y - monitor.y);
     }
 
     close(animate = true) {
@@ -801,16 +790,12 @@ class Popup {
         // not only when the grid has faded.
         this._overlay.reactive = false;
         this._card.released();
-        this._box.remove_all_transitions();
-        if (!animate) {
-            this._overlay.hide();
-            return;
-        }
-        this._box.ease({
-            opacity: 0,
-            duration: 100,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._overlay.hide(),
+        goIn(this._box, {
+            animate,
+            onStopped: finished => {
+                if (finished)
+                    this._overlay.hide();
+            },
         });
     }
 

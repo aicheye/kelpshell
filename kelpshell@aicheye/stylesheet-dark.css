@@ -894,7 +894,7 @@
 /* 35px: the row's 10px of padding, its 16px icon and 9px of spacing, so
    the modes and the settings row start under the name of the AirPods. */
 .kelp-airpods-menu-group {
-  margin: 0 10px 0 35px;
+  margin: 0 10px 2px 35px;
 }
 .kelp-airpods-menu-modes {
   padding: 2px;
@@ -903,7 +903,11 @@
 }
 .kelp-airpods-menu-modes .kelp-airpods-mode {
   border-radius: 7px;
-  padding: 5px 0;
+  padding: 4px 0;
+}
+/* Apple's glyphs of the modes have fine stripes and dots. */
+.kelp-airpods-menu-modes .kelp-icon {
+  icon-size: 20px;
 }
 .kelp-side-row.kelp-airpods-settings-row {
   padding-left: 35px;
@@ -925,11 +929,6 @@
 }
 .kelp-airpods-mode:active {
   background-color: rgba(255, 255, 255, 0.20);
-}
-.kelp-airpods-mode-name {
-  padding: 3px 0 1px 0;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.62);
 }
 .kelp-airpods-popup {
   padding: 12px 14px 12px 12px;
