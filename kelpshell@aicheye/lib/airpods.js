@@ -379,6 +379,31 @@ sleep 0.3
 pactl unload-module "$module"
 `;
 
+// Holds back or lets go the sound to the AirPods while another device has
+// them. $1: the address as in PipeWire's sink names, $2: "hold" or
+// "release". Pausing the players here is not enough: a browser tab or
+// Easy Effects keeps a stream open, PipeWire opens the AirPods' audio
+// again for it, and the AirPods come back to this computer and cut the
+// other device off. Held, everything that plays to them goes to a muted
+// sink; let go, it goes back to them (or to the default sink, if they left).
+const HOLD_SCRIPT = `held=kelpshell_held
+sink=$(pactl list sinks short | awk -v p="bluez_output.$1." 'index($2, p) == 1 { print $2; exit }')
+inputs_on() {
+  pactl list sink-inputs | awk -v s="$(pactl list sinks short | awk -v n="$1" '$2 == n { print $1 }')" '/^Sink Input #/ { id = substr($3, 2) } /^\tSink: / { if ($2 == s) print id }'
+}
+if [ "$2" = hold ]; then
+  [ -n "$sink" ] || exit 2
+  pactl list sinks short | awk '{ print $2 }' | grep -qx "$held" ||
+    pactl load-module module-null-sink sink_name=$held sink_properties=device.description=Kelpshell >/dev/null || exit 4
+  for i in $(inputs_on "$sink"); do pactl move-sink-input "$i" $held; done
+  exit 0
+fi
+to=\${sink:-@DEFAULT_SINK@}
+pactl list sinks short | awk '{ print $2 }' | grep -qx "$held" || exit 0
+for i in $(inputs_on $held); do pactl move-sink-input "$i" "$to"; done
+for m in $(pactl list modules short | awk -v h="sink_name=$held" 'index($0, h) { print $1 }'); do pactl unload-module "$m"; done
+`;
+
 // How many times closeStreams() waits for a read or a write to end.
 const CLOSE_TRIES = 50;
 
@@ -476,8 +501,8 @@ function parseAdvert(data) {
 
 /**
  * Pause and play again around another device having the AirPods
- * (EarPort's handoff.c). callbacks: pause(), resume(), restart(how), and
- * kept(), called when another device has kept them.
+ * (EarPort's handoff.c). callbacks: pause(), resume(), restart(how),
+ * hold(on), and kept(), called when another device has kept them.
  */
 class Handoff {
     constructor(callbacks) {
@@ -560,6 +585,7 @@ class Handoff {
                     log('another device kept the AirPods: pausing here');
                     this._paused = true;
                     this._cb.pause();
+                    this._cb.hold(true);
                     this._cb.kept(wasHere);
                 });
             }
@@ -575,6 +601,7 @@ class Handoff {
                 this._after('resume', HANDOFF_SETTLE_MS, () => {
                     log('the call on the other device ended: playing again here');
                     this._paused = false;
+                    this._cb.hold(false);
                     this._cb.resume();
                     this._restartIn(HANDOFF_PLAY_DELAY_MS);
                 });
@@ -583,6 +610,7 @@ class Handoff {
             // Back here, or the channel closed.
             for (const name of Object.keys(this._ids))
                 this._cancel(name);
+            this._cb.hold(false);
             this.taken = false;
             this._call = false;
             this._paused = false;
@@ -612,11 +640,13 @@ class Handoff {
         this._call = false;
         this._paused = true;
         this._cb.pause(() => this._cb.kept(true));
+        this._cb.hold(true);
     }
 
     /** The user wants them here: what was paused plays, the sound comes back. */
     useHere() {
         this._cancel('resume');
+        this._cb.hold(false);
         if (this._paused) {
             this._paused = false;
             this._cb.resume();
@@ -627,8 +657,10 @@ class Handoff {
     playbackStarted() {
         // Only AirPods that report their source say whether another device
         // still has them.
-        if (this.taken && this._source !== null)
+        if (this.taken && this._source !== null) {
+            this._cb.hold(false);
             this._restartIn(HANDOFF_PLAY_DELAY_MS);
+        }
     }
 }
 
@@ -790,6 +822,7 @@ class Pods {
             pause: then => manager.pauseFor('handoff', then),
             resume: () => manager.resumeFor('handoff'),
             restart: how => manager.restartAudio(this, how),
+            hold: on => manager.holdAudio(this, on),
             kept: wasHere => manager.moved(this, wasHere),
         });
         this._tipi = new Tipi({
@@ -1509,6 +1542,9 @@ export class AirPods {
         Volume.getMixerControl().disconnectObject(this);
         Gio.DBus.session.signal_unsubscribe(this._playbackId);
         this._stopScan();
+        // Sound held back for another device plays here again.
+        for (const pods of this._pods.values())
+            this.holdAudio(pods, false);
         for (const pods of this._pods.values())
             pods.destroy();
         this._pods.clear();
@@ -2103,6 +2139,45 @@ export class AirPods {
     }
 
     /** Start the sound to the AirPods again, see RESTART_SCRIPT. */
+    /** on: hold back the sound to the AirPods (HOLD_SCRIPT), or let it go. */
+    holdAudio(pods, on) {
+        const address = pods.address.replace(/:/g, '_');
+        this._held ??= new Set();
+        if (!address || on === this._held.has(address))
+            return;
+        if (on)
+            this._held.add(address);
+        else
+            this._held.delete(address);
+        log(`${on ? 'holding back' : 'letting go'} the sound to ${pods.name}`);
+        // One at a time, in order: a release that ran before its hold
+        // would leave the sound held.
+        this._holdQueue ??= [];
+        this._holdQueue.push([address, on ? 'hold' : 'release']);
+        if (this._holdQueue.length === 1)
+            this._nextHold();
+    }
+
+    _nextHold() {
+        const job = this._holdQueue?.[0];
+        if (!job)
+            return;
+        const done = () => {
+            this._holdQueue.shift();
+            this._nextHold();
+        };
+        try {
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+            });
+            launcher.setenv('LC_ALL', 'C', true);
+            launcher.spawnv(['sh', '-c', HOLD_SCRIPT, 'kelpshell-airpods', ...job]).wait_async(null, done);
+        } catch (e) {
+            console.warn(`kelpshell: AirPods audio: ${e.message}`);
+            done();
+        }
+    }
+
     restartAudio(pods, how) {
         // A second one may start once the first is done: the time after it
         // in which the sound is still taken for stopped by it is no reason
