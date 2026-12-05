@@ -5677,6 +5677,10 @@ class VolumeRow {
             return;
         stream.volume = volume;
         stream.push_volume();
+        // For finding the delay of a Bluetooth output: when each level is
+        // sent (lib/airpods.js logs when the AirPods report it).
+        if ((stream.name ?? '').startsWith('bluez_'))
+            console.log(`kelpshell: volume: sent ${Math.round(value * 100)}% at ${GLib.get_monotonic_time() / 1000 | 0} ms`);
         if (stream.is_muted && volume > 0)
             stream.change_is_muted(false);
     }
