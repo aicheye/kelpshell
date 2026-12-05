@@ -246,10 +246,17 @@ const ADVERT_TYPE = 0x07;
 const ADVERT_IN_EAR = 0x02 | 0x08;
 const ADVERT_BOTH_IN_CASE = 0x04;
 const ADVERT_PRIMARY_LEFT = 0x20;
-const ADVERT_LID_OPEN = 0x08;
+// Set while the lid is closed (AirPods Pro 3, 4/12/2026). The low bits
+// count the openings.
+const ADVERT_LID_CLOSED = 0x08;
 // What the AirPods do with their current host (byte 10).
 const HOST_STATE_NONE = 0x00;
 const HOST_STATE_IDLE = 0x04;
+// The low bits of the host state; the high ones vary (0x44 seen for idle).
+const HOST_STATE_MASK = 0x0f;
+// The laptop counts as in use with input this recent: a Mac in use takes
+// AirPods whose case opens even while an iPhone has them idle.
+const IN_USE_MS = 60000;
 // Advertisements weaker than this are not of AirPods near this computer.
 const ADVERT_RSSI = -80;
 // Without their IRK, AirPods of the same model this close are taken for
@@ -285,6 +292,36 @@ for i in $inputs; do pactl move-sink-input "$i" "$sink"; done
 sleep 0.5
 pactl unload-module "$module"
 `;
+
+// How many times closeStreams() waits for a read or a write to end.
+const CLOSE_TRIES = 50;
+
+function log(message) {
+    console.log(`kelpshell: AirPods: ${message}`);
+}
+
+/**
+ * Close the streams of a channel whose operations were cancelled. A stream
+ * with a read or a write still pending refuses to close, and the cancelled
+ * operation only ends when its callback has run, so this waits for that.
+ */
+function closeStreams(input, output, tries = CLOSE_TRIES) {
+    if ((input.has_pending() || output.has_pending()) && tries > 0) {
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            closeStreams(input, output, tries - 1);
+            return GLib.SOURCE_REMOVE;
+        });
+        return;
+    }
+    // The output first: the input owns the socket.
+    for (const stream of [output, input]) {
+        try {
+            stream.close(null);
+        } catch (e) {
+            console.warn(`kelpshell: AirPods channel: ${e.message}`);
+        }
+    }
+}
 
 function bytesOf(list) {
     return new GLib.Bytes(Uint8Array.from(list));
@@ -343,7 +380,7 @@ function parseAdvert(data) {
             inEar: (status & ADVERT_IN_EAR) !== 0,
             bothInCase: (status & ADVERT_BOTH_IN_CASE) !== 0,
             primaryLeft: (status & ADVERT_PRIMARY_LEFT) !== 0,
-            lidOpen: (entry[8] & ADVERT_LID_OPEN) !== 0,
+            lidOpen: (entry[8] & ADVERT_LID_CLOSED) === 0,
             color: entry[9],
             hostState: entry[10],
         };
@@ -435,6 +472,7 @@ class Handoff {
                 this._after('keep', HANDOFF_KEEP_MS, () => {
                     if (this._paused)
                         return;
+                    log('another device kept the AirPods: pausing here');
                     this._paused = true;
                     this._cb.pause();
                     this._cb.kept(wasHere);
@@ -449,6 +487,7 @@ class Handoff {
                 GLib.get_monotonic_time() - this._takenAt < HANDOFF_RESUME_WINDOW_MS * 1000)) {
                 // Borrowed, unless the other device takes them again at once.
                 this._after('resume', HANDOFF_SETTLE_MS, () => {
+                    log('another device only borrowed the AirPods: playing again here');
                     this._paused = false;
                     this._cb.resume();
                     this._restartIn(HANDOFF_PLAY_DELAY_MS);
@@ -545,6 +584,7 @@ class Tipi {
             return;
         }
         this._relinked = true;
+        log('alone with this computer: connecting again so another device can join');
         this._cb.relink();
     }
 
@@ -598,6 +638,7 @@ class Tipi {
         const list = [...HEADER, OP_PRIORITY_LIST, 0x00, addresses.length];
         for (const address of addresses)
             list.push(...address.split(':').map(x => parseInt(x, 16)).reverse());
+        log(`keeping this computer with ${this._partner}, ${mineFirst ? 'this computer' : 'it'} first`);
         this._cb.send(list);
         this._listedWith = this._partner;
         this._listedFirst = mineFirst;
@@ -623,6 +664,7 @@ class Tipi {
     playbackStarted() {
         if (!this._known || !this._other || (this._myFlags & HOST_PLAYS))
             return;
+        log('playback started here: claiming the AirPods');
         this._cb.send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
     }
 
@@ -866,6 +908,7 @@ class Pods {
         this._input = new GioUnix.InputStream({fd, close_fd: true});
         this._output = new GioUnix.OutputStream({fd, close_fd: false});
         this.open = true;
+        log(`${this.name}: channel open`);
         this._send(HANDSHAKE);
         this._send(FEATURES);
         this._send(NOTIFICATIONS);
@@ -892,9 +935,9 @@ class Pods {
         this._keysId = 0;
         if (!this._input)
             return;
+        log(`${this.name}: channel closed${left ? ' by the AirPods' : ''}`);
         this._cancellable.cancel();
-        this._output.close(null);
-        this._input.close(null);
+        closeStreams(this._input, this._output);
         this._input = this._output = this._cancellable = null;
         this._queue = [];
         this._writing = false;
@@ -1069,6 +1112,8 @@ class Pods {
             const address = addressOf(b.slice(6, 12).reverse());
             source = address === this._manager.adapterAddress ? 'computer' : 'other';
         }
+        if (source !== this.source)
+            log(`${this.name}: playing from ${source}${type === 0x01 ? ' (call)' : ''}`);
         this.source = source;
         if (!this._manager.switching)
             return;
@@ -1085,6 +1130,8 @@ class Pods {
             const at = 9 + i * 8;
             hosts.push({address: addressOf(b.slice(at, at + 6)), status: b[at + 6], flags: b[at + 7]});
         }
+        log(`${this.name}: hosts ${hosts.map(h =>
+            `${h.address} status ${h.status} flags ${h.flags}`).join(', ') || 'none'}`);
         if (this._manager.switching)
             this._tipi.hostsChanged(hosts, this._manager.adapterAddress);
     }
@@ -1122,6 +1169,7 @@ class Pods {
             this.connect();
             return;
         }
+        log(`${this.name}: moving them here`);
         this._send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
         this._handoff.useHere();
     }
@@ -1584,9 +1632,14 @@ export class AirPods {
             if (!mine)
                 continue;
             const change = pods.advertised(advert, keys);
+            if (change || this.values.logAdverts) {
+                log(`${pods.name}: advert ${hex(advert.entry.slice(0, 11))} rssi ${rssi}` +
+                    `${keys?.irk ? '' : ' (no keys)'}${change ? `: ${change}` : ''}`);
+            }
+            // Connecting first: the card says whether they connect.
+            this._maybeConnect(pods, change === 'opened' ? 'lid' : 'advert');
             if (change)
                 this._emit(change, pods);
-            this._maybeConnect(pods, change === 'opened' ? 'lid' : 'advert');
             return;
         }
     }
@@ -1600,13 +1653,19 @@ export class AirPods {
         const a = pods.freshAdvert;
         if (!a || pods.connected || pods.sinceConnect < ADVERT_CONNECT_MS)
             return;
-        const free = a.hostState === HOST_STATE_NONE;
+        const state = a.hostState & HOST_STATE_MASK;
+        const free = state === HOST_STATE_NONE;
+        const idle = state === HOST_STATE_IDLE;
         const worn = a.inEar && !a.bothInCase;
-        if (free && (trigger === 'lid' || worn))
+        const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
+        if ((free || (idle && inUse)) && (trigger === 'lid' || worn)) {
+            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
             pods.connect();
         // Idle with another device: only for playback started here.
-        else if (trigger === 'playback' && a.inEar && (free || a.hostState === HOST_STATE_IDLE))
+        } else if (trigger === 'playback' && a.inEar && (free || idle)) {
+            log(`${pods.name}: worn and idle, playback started here: connecting`);
             pods.connect();
+        }
     }
 
     // From Pods
@@ -1777,6 +1836,7 @@ export class AirPods {
             return;
         }
         this._restarting = true;
+        log(`restarting the sound to ${pods.name} (${how})`);
         proc.wait_async(null, () => (this._restarting = false));
     }
 

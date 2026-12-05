@@ -5489,6 +5489,8 @@ const AIRPODS_PICTURE_POPUP = 96;
 const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
+// ms: AirPods connected this recently are taken for connecting.
+const AIRPODS_CONNECTING_MS = 2000;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5694,9 +5696,9 @@ class AirPodsPopup {
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
         this._show(pods, battery);
-        // Free, they connect by themselves (lib/airpods.js); with another
-        // device, a click takes them.
-        if (advert.hostState === 0x00)
+        // Free, or idle with another device while this computer is in use,
+        // they connect by themselves (lib/airpods.js); else a click takes them.
+        if (pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS)
             this._setStatus('Connecting…');
         else
             this._setStatus('', true);
