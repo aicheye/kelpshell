@@ -1100,10 +1100,6 @@
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.kelp-airpods-slider {
-  margin: 4px 12px 8px 12px;
-}
-
 /* ---------- parts of menus and popups (lib/ui.js) ---------- */
 .kelp-row {
   border-radius: 7px;
@@ -1157,12 +1153,6 @@
 .kelp-row-empty {
   padding: 8px 12px;
   color: rgba(255, 255, 255, 0.62);
-}
-
-/* A slider under a row, as the level of Adaptive under its mode: it starts
-   under the titles. */
-.kelp-row-slider {
-  margin: 2px 12px 6px 36px;
 }
 
 /* ---------- panels: Control Center (lib/control.js) ---------- */

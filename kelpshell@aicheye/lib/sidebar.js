@@ -4483,16 +4483,15 @@ class OutputMenu extends SideMenu {
 
     /**
      * Under the AirPods, as in the sound menu of macOS: their listening
-     * modes, each with its glyph and the one in use checked, the level of
-     * Adaptive under it while it is in use, Conversation Awareness, and a
-     * row for the rest of their settings. A choice leaves the menu open.
+     * modes, each with its glyph and the one in use checked, Conversation
+     * Awareness, and a row for the rest of their settings. A choice leaves
+     * the menu open.
      */
     /**
      * The settings of AirPods in a group of their own under their row, as
      * the Sound menu of macOS has them once their row is opened: the
      * listening modes, each with its glyph in a circle that is filled for
-     * the one in use, the level of Adaptive under it while it is in use,
-     * Conversation Awareness, and a row for the rest of their settings. A
+     * the one in use, Conversation Awareness, and a row for the rest of their settings. A
      * choice leaves the menu open.
      */
     _addAirPods(pods, menu, key) {
@@ -4514,8 +4513,6 @@ class OutputMenu extends SideMenu {
                     icon: airpodsModeIcon(mode), title: AIRPODS_MODES[mode].name,
                     checked: mode === pods.mode, round: true,
                 }), () => pods.setMode(mode), group);
-                if (mode === MODE.ADAPTIVE && mode === pods.mode && pods.settings.has(CONTROL.adaptiveLevel))
-                    group.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
             }
         }
         if (pods.settings.has(CONTROL.awareness)) {
@@ -5407,35 +5404,6 @@ const AIRPODS_OPENED_MS = 60000;
  * sound menu of macOS. A value is sent once the slider has rested for a
  * moment.
  */
-function airpodsLevelSlider(pods, styleClass) {
-    const slider = new Slider(pods.settings.get(CONTROL.adaptiveLevel) / 100);
-    slider.add_style_class_name(`kelp-airpods-slider ${styleClass}`);
-    // Whether it is dragged now.
-    slider.held = false;
-    slider.connect('drag-begin', () => (slider.held = true));
-    slider.connect('drag-end', () => (slider.held = false));
-    let id = 0;
-    const send = () => {
-        id = 0;
-        pods.setControl(CONTROL.adaptiveLevel, Math.round(slider.value * 100));
-        return GLib.SOURCE_REMOVE;
-    };
-    slider.connect('notify::value', () => {
-        if (id)
-            GLib.source_remove(id);
-        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, send);
-    });
-    // The menu fills again once the slider is let go, which destroys it
-    // before the wait is over: the last level is sent then, not dropped.
-    slider.connect('destroy', () => {
-        if (!id)
-            return;
-        GLib.source_remove(id);
-        send();
-    });
-    return slider;
-}
-
 function airpodsModeIcon(mode) {
     return airpodsSymbol(`kelp-airpods-${AIRPODS_MODES[mode].icon}-symbolic`);
 }
@@ -6037,11 +6005,6 @@ class AirPodsMenu extends SideMenu {
                         pods.setControl(CONTROL.holdModes, now);
                 });
             }
-        }
-
-        if (pods.settings.has(CONTROL.adaptiveLevel) && pods.modes.includes(MODE.ADAPTIVE)) {
-            this._caption('Adaptive: less noise to more');
-            this._list.add_child(airpodsLevelSlider(pods, 'kelp-airpods-settings-level'));
         }
 
         this._caption(pods.displayModel);
