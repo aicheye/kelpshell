@@ -864,25 +864,26 @@
 .kelp-airpods-levels {
   spacing: 14px;
 }
-.kelp-airpods-ring-box {
+.kelp-airpods-battery-box {
   spacing: 5px;
 }
-.kelp-airpods-ring {
-  width: 40px;
-  height: 40px;
-  color: #ffffff;
-}
-.kelp-airpods-ring-sign {
-  icon-size: 20px;
+.kelp-airpods-battery-sign {
+  icon-size: 16px;
   color: rgba(255, 255, 255, 0.80);
 }
-.kelp-airpods-ring-letter {
+.kelp-airpods-battery-letter {
   font-size: 12px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.80);
 }
-.kelp-airpods-ring-text {
-  font-size: 11px;
+/* A battery glyph as in macOS's menus: 25 x 12 with its tip. */
+.kelp-airpods-battery {
+  width: 25px;
+  height: 12px;
+  color: #ffffff;
+}
+.kelp-airpods-battery-text {
+  font-size: 12px;
   font-feature-settings: "tnum";
   color: rgba(255, 255, 255, 0.62);
 }
@@ -917,15 +918,17 @@
   color: rgba(255, 255, 255, 0.62);
 }
 .kelp-airpods-popup {
-  padding: 16px 20px 14px 20px;
+  padding: 12px 14px 12px 12px;
   spacing: 12px;
-  border-radius: 14px;
-  min-width: 220px;
+  min-width: 300px;
 }
 .kelp-airpods-popup-picture {
   /* AIRPODS_PICTURE_POPUP, before the picture is read. */
-  width: 120px;
-  height: 120px;
+  width: 64px;
+  height: 64px;
+}
+.kelp-airpods-popup-text {
+  spacing: 6px;
 }
 .kelp-airpods-popup-name {
   font-size: 14px;

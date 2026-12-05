@@ -1447,6 +1447,11 @@ export class AirPods {
     }
 
     /** The AirPods whose control channel is open, the one connected last first. */
+    /** Every AirPods paired with this computer. */
+    get all() {
+        return [...this._pods.values()];
+    }
+
     get connected() {
         return [...this._pods.values()].filter(p => p.open).reverse();
     }
