@@ -1752,6 +1752,12 @@ export class AirPods {
         // Not for a while after another device took them from here: they
         // went back and forth.
         const takenLately = GLib.get_monotonic_time() - pods.movedAt < RECLAIM_AFTER_MS * 1000;
+        // Other AirPods are worn here: an opened case only shows the card,
+        // these connect once they are put in. Connecting them broke the
+        // sound to the worn ones.
+        const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
+        if (otherWorn && !worn)
+            return;
         if ((free && (trigger === 'lid' || worn)) ||
             (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
             log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
