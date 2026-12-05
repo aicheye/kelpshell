@@ -15,8 +15,10 @@
   border-radius: $radius-card;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.40);
 }
+/* As wide as Today, where the same notification goes after. */
 .kelp-banner {
-  padding: $card-padding;
+  width: $panel-width;
+  padding: $note-padding;
   border: 1px solid $line;
   border-radius: $radius-card;
   box-shadow: none;
@@ -51,9 +53,12 @@
 }
 
 /* The line over the notification. */
+/* Two columns: the app's icon over the picture, both centred in a column
+   as wide as the picture, and the app's name over the title and the text,
+   so the line over the notification lines up with what it heads. */
 .kelp-banner .message-header {
   padding: 0;
-  spacing: $space-3;
+  spacing: $note-columns;
   color: $text-secondary;
 }
 .kelp-banner .message-header .message-header-content {
@@ -61,14 +66,19 @@
   min-height: 0;
   padding-bottom: 0;
 }
+.kelp-banner .message,
+.kelp-banner .message > StBoxLayout {
+  spacing: $space-4;
+}
 .kelp-note-card {
-  spacing: $space-3;
+  spacing: $space-4;
 }
 .kelp-note-head {
-  spacing: $space-3;
+  spacing: $note-columns;
 }
 .kelp-banner .message-header .message-source-icon,
 .kelp-note-app-icon {
+  width: $note-picture;
   icon-size: $icon-small;
   color: $text-secondary;
 }
@@ -109,10 +119,10 @@
 .kelp-banner .message-box:first-child {
   margin-top: 0;
   padding: 0;
-  spacing: $space-4;
+  spacing: $note-columns;
 }
 .kelp-note-box {
-  spacing: $space-4;
+  spacing: $note-columns;
 }
 .kelp-banner .message-box .message-icon,
 .kelp-note-picture {
@@ -131,11 +141,11 @@
   color: $icon;
 }
 .kelp-note-picture-themed {
-  padding: $space-4;
+  padding: ($note-picture - $icon-body) * 0.5;
 }
 .kelp-banner .message-box .message-content,
 .kelp-note-text {
-  spacing: 0;
+  spacing: $space-1;
 }
 .kelp-banner .message-box .message-content .message-title,
 .kelp-note-title {
@@ -147,4 +157,9 @@
 .kelp-note-body {
   font-size: $text-small;
   color: $text-secondary;
+}
+
+/* Between the cards of Today: they are cards, not rows. */
+.kelp-notes {
+  spacing: $space-4;
 }

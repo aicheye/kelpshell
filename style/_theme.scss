@@ -143,5 +143,6 @@ $tile-padding: $space-4;
 
 // A notification, in a banner and in Today (style/_notification-banners.scss):
 // the room inside its card and the size of its picture.
-$note-padding: $row-padding-x;   // its text starts where the heads and the rows start theirs
-$note-picture: $icon-huge;
+$note-padding: $space-5;     // around a notification, in a banner and in Today
+$note-picture: $row-height;  // the picture, and the column of the app's icon over it
+$note-columns: $space-5;     // between that column and the text
