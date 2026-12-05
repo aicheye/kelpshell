@@ -37,7 +37,10 @@ const SETTLE_MS = 600;
 const POWER_ON = 0;
 const POWER_OFF = 3;
 
-/** The power menu of quick settings: the item with Suspend, Restart, ... */
+/**
+ * The power menu of the shell's quick settings: the item with Suspend,
+ * Restart, ... Control Center (lib/control.js) shows its rows as a page.
+ */
 function findPowerMenu(actor) {
     if (actor._systemActions && actor.menu?.addMenuItem)
         return actor.menu;

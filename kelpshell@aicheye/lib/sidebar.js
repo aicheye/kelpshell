@@ -27,7 +27,8 @@ import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
-import {ControlCenter} from './control.js';
+import {ControlCenter, Focus} from './control.js';
+import {Today} from './today.js';
 import {SideMenu} from './menu.js';
 import {menuHeading, menuRow, menuSeparator} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
@@ -1119,7 +1120,7 @@ class ClockCard {
             child: box,
             can_focus: true,
         });
-        surface.connect('clicked', () => sidebar.tweaks.toggleDateMenu(this.actor));
+        surface.connect('clicked', () => sidebar.toggleToday(this.actor));
         this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
 
         this._settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
@@ -3081,7 +3082,7 @@ class NotificationsCard {
             if (button === 2)
                 this._clear();
             else
-                sidebar.tweaks.toggleDateMenu(this.actor);
+                sidebar.toggleToday(this.actor);
         });
 
         this._list = new St.BoxLayout({orientation: VERTICAL, style_class: 'kelp-notif-list', x_expand: true});
@@ -6071,6 +6072,8 @@ export class Sidebar {
         global.display.connectObject(
             'in-fullscreen-changed', () => this._syncFullscreen(true), this);
 
+        // Do Not Disturb with an end, for both panels.
+        this.focus = new Focus();
         this._clock = new ClockCard(this);
         this._minimap = new Minimap(this);
         this._media = new MediaCard(this);
@@ -6079,6 +6082,9 @@ export class Sidebar {
         this._system = new SystemCard(this);
         this._privacy = new PrivacyCard(this);
         this._controls = new ControlsCard(this, state?.background);
+        // The calendar, the clocks and the notifications, in place of the
+        // shell's calendar popup.
+        this._today = new Today(this);
         // AirPods have no card: their case opening nearby, and their
         // connecting, show one next to the sidebar for a moment.
         this._airpodsPopup = new AirPodsPopup(this);
@@ -6207,8 +6213,10 @@ export class Sidebar {
             this.airpods.disconnect(id);
         this._airpodsIds = [];
         this._airpodsPopup.destroy();
+        this._today.destroy();
         for (const card of this._cards)
             card.destroy();
+        this.focus.destroy();
         Main.layoutManager.removeChrome(this.actor);
         this.tiling.animator?.remove(this._widthItem);
         if (this._widening)
@@ -6701,14 +6709,7 @@ export class Sidebar {
         this.reposition(true);
     }
 
-    /**
-     * The cards the calendar and the quick settings popups open next to,
-     * as the clicks on them give them to lib/tweaks.js. For lib/warm.js.
-     */
-    get calendarSource() {
-        return this._clock?.actor ?? null;
-    }
-
+    /** The controls card, which the AirPods popup is level with. */
     get quickSettingsSource() {
         return this._controls?.actor ?? null;
     }
@@ -6724,6 +6725,15 @@ export class Sidebar {
 
     toggleControlCenter() {
         this._controls?.toggleControlCenter();
+    }
+
+    /** Open or close Today, level with anchor, or the clock card. */
+    toggleToday(anchor = null) {
+        this._today?.toggle(anchor ?? this._clock?.actor);
+    }
+
+    rehearseToday() {
+        return this._today?.rehearse(this._clock?.actor) ?? null;
     }
 
     rehearseControlCenter() {

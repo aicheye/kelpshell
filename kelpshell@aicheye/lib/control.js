@@ -216,6 +216,44 @@ export class Focus {
         return choices;
     }
 
+    /**
+     * The tile of Focus in a panel (lib/menu.js): it turns Focus on or off,
+     * and its › opens the page of its ends.
+     */
+    tile(menu) {
+        const t = tile({more: true});
+        t.sync({
+            gicon: themed('weather-clear-night-symbolic'),
+            title: 'Focus',
+            detail: this.describe(),
+            checked: this.on,
+        });
+        menu._rows.push(menu._row({actor: t.main, run: () => this.set(!this.on)}));
+        menu._rows.push(menu._row({actor: t.more, run: () => menu.push(this.page())}));
+        return t.actor;
+    }
+
+    /** The page of the ends: one closes the page, Focus on until then. */
+    page() {
+        return {
+            title: 'Focus',
+            fill: menu => {
+                const open = this.on && this.until <= 0;
+                menu._add(menuRow({icon: null, title: 'Off', checked: !this.on}), () => this.set(false));
+                for (const [title, end] of this.choices()) {
+                    menu._add(menuRow({icon: null, title, checked: end === FOCUS_OPEN && open}), () => {
+                        this.set(true, end);
+                        menu.pop();
+                    });
+                }
+                if (this.on && this.until > 0) {
+                    menu._list.add_child(menuSeparator());
+                    menu._list.add_child(new St.Label({text: this.describe(), style_class: 'kelp-row-empty'}));
+                }
+            },
+        };
+    }
+
     _store(until) {
         global.set_persistent_state(FOCUS_STATE, until ? new GLib.Variant('x', until) : null);
     }
@@ -312,7 +350,7 @@ export class ControlCenter extends SideMenu {
         this._qs = Main.panel.statusArea.quickSettings ?? null;
         this._actions = SystemActions.getDefault();
         this._control = Volume.getMixerControl();
-        this._focus = new Focus();
+        this._focus = sidebar.focus;
         this._awake = new KeepAwake();
         // What _fill() connected to, given back when it fills again or the
         // panel closes: [object, ...].
@@ -330,7 +368,6 @@ export class ControlCenter extends SideMenu {
         if (this._later)
             GLib.source_remove(this._later);
         this._later = 0;
-        this._focus.destroy();
         this._awake.destroy();
         super.destroy();
     }
@@ -395,7 +432,7 @@ export class ControlCenter extends SideMenu {
         const tiles = grid(2);
         for (const toggle of big)
             tiles.add(this._toggleTile(toggle));
-        tiles.add(this._focusTile());
+        tiles.add(this._focus.tile(this));
         const group = panelGroup();
         group.add_child(tiles.actor);
         this._list.add_child(group);
@@ -447,43 +484,6 @@ export class ControlCenter extends SideMenu {
             ['notify::visible', () => this._soon()]);
         this._rows.push(this._row({actor: t.actor, run: () => toggle.emit('clicked', 1)}));
         return t.actor;
-    }
-
-    _focusTile() {
-        const t = tile({more: true});
-        const focus = this._focus;
-        t.sync({
-            gicon: themed('weather-clear-night-symbolic'),
-            title: 'Focus',
-            detail: focus.describe(),
-            checked: focus.on,
-        });
-        this._rows.push(this._row({actor: t.main, run: () => focus.set(!focus.on)}));
-        this._rows.push(this._row({actor: t.more, run: () => this.push(this._focusPage())}));
-        return t.actor;
-    }
-
-    _focusPage() {
-        const focus = this._focus;
-        return {
-            title: 'Focus',
-            fill: menu => {
-                const until = focus.on ? focus.until : 0;
-                menu._add(menuRow({icon: null, title: 'Off', checked: !focus.on}), () => focus.set(false));
-                for (const [title, end] of focus.choices()) {
-                    // The end chosen is checked; a timed one only while it runs.
-                    const checked = focus.on && (end === FOCUS_OPEN ? until <= 0 : false);
-                    menu._add(menuRow({icon: null, title, checked}), () => {
-                        focus.set(true, end);
-                        menu.pop();
-                    });
-                }
-                if (focus.on && focus.until > 0) {
-                    menu._list.add_child(menuSeparator());
-                    menu._list.add_child(new St.Label({text: focus.describe(), style_class: 'kelp-row-empty'}));
-                }
-            },
-        };
     }
 
     _awakeToggle() {

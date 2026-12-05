@@ -12,9 +12,9 @@
 // launcher.
 //
 // Here the box of every prompt moves into a wrapper that draws the card
-// material and the shadow under it, as lib/tweaks.js does for the calendar
-// and quick settings popups (see ShadowBin in lib/backdrop.js for why the
-// box does not draw them itself). The box gets the style class
+// material and the shadow under it, as lib/stock.js does for the window
+// menu (see ShadowBin in lib/backdrop.js for why the box does not draw them
+// itself). The box gets the style class
 // "kelp-dialog", and the stylesheet gives the buttons, the text fields and
 // the rows in it the look of the launcher. The dim under a prompt is the
 // flat one of the shortcut sheet.
