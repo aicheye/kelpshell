@@ -5582,18 +5582,18 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
-// The turning pictures of dev/airpods-turntables.sh: a sheet of this many
-// pictures, this many a row, each turned 2 degrees from the one before.
-const AIRPODS_TURN_FRAMES = 180;
-const AIRPODS_TURN_COLUMNS = 12;
-// ms: one turn, so 20 pictures a second.
-const AIRPODS_TURN_MS = 9000;
+// The arrival of the AirPods from dev/airpods-turntables.sh, as the iOS
+// card plays it: a sheet of this many pictures, this many a row, played
+// once at 60 a second.
+const AIRPODS_TURN_FRAMES = 100;
+const AIRPODS_TURN_COLUMNS = 10;
+const AIRPODS_TURN_FPS = 60;
 
 /**
- * The AirPods turning, size logical px square, from the sheet
+ * The arrival of the AirPods, size logical px square, from the sheet
  * dev/airpods-turntables.sh rendered next to their picture, or null when
- * there is none. It turns while it is on the screen. Returns {actor,
- * destroy}.
+ * there is none. play() starts it from the first picture; it then holds the
+ * last. Returns {actor, play, destroy}.
  */
 function airpodsTurn(pods, size) {
     const still = pods.picture;
@@ -5609,24 +5609,26 @@ function airpodsTurn(pods, size) {
         width: AIRPODS_TURN_COLUMNS * px, height: rows * px,
     });
     actor.add_child(sheet);
+    const last = AIRPODS_TURN_FRAMES - 1;
     const show = i => sheet.set_translation(
         -(i % AIRPODS_TURN_COLUMNS) * px, -Math.floor(i / AIRPODS_TURN_COLUMNS) * px, 0);
-    show(0);
-    const timeline = new Clutter.Timeline({actor, duration: AIRPODS_TURN_MS, repeat_count: -1});
-    let shown = 0;
-    timeline.connect('new-frame', tl => {
-        const i = Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES) % AIRPODS_TURN_FRAMES;
-        if (i !== shown)
-            show(shown = i);
+    show(last);
+    const timeline = new Clutter.Timeline({
+        actor, duration: Math.round(AIRPODS_TURN_FRAMES * 1000 / AIRPODS_TURN_FPS),
     });
-    actor.connect('notify::mapped', () => {
-        if (actor.mapped && St.Settings.get().enable_animations)
-            timeline.start();
-        else
-            timeline.pause();
-    });
+    timeline.connect('new-frame', tl => show(Math.min(last, Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES))));
+    timeline.connect('completed', () => show(last));
     return {
         actor,
+        play: () => {
+            timeline.stop();
+            if (!St.Settings.get().enable_animations) {
+                show(last);
+                return;
+            }
+            show(0);
+            timeline.start();
+        },
         destroy: () => {
             timeline.stop();
             actor.destroy();
@@ -5841,8 +5843,8 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
-        // The turning pictures, by AirPods, made as AirPods are known so
-        // that their sheet is read before the card first comes.
+        // The arrivals, by AirPods, made as AirPods are known so that their
+        // sheet is read before the card first comes.
         this._turns = new Map();
         this._airpods = sidebar.airpods;
         this._airpodsId = this._airpods?.connect('changed', () => this._makeTurns()) ?? 0;
@@ -5864,7 +5866,7 @@ class AirPodsPopup {
             this._turnOf(pods);
     }
 
-    /** The turning picture of pods, made once its sheet is there; or null. */
+    /** The arrival of pods, made once its sheet is there; or null. */
     _turnOf(pods) {
         let turn = this._turns.get(pods);
         if (turn === undefined) {
@@ -5875,11 +5877,12 @@ class AirPodsPopup {
         return turn ?? null;
     }
 
-    /** The picture of pods: turning where it can, else still. */
+    /** The picture of pods: its arrival where it can, else still. */
     _pictureOf(pods) {
         const turn = this._turnOf(pods);
         if (turn) {
             turn.actor.get_parent()?.remove_child(turn.actor);
+            turn.play();
             return turn.actor;
         }
         return airpodsPicture(pods, AIRPODS_PICTURE_POPUP);

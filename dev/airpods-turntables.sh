@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Render turning pictures of the AirPods for the AirPods card, from the AR
-# models on Apple's product pages:
+# Render the arrival of the AirPods for the AirPods card, as the iOS card
+# plays it, from the AR models on Apple's product pages:
 #
 #   dev/airpods-turntables.sh [NAME...]
 #
@@ -9,14 +9,15 @@
 # airpods-max-2024-midnight, ...); without one, all of them. They are
 # Apple's models, so neither they nor the pictures are in this repository:
 # the pictures go to ~/.local/share/kelpshell/airpods/NAME-turn.png, one
-# sheet of FRAMES pictures of SIZE px, COLUMNS a row, each turned 360/FRAMES
-# degrees from the one before. The card shows the still picture where no
+# sheet of FRAMES pictures of SIZE px, COLUMNS a row, played at 60 a second
+# (AirPods Pro: the closed case turns in, the lid opens, the buds rise;
+# AirPods Max: they turn in). The card shows the still picture where no
 # sheet is. Needs Blender from Flathub (org.blender.Blender) and
 # ImageMagick; dev/airpods-turntable.py does the rendering.
 set -euo pipefail
 
-FRAMES=180     # also AIRPODS_TURN_FRAMES in lib/sidebar.js
-COLUMNS=12     # also AIRPODS_TURN_COLUMNS
+FRAMES=100     # also AIRPODS_TURN_FRAMES in lib/sidebar.js
+COLUMNS=10     # also AIRPODS_TURN_COLUMNS
 SIZE=128       # 64 logical px at a display scale of 2
 
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/kelpshell/airpods"
@@ -44,10 +45,13 @@ for name in "${names[@]}"; do
     [ -n "$url" ] || { echo "no model for $name" >&2; exit 1; }
     model="$WORK/models/$name.usdz"
     [ -s "$model" ] || curl -sfL -A "Mozilla/5.0" -o "$model" "$url"
-    frames="$WORK/frames/$name"
-    mkdir -p "$frames"
+    # A new folder each time, so no pictures of an earlier render are left in it.
+    mkdir -p "$WORK/frames"
+    frames="$(mktemp -d "$WORK/frames/$name.XXXXXX")"
+    kind=pro
+    [[ $name == airpods-max-* ]] && kind=max
     flatpak run --user --filesystem="$WORK" org.blender.Blender -b \
-        --python "$WORK/scripts/airpods-turntable.py" -- "$model" "$frames" "$SIZE" "$FRAMES" \
+        --python "$WORK/scripts/airpods-turntable.py" -- "$model" "$frames" "$SIZE" "$FRAMES" "$kind" \
         >"$WORK/$name.log" 2>&1
     montage "$frames"/*.png -tile "${COLUMNS}x" -geometry "${SIZE}x${SIZE}+0+0" \
         -background none "$DIR/$name-turn.png"
