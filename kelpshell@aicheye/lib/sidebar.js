@@ -5709,12 +5709,12 @@ class AirPodsLevels {
 }
 
 // The card of the AirPods next to the sidebar, as iOS shows one when their
-// case opens: their picture, their name and the battery of each part,
-// whose bars fill as it comes in. It comes when the case of the AirPods
-// opens nearby (from their advertisement), says "Connecting" while they
-// connect, or offers to connect them when another device uses them, and
-// shows their battery once connected for a few seconds. It goes when the
-// lid closes.
+// case opens: their picture, their name and the battery of each part, whose
+// rings fill as it comes in. It comes when the case of the AirPods opens
+// nearby (from their advertisement), and when they connect. AirPods that
+// connect by themselves get no words on it, as on iOS; AirPods another
+// device uses get a Connect button. It goes after a few seconds, or when
+// the lid closes.
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -5727,33 +5727,22 @@ class AirPodsPopup {
         this._picture.set_pivot_point(0.5, 0.5);
         this._name = label('', 'kelp-airpods-popup-name', {x_align: Clutter.ActorAlign.CENTER});
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
-        this._status = label('', 'kelp-airpods-popup-status', {
-            x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, opacity: 0,
-        });
+        // Whether it is there is set as the card comes, so the card keeps
+        // its height: clicked, it fades and keeps its place.
         this._button = new St.Button({
             style_class: 'kelp-airpods-popup-button',
             label: 'Connect',
             x_align: Clutter.ActorAlign.CENTER,
-            y_align: Clutter.ActorAlign.CENTER,
             can_focus: true,
-            opacity: 0,
-            reactive: false,
         });
         this._button.connect('clicked', () => {
             this._pods?.claim();
-            this._setStatus('Connecting…');
+            this._fadeButton();
         });
-        // The button and the line of text are on one place, as high as the
-        // button, and fade into each other: the card keeps its height.
-        this._action = new St.Widget({
-            layout_manager: new Clutter.BinLayout(), style_class: 'kelp-airpods-popup-action',
-        });
-        this._action.add_child(this._status);
-        this._action.add_child(this._button);
         const surface = new St.BoxLayout({
             style_class: 'kelp-card kelp-airpods-popup', orientation: VERTICAL,
         });
-        for (const child of [this._picture, this._name, this._levels.actor, this._action])
+        for (const child of [this._picture, this._name, this._levels.actor, this._button])
             surface.add_child(child);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
             reactive: true, visible: false, opacity: 0,
@@ -5776,32 +5765,13 @@ class AirPodsPopup {
         return this._sidebar.config.values.airpods.popup;
     }
 
-    _setStatus(text, button = false) {
-        const animate = St.Settings.get().enable_animations && this.actor.visible;
-        const fade = (actor, shown) => {
-            actor.remove_transition('opacity');
-            if (animate)
-                actor.ease({opacity: shown ? 255 : 0, duration: AIRPODS_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-            else
-                actor.opacity = shown ? 255 : 0;
-        };
-        this._button.reactive = button;
-        fade(this._button, button);
-        if (button) {
-            fade(this._status, false);
-        } else if (text !== this._status.text && this._status.opacity > 0 && animate) {
-            // The old text goes, then the new one comes.
-            this._status.ease({
-                opacity: 0, duration: AIRPODS_FADE_MS / 2, mode: Clutter.AnimationMode.EASE_IN_QUAD,
-                onComplete: () => {
-                    this._status.text = text;
-                    fade(this._status, true);
-                },
-            });
-        } else {
-            this._status.text = text;
-            fade(this._status, !!text);
-        }
+    _fadeButton() {
+        this._button.reactive = false;
+        this._button.remove_transition('opacity');
+        if (St.Settings.get().enable_animations)
+            this._button.ease({opacity: 0, duration: AIRPODS_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        else
+            this._button.opacity = 0;
     }
 
     /** ms: hide after this long, 0 for not. */
@@ -5818,12 +5788,18 @@ class AirPodsPopup {
         });
     }
 
-    _show(pods, battery) {
+    /** button: a card that comes now has the Connect button. */
+    _show(pods, battery, button = false) {
         const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
             this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
             this._name.text = pods.name;
+            this._button.remove_transition('opacity');
+            this._button.visible = this._button.reactive = button;
+            this._button.opacity = 255;
+        } else if (!button && this._button.reactive) {
+            this._fadeButton();
         }
         this._levels.set(battery, pods.kind, fresh);
         this._place();
@@ -5852,14 +5828,11 @@ class AirPodsPopup {
         if (!this._enabled || !advert || pods.open)
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
-        this._show(pods, battery);
         // Free, or idle with another device while this computer is in use,
         // they connect by themselves (lib/airpods.js); else a click takes them.
-        if (pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS)
-            this._setStatus('Connecting…');
-        else
-            this._setStatus('', true);
-        this._hideAfter(AIRPODS_NEARBY_MS);
+        const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
+        this._show(pods, battery, !connecting);
+        this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
 
     closed(pods) {
@@ -5872,7 +5845,6 @@ class AirPodsPopup {
         if (!this._enabled)
             return;
         this._show(pods, pods.battery);
-        this._setStatus('Connected');
         this._hideAfter(AIRPODS_POPUP_MS);
     }
 

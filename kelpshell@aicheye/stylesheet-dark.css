@@ -927,17 +927,9 @@
   width: 120px;
   height: 120px;
 }
-/* As high as the button, which is in it with the line of text. */
-.kelp-airpods-popup-action {
-  min-height: 32px;
-}
 .kelp-airpods-popup-name {
   font-size: 14px;
   font-weight: 700;
-}
-.kelp-airpods-popup-status {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
 }
 /* As a suggested action of Adwaita: the accent. */
 .kelp-airpods-popup-button {
