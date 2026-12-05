@@ -94,7 +94,7 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 ### Workspace overview
 
-`Super+O` zooms out to every workspace at once, one row each, with the columns of its strip in their order and at their widths, stacked windows still stacked. The row of the current workspace is lit, and an empty workspace is an empty row.
+`Super+O`, or the grid button between the collapse and search buttons at the bottom of the sidebar, zooms out to every workspace at once, one row each, with the columns of its strip in their order and at their widths, stacked windows still stacked. The row of the current workspace is lit, and an empty workspace is an empty row.
 
 - Click a window to focus it, on its workspace and with its column in view. Click elsewhere in a row to go to that workspace.
 - Drag a window between two columns of any row to move it there. The other windows make room while it is held.

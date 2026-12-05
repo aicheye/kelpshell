@@ -4157,11 +4157,13 @@ class ControlsCard {
 
         this._search = iconButton('system-search-symbolic', '', () => sidebar.launcher?.toggle());
         this._collapse = iconButton('sidebar-show-symbolic', '', () => sidebar.toggleCollapsed());
+        this._overview = iconButton('view-grid-symbolic', '', () => sidebar.overview?.toggle());
         this._buttons = new St.BoxLayout({style_class: 'kelp-control-buttons', x_expand: true});
         // The collapse button is at the bottom left of the card: first in
         // the row here, last in the column of the collapsed sidebar, see
-        // setCollapsed().
+        // setCollapsed(). The overview button is between it and search.
         this._buttons.add_child(this._collapse);
+        this._buttons.add_child(this._overview);
         this._buttons.add_child(this._search);
 
         const surface = new St.BoxLayout({
@@ -4457,7 +4459,8 @@ class ControlsCard {
     setCollapsed(collapsed) {
         const orientation = collapsed ? VERTICAL : HORIZONTAL;
         this._buttons.orientation = orientation;
-        this._buttons.set_child_at_index(this._collapse, collapsed ? 1 : 0);
+        this._buttons.set_child_at_index(this._collapse, collapsed ? 2 : 0);
+        this._buttons.set_child_at_index(this._search, collapsed ? 0 : 2);
         this._statusBox.orientation = orientation;
         this._batteryBox.orientation = orientation;
         if (this._indicators)
@@ -6406,6 +6409,7 @@ export class Sidebar {
         this.tweaks = tweaks;
         this.cheatsheet = cheatsheet;
         this.launcher = null;
+        this.overview = null;
     }
 
     /**
