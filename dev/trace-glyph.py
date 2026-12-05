@@ -39,8 +39,15 @@ for name, path in jobs:
     shoulders = max(curves, key=lambda c: bounds([c])[3])
     traced[name] = (curves, bounds([shoulders]), bounds(curves))
 
-# The square, in widths of the shoulders: room for the largest glyph.
-room = max(max(b[3] - b[1], b[2] - b[0]) / (s[2] - s[0]) for _, s, b in traced.values())
+# The square, in widths of the shoulders: room for the largest glyph. It is
+# centred on the shoulders, so its width is twice the farthest any glyph
+# reaches from their middle (the sparkle of Adaptive, right of them).
+def reach(s, b):
+    middle = (s[0] + s[2]) / 2
+    return max(b[3] - b[1], 2 * max(middle - b[0], b[2] - middle)) / (s[2] - s[0])
+
+
+room = max(reach(s, b) for _, s, b in traced.values())
 
 for name, path in jobs:
     faint = path.endswith(':faint')

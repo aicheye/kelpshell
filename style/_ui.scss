@@ -63,6 +63,11 @@
 .kelp-panel-group {
   padding-bottom: $space-3;
 }
+/* The last group is as far from the panel's edge as the padding, so its
+   rows are concentric with the panel's corners. */
+.kelp-panel-group:last-child {
+  padding-bottom: 0;
+}
 .kelp-tile {
   border-radius: $tile-radius;
   background-color: $fill-subtle;
@@ -233,9 +238,16 @@
 .kelp-day-other .kelp-day-number {
   color: $text-tertiary;
 }
+/* Today is filled with the accent colour, as the week strip of the clock
+   card has it, whichever day is chosen. */
+.kelp-day-today,
+.kelp-day-today:hover,
+.kelp-day-today:checked {
+  background-color: -st-accent-color;
+}
 .kelp-day-today .kelp-day-number {
   font-weight: $weight-bold;
-  color: -st-accent-color;
+  color: -st-accent-fg-color;
 }
 .kelp-day-dot {
   width: $space-2;
@@ -245,7 +257,7 @@
   background-color: $text-tertiary;
 }
 .kelp-day-today .kelp-day-dot {
-  background-color: -st-accent-color;
+  background-color: -st-accent-fg-color;
 }
 .kelp-panel-list {
   spacing: $space-1;
@@ -281,4 +293,40 @@
 }
 .kelp-row-more .kelp-row-title {
   color: $text-secondary;
+}
+
+/* The icon of a device or a mode in a circle, filled with the accent
+   colour for the one in use (menuRow({round: true})). */
+.kelp-row-round {
+  width: $row-height - 2 * $row-padding-y + $space-4;
+  height: $row-height - 2 * $row-padding-y + $space-4;
+  border-radius: $radius-pill;
+  background-color: $fill-selected;
+  color: $icon;
+}
+.kelp-row-round:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+.kelp-row-disclosure {
+  padding: $space-2;
+  border-radius: $radius-pill;
+  color: $text-secondary;
+  transition-duration: $motion-fast;
+}
+.kelp-row-disclosure:hover {
+  background-color: $fill-hover;
+}
+/* A group of rows set apart under the row they belong to. Its rows are
+   $space-1 inside it, so their corners are concentric with its own. */
+$row-group-padding: $space-1;
+.kelp-row-group {
+  margin: $space-1 0;
+  padding: $row-group-padding;
+  spacing: $space-1;
+  border-radius: $radius-popup-row;
+  background-color: $fill-subtle;
+}
+.kelp-row-group .kelp-row {
+  border-radius: inset($radius-popup-row, $row-group-padding);
 }
