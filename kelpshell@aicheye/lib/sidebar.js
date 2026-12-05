@@ -6828,18 +6828,23 @@ export class Sidebar {
         this._system.setPolling(!!c.system);
         const gap = c.gap * scaleFactor();
         slot.gap = gap;
-        const need = this._downloads.spreadRoom();
         if (system.visible && slot.share >= 1 && system.has_allocation())
             this._systemHeight = system.get_allocation_box().get_height();
         let crowded = false;
-        if (c.system && need > 0 && this._spacer.has_allocation()) {
+        if (this._downloads.spreadRoom() > 0 && this._spacer.has_allocation()) {
             // From the card over the pile to the pile: the spacer and the
             // spacing on both sides of it, less what the slot has closed
-            // by, while it opens or closes.
-            const room = this._spacer.get_allocation_box().get_height() + 2 * gap -
-                (1 - slot.share) * (this._systemHeight + gap);
-            // One spacing stays clear over the folder.
-            crowded = room < need + gap;
+            // by, while it opens or closes. One spacing stays clear over
+            // the folder.
+            const spacer = this._spacer.get_allocation_box().get_height() + 2 * gap;
+            const closed = (1 - slot.share) * ((this._systemHeight ?? 0) + gap);
+            const room = c.system ? spacer - closed : spacer;
+            // As many files as fit with the system card; with fewer than
+            // the fewest, the card makes way, and the files spread into
+            // the room it leaves.
+            crowded = c.system && !this._downloads.fitSpread(room - gap);
+            if (crowded)
+                this._downloads.fitSpread(room - gap + (this._systemHeight ?? 0) + gap);
         }
         this._crowded = crowded;
         const show = c.system && !crowded;

@@ -90,7 +90,8 @@ const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/b
 const MAX_PICTURE = 40 * 1024 * 1024;   // bytes: a larger picture shows the icon of its type
 
 const KEPT = 10;            // files in the fan, which has the folder after them
-const PILE = 5;             // files in the spread pile
+const PILE = 5;             // files in the spread pile, when the sidebar has room for them
+const PILE_FEWEST = 3;      // files it spreads at least, with less room
 // The sizes of the pile, in px before scaling, with the sidebar expanded and
 // collapsed.
 //   icon:   a file as it is made, the size of the one under the pointer
@@ -259,6 +260,8 @@ class KelpPile extends St.Widget {
         // For each file of the spread pile, from the newest: {x, y, angle}
         // on top of its place and its angle. Drawn again at every spread.
         this._jitter = Array.from({length: PILE}, () => ({x: 0, y: 0, angle: 0}));
+        // Files that spread, from the newest, see setCount().
+        this._count = PILE;
         // The room around the spread files. Without it the pointer leaves
         // the pile between two files, and the pile closes.
         this._reach = new Clutter.Actor({reactive: false});
@@ -424,6 +427,19 @@ class KelpPile extends St.Widget {
         }
     }
 
+    /**
+     * Spread at most count files (the folder after them): the sidebar has
+     * room over the pile for that many. The others stay under the pile.
+     */
+    setCount(count) {
+        if (count === this._count)
+            return;
+        this._count = count;
+        this.queue_relayout();
+        if (this._spread)
+            this._apply(true);
+    }
+
     setSpread(spread) {
         if (spread === this._spread)
             return;
@@ -439,7 +455,9 @@ class KelpPile extends St.Widget {
             this.remove_transition('translation-y');
             this.translation_y = 0;
         }
-        this._apply(true, spread);
+        // Out of the pile the newest first; back in the highest first, so
+        // that each lands on the ones under it.
+        this._apply(true, spread ? 1 : -1);
         // The last file starts after the others and takes FAN_MS.
         const flight = spread && St.Settings.get().enable_animations
             ? FAN_MS + SPREAD_DELAY * Math.max(0, this._buttons.length - 1) : 0;
@@ -483,17 +501,23 @@ class KelpPile extends St.Widget {
      * top of the folder, which is the highest and has its full size under
      * the pointer. 0 without a folder, when the pile does not spread.
      */
-    spreadRoom() {
+    spreadRoom(count = this._count) {
         if (!this._folder)
             return 0;
         const s = scaleFactor();
         const own = (this._layout.rest + 2 * PILE_PAD) * s;
-        return Math.ceil((this._rise() + this._layout.icon / 2) * s - own / 2);
+        return Math.ceil((this._rise(count) + this._layout.icon / 2) * s - own / 2);
+    }
+
+    /** Files of the spread pile, without the folder. */
+    _files(count = this._count) {
+        const files = this._folder ? this._buttons.length - 1 : this._buttons.length;
+        return Math.min(files, count);
     }
 
     /** How far the top of the spread pile is over the pile, in px before scaling. */
-    _rise() {
-        const files = this._folder ? this._buttons.length - 1 : this._buttons.length;
+    _rise(count = this._count) {
+        const files = this._files(count);
         return Math.max(0, files - 1) * this._layout.rise + (this._folder ? this._layout.folder : 0);
     }
 
@@ -502,8 +526,8 @@ class KelpPile extends St.Widget {
         const s = scaleFactor();
         const l = this._layout;
         const folder = button === this._folder;
-        const files = this._folder ? this._buttons.length - 1 : this._buttons.length;
-        if (this._spread) {
+        const files = this._files();
+        if (this._spread && (folder || i < files)) {
             const hovered = button === this._hovered;
             const scale = hovered ? 1 : l.spread / l.icon;
             const side = k => k % 2 ? 1 : -1;
@@ -530,32 +554,45 @@ class KelpPile extends St.Widget {
                 opacity: 255,
             };
         }
-        // The folder is part of the spread pile only, and so are the files
-        // past the ones that show in the pile.
-        const hidden = folder || i >= l.lying;
-        const lying = Math.min(files, l.lying);
+        // The folder is part of the spread pile only. The files past the
+        // ones that show in the pile lie under the last of those, covered
+        // by it, so that they come out of the pile when it spreads and go
+        // back under it, in place of fading in and out.
+        const total = this._folder ? this._buttons.length - 1 : this._buttons.length;
+        const lying = Math.min(total, l.lying);
+        const at = Math.min(i, lying - 1);
         return {
-            translation_x: hidden ? 0 : Math.round((i - (lying - 1) / 2) * PILE_STEP * s),
+            translation_x: folder ? 0 : Math.round((at - (lying - 1) / 2) * PILE_STEP * s),
             translation_y: 0,
-            rotation_angle_z: hidden ? 0 : PILE_ANGLES[i % PILE_ANGLES.length],
+            rotation_angle_z: folder ? 0 : PILE_ANGLES[at % PILE_ANGLES.length],
             scale_x: l.rest / l.icon, scale_y: l.rest / l.icon,
-            opacity: hidden ? 0 : 255,
+            opacity: folder ? 0 : 255,
         };
     }
 
-    /** staggered: each file starts after the one before. */
-    _apply(animate, staggered = false) {
+    /**
+     * order: 1, each file starts after the newer one; -1, after the older
+     * one; 0, all at once.
+     */
+    _apply(animate, order = 0) {
         animate &&= St.Settings.get().enable_animations;
+        const last = this._buttons.length - 1;
+        const step = i => {
+            if (order > 0)
+                return i;
+            return order < 0 ? last - i : 0;
+        };
         this._buttons.forEach((button, i) => {
             const to = this._target(button, i);
-            button.reactive = to.opacity > 0 && !this._leaving;
+            const covered = !this._spread && button !== this._folder && i >= this._layout.lying;
+            button.reactive = to.opacity > 0 && !covered && !this._leaving;
             for (const name of ['translation-x', 'translation-y', 'rotation-angle-z',
                 'scale-x', 'scale-y', 'opacity'])
                 button.remove_transition(name);
             if (animate) {
                 button.ease({
                     ...to,
-                    delay: staggered ? i * SPREAD_DELAY : 0,
+                    delay: step(i) * SPREAD_DELAY,
                     duration: FAN_MS,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                 });
@@ -1463,8 +1500,21 @@ export class DownloadsCard {
     }
 
     /** px of room over the pile that the spread pile takes, 0 when it does not spread. */
-    spreadRoom() {
-        return this.actor.visible ? this._pile.spreadRoom() : 0;
+    spreadRoom(count = undefined) {
+        return this.actor.visible ? this._pile.spreadRoom(count) : 0;
+    }
+
+    /**
+     * The most files the spread pile has room for, from PILE down to
+     * PILE_FEWEST, with room px over the pile, which it then spreads.
+     * Returns whether PILE_FEWEST fit.
+     */
+    fitSpread(room) {
+        let count = PILE;
+        while (count > PILE_FEWEST && this.spreadRoom(count) > room)
+            count--;
+        this._pile.setCount(count);
+        return this.spreadRoom(count) <= room;
     }
 
     /** Open a file, or the folder, with the program for its type. */
