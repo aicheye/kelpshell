@@ -5540,8 +5540,21 @@ export class Tiling {
         const strip = tile?.strip;
         // Hand focus to the neighbour so the view does not jump to whichever
         // window was used most recently.
-        const next = strip && win.has_focus() && this.isActiveStrip(strip)
-            ? strip.successor(tile) : null;
+        // The window that had the focus before this one, when it is in the
+        // column on either side: the right window after its left neighbour
+        // was clicked and closed, not the window left of that.
+        let next = null;
+        if (strip && win.has_focus() && this.isActiveStrip(strip)) {
+            const before = this.tiles.get(this._focusBefore);
+            const at = strip.columns.indexOf(tile.column);
+            const beside = before && before !== tile && before.strip === strip &&
+                Math.abs(strip.columns.indexOf(before.column) - at) <= 1;
+            next = beside ? before : strip.successor(tile);
+        }
+        if (this._focusNow === win)
+            this._focusNow = null;
+        if (this._focusBefore === win)
+            this._focusBefore = null;
         // The window leaves its strip before anything is laid out. Mutter
         // segfaults in meta_window_update_monitor() when a window that is
         // being unmanaged is moved, and activating the neighbour runs a layout.
@@ -5691,6 +5704,12 @@ export class Tiling {
 
     _onFocus() {
         const win = global.display.focus_window;
+        // The window that had the focus before this one, for the focus
+        // after a close (_onUnmanaging).
+        if (win !== this._focusNow) {
+            this._focusBefore = this._focusNow ?? null;
+            this._focusNow = win;
+        }
         // Focus comes back to the window that had it when the helper closes,
         // so the ring and the minimap stay where they are.
         if (win && isHelper(win))
