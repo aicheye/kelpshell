@@ -28,7 +28,7 @@ const STARTUP_MS = 500;
 // px between the edges of a tiled window and the edges of a banner over it.
 const BANNER_INSET = 12;
 // px a banner by the sidebar's notification card slides in and out by.
-const BANNER_SLIDE = 16;
+export const BANNER_SLIDE = 16;
 // ms a banner by the card takes to follow the card to where it has settled.
 const BANNER_SETTLE_MS = 120;
 
