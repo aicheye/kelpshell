@@ -173,6 +173,12 @@ const IN_CASE = 0x02;
 // Both buds in the case this long, ms, and this computer lets them go, as a
 // Mac does. At once when the lid closes on them.
 const CASE_DISCONNECT_MS = 1000;
+// A setting this computer changed keeps the value it was given for this
+// long, ms, while the AirPods report the values they pass through on the
+// way to it. Modes chosen fast one after the other are reported one by
+// one, a second or more late. The last value reported is taken once the
+// wait is over without the one that was given: they refused it.
+const SETTING_WAIT_MS = 2500;
 
 // Battery parts, as the AirPods number them.
 const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
@@ -840,6 +846,8 @@ class Pods {
         this.ears = null;
         /** id -> first byte of the value, for each setting the AirPods reported. */
         this.settings = new Map();
+        // id -> {value, reported, timer}: a setting sent and not yet reported back.
+        this._sent = new Map();
         this.speaking = false;
         /** Every part has reported its battery since the channel opened. */
         this.ready = false;
@@ -1178,6 +1186,8 @@ class Pods {
             break;
         case OP_CONTROL:
             if (b.length >= 8) {
+                if (!this._reported(b[6], b[7]))
+                    return;
                 this.settings.set(b[6], b[7]);
                 if (b[6] === CONTROL.awareness && b[7] !== ON && this.speaking) {
                     this.speaking = false;
@@ -1350,9 +1360,39 @@ class Pods {
     /** id: one of CONTROL. */
     setControl(id, value) {
         this._send([...HEADER, OP_CONTROL, 0x00, id, value, 0x00, 0x00, 0x00]);
-        // As the AirPods will report it. A value they refuse is reported back.
+        // As the AirPods will report it, see SETTING_WAIT_MS.
+        const sent = this._sent.get(id);
+        if (sent)
+            GLib.source_remove(sent.timer);
+        const entry = {value, reported: null, timer: 0};
+        entry.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTING_WAIT_MS, () => {
+            this._sent.delete(id);
+            if (entry.reported !== null && entry.reported !== this.settings.get(id)) {
+                this.settings.set(id, entry.reported);
+                this._manager.changed(this);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+        this._sent.set(id, entry);
         this.settings.set(id, value);
         this._manager.changed(this);
+    }
+
+    /**
+     * Whether a reported value is shown: not while a value this computer
+     * sent for the same setting is on its way, unless it is that value.
+     */
+    _reported(id, value) {
+        const sent = this._sent.get(id);
+        if (!sent)
+            return true;
+        if (value !== sent.value) {
+            sent.reported = value;
+            return false;
+        }
+        GLib.source_remove(sent.timer);
+        this._sent.delete(id);
+        return true;
     }
 
     setMode(mode) {
@@ -1417,6 +1457,9 @@ class Pods {
 
     destroy() {
         this.close(false);
+        for (const sent of this._sent.values())
+            GLib.source_remove(sent.timer);
+        this._sent.clear();
         this._handoff.destroy();
         this._tipi.destroy();
         this._proxy.disconnectObject(this);

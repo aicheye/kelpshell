@@ -46,11 +46,6 @@
   padding: $row-padding-y $row-padding-x;
   color: $text-secondary;
 }
-/* A slider under a row, as the level of Adaptive under its mode: it starts
-   under the titles. */
-.kelp-row-slider {
-  margin: $space-1 $row-padding-x $space-3 $row-title-x;
-}
 
 /* ---------- panels: Control Center (lib/control.js) ---------- */
 
