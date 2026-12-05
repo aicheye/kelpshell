@@ -1116,7 +1116,9 @@ class Pods {
 
     /** 04 00 04 00 0E 00 [address, least significant byte first] [type]. */
     _receiveSource(b) {
-        if (b.length < 13 || b[12] > 0x02) {
+        // The type: 0 none, 1 a call, 2 media, others (6 from an iPhone)
+        // another kind of sound, taken as media.
+        if (b.length < 13) {
             log(`${this.name}: source message not understood: ${hex(b)}`);
             return;
         }
