@@ -5798,6 +5798,15 @@ function airpodsTurn(pods, size) {
     });
     timeline.connect('new-frame', tl => show(Math.min(last, Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES))));
     timeline.connect('completed', () => show(last));
+    // A timeline whose actor is off the stage has no frame clock, and the
+    // shell hung once right after warning about one: it plays only while
+    // the actor is shown, and one taken off holds its last picture.
+    actor.connect('notify::mapped', () => {
+        if (!actor.mapped && timeline.is_playing()) {
+            timeline.stop();
+            show(last);
+        }
+    });
     return {
         actor,
         play: () => {
@@ -5809,6 +5818,10 @@ function airpodsTurn(pods, size) {
             show(0);
             // Once the card it is in has been drawn, see settle.js.
             afterSettle(actor, () => {
+                if (!actor.mapped) {
+                    show(last);
+                    return;
+                }
                 if (!timeline.is_playing())
                     timeline.start();
             });
