@@ -25,7 +25,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
-import {CONTROL, HOLD_BIT, MODE, OFF, ON} from './airpods.js';
+import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
 import {apartRect, windowRects} from './apart.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
@@ -4328,10 +4328,8 @@ function airpodsOf(airpods, device, stream) {
 /** An icon of AirPods: a pair of buds, or headphones for AirPods Max. */
 function airpodsIcon(pods) {
     if (pods.kind === 'max')
-        return Gio.ThemedIcon.new('audio-headphones-symbolic');
-    const uri = GLib.Uri.resolve_relative(import.meta.url,
-        '../data/icons/kelp-airpods-symbolic.svg', GLib.UriFlags.NONE);
-    return Gio.FileIcon.new(Gio.File.new_for_uri(uri));
+        return airpodsSymbol('kelp-airpods-max-symbolic') ?? Gio.ThemedIcon.new('audio-headphones-symbolic');
+    return airpodsSymbol('kelp-airpods-symbolic');
 }
 
 /**
@@ -5516,7 +5514,7 @@ const AIRPODS_MODES = {
 // A battery at or under this, percent, is drawn red.
 const AIRPODS_LOW = 20;
 // Logical px: the picture in the popup.
-const AIRPODS_PICTURE_POPUP = 120;
+const AIRPODS_PICTURE_POPUP = 120;   // also in .kelp-airpods-popup-picture
 // ms: the button and the line of text fade into each other.
 const AIRPODS_FADE_MS = 180;
 // The popup is shown this long after AirPods connect, ms.
@@ -5567,10 +5565,17 @@ const AIRPODS_RING_LINE = 3;
 const AIRPODS_CHARGING = [0x2e / 255, 0xc2 / 255, 0x7e / 255];
 const AIRPODS_LOW_COLOR = [0xe0 / 255, 0x1b / 255, 0x24 / 255];
 
-/** An icon in data/icons by its name. */
-function dataIcon(name) {
+/**
+ * An AirPods icon by its name: Apple's symbol where dev/airpods-symbols.sh
+ * wrote it, else the one in data/icons, else null.
+ */
+function airpodsSymbol(name) {
+    const own = Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, 'symbols', `${name}.svg`]));
+    if (own.query_exists(null))
+        return Gio.FileIcon.new(own);
     const uri = GLib.Uri.resolve_relative(import.meta.url, `../data/icons/${name}.svg`, GLib.UriFlags.NONE);
-    return Gio.FileIcon.new(Gio.File.new_for_uri(uri));
+    const file = Gio.File.new_for_uri(uri);
+    return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
 }
 
 // The battery of one part of the AirPods as iOS shows it: a ring that goes
@@ -5602,13 +5607,15 @@ class AirPodsRing {
      * it shows, or from empty with fromZero.
      */
     set(part, battery, fromZero) {
-        const icon = {pair: 'kelp-airpods-symbolic', case: 'kelp-airpods-case-symbolic'}[part];
-        this._sign.visible = !!icon || part === 'headset';
+        const icon = airpodsSymbol({
+            pair: 'kelp-airpods-symbolic', case: 'kelp-airpods-case-symbolic',
+            left: 'kelp-airpods-left-symbolic', right: 'kelp-airpods-right-symbolic',
+            headset: 'kelp-airpods-max-symbolic',
+        }[part]) ?? (part === 'headset' ? Gio.ThemedIcon.new('audio-headphones-symbolic') : null);
+        this._sign.visible = !!icon;
         if (icon)
-            this._sign.gicon = dataIcon(icon);
-        else if (part === 'headset')
-            this._sign.icon_name = 'audio-headphones-symbolic';
-        this._letter.visible = !this._sign.visible;
+            this._sign.gicon = icon;
+        this._letter.visible = !icon;
         this._letter.text = part === 'left' ? 'L' : 'R';
         this._text.text = battery ? `${battery.level}%` : '–';
         this.from = fromZero ? 0 : this.fraction;
@@ -5712,7 +5719,11 @@ class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
         this._pods = null;
-        this._picture = new St.Bin({style_class: 'kelp-airpods-popup-picture'});
+        // As large as the picture before it is read: the card does not grow
+        // when it comes.
+        this._picture = new St.Bin({
+            style_class: 'kelp-airpods-popup-picture', x_align: Clutter.ActorAlign.CENTER,
+        });
         this._picture.set_pivot_point(0.5, 0.5);
         this._name = label('', 'kelp-airpods-popup-name', {x_align: Clutter.ActorAlign.CENTER});
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
@@ -5749,6 +5760,16 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        // Placed again when its height changes: one measured before its
+        // first layout can be short, and the card hung below the screen.
+        this.actor.connect('notify::height', () => {
+            if (this.actor.visible)
+                this._place();
+        });
+    }
+
+    _place() {
+        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
     }
 
     get _enabled() {
@@ -5805,7 +5826,7 @@ class AirPodsPopup {
             this._name.text = pods.name;
         }
         this._levels.set(battery, pods.kind, fresh);
-        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
+        this._place();
         if (!fresh)
             return;
         showBeside(this.actor);

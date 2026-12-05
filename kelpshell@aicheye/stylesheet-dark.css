@@ -923,7 +923,9 @@
   min-width: 220px;
 }
 .kelp-airpods-popup-picture {
-  padding: 2px 0;
+  /* AIRPODS_PICTURE_POPUP, before the picture is read. */
+  width: 120px;
+  height: 120px;
 }
 /* As high as the button, which is in it with the line of text. */
 .kelp-airpods-popup-action {
