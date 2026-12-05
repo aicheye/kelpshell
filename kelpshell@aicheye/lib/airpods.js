@@ -228,6 +228,9 @@ const HANDOFF_KEEP_MS = 300;
 const HANDOFF_LOST_MS = 1500;
 // AVRCP's absolute volume, as BlueZ gives it on MediaTransport1.
 const TRANSPORT_VOLUME_MAX = 127;
+// AirPods that are not worn give the sound back this long after their
+// channel opened (AirPods._defaultSinkChanged).
+const OUTPUT_GIVE_BACK_MS = 15000;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
 const HANDOFF_CHECK_MS = 2500;
@@ -729,6 +732,10 @@ class Pods {
         this.ready = false;
         /** Where the AirPods play from: 'computer', 'other', 'none', or null. */
         this.source = null;
+        /** When the channel opened (monotonic µs). */
+        this.openedAt = 0;
+        /** The output before theirs, while their ears are not known yet. */
+        this.outputBefore = null;
     }
 
     _get(name) {
@@ -874,6 +881,7 @@ class Pods {
         this._input = new GioUnix.InputStream({fd, close_fd: true});
         this._output = new GioUnix.OutputStream({fd, close_fd: false});
         this.open = true;
+        this.openedAt = GLib.get_monotonic_time();
         this._logged = new Set();
         log(`${this.name}: channel open`);
         this._send(HANDSHAKE);
@@ -1368,6 +1376,10 @@ export class AirPods {
                     this._playbackStarted();
             });
         Main.sessionMode.connectObject('updated', () => this._syncScan(), this);
+
+        const control = Volume.getMixerControl();
+        this._output = control.get_default_sink();
+        control.connectObject('default-sink-changed', () => this._defaultSinkChanged(), this);
     }
 
     disable() {
@@ -1376,6 +1388,7 @@ export class AirPods {
         this._cancellable.cancel();
         this._cancellable = null;
         Main.sessionMode.disconnectObject(this);
+        Volume.getMixerControl().disconnectObject(this);
         Gio.DBus.session.signal_unsubscribe(this._playbackId);
         this._stopScan();
         for (const pods of this._pods.values())
@@ -1760,6 +1773,10 @@ export class AirPods {
     earsChanged(pods, before) {
         const now = pods.inEar;
         log(`${pods.name}: ears ${hex(pods.ears)}, worn ${before} -> ${now}`);
+        if (before === null && now === 0 && pods.outputBefore &&
+            Volume.getMixerControl().get_default_sink() === this._sinkOf(pods))
+            this._giveBack(pods, pods.outputBefore);
+        pods.outputBefore = null;
         if (now === null || before === null || now === before)
             return;
         const c = this.values;
@@ -1894,8 +1911,40 @@ export class AirPods {
     _makeOutput(pods) {
         const control = Volume.getMixerControl();
         const sink = this._sinkOf(pods);
+        pods.outputBefore = null;
         if (sink && control.get_default_sink() !== sink)
             control.set_default_sink(sink);
+    }
+
+    /**
+     * WirePlumber makes the output chosen last the default again as soon as
+     * it comes, so AirPods that connect take the sound from what plays, also
+     * in their case. AirPods that just connected and are not worn give it
+     * back; a choice made later in the list of outputs is kept.
+     */
+    _defaultSinkChanged() {
+        const control = Volume.getMixerControl();
+        const sink = control.get_default_sink();
+        const pods = [...this._pods.values()].find(p => p.open && this._sinkOf(p) === sink);
+        const fresh = pods && GLib.get_monotonic_time() - pods.openedAt < OUTPUT_GIVE_BACK_MS * 1000;
+        if (fresh && pods.inEar === null) {
+            // Their ears come in a moment: see earsChanged().
+            pods.outputBefore = this._output;
+            return;
+        }
+        if (fresh && pods.inEar === 0 && this._giveBack(pods, this._output))
+            return;
+        this._output = sink;
+    }
+
+    /** Make before the default again, if it is still there. */
+    _giveBack(pods, before) {
+        const control = Volume.getMixerControl();
+        if (!before || !control.get_sinks().includes(before))
+            return false;
+        log(`${pods.name}: not worn: the sound stays on ${before.get_description()}`);
+        control.set_default_sink(before);
+        return true;
     }
 
     /** Whether the sound to AirPods is being started again (RESTART_SCRIPT). */
