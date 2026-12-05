@@ -228,6 +228,9 @@ const HANDOFF_KEEP_MS = 300;
 const HANDOFF_LOST_MS = 1500;
 // AVRCP's absolute volume, as BlueZ gives it on MediaTransport1.
 const TRANSPORT_VOLUME_MAX = 127;
+// AirPods that are not worn give the sound back this long after their
+// channel opened (AirPods._defaultSinkChanged).
+const OUTPUT_GIVE_BACK_MS = 15000;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
 const HANDOFF_CHECK_MS = 2500;
@@ -729,6 +732,10 @@ class Pods {
         this.ready = false;
         /** Where the AirPods play from: 'computer', 'other', 'none', or null. */
         this.source = null;
+        /** When the channel opened (monotonic µs). */
+        this.openedAt = 0;
+        /** The output before theirs, while their ears are not known yet. */
+        this.outputBefore = null;
     }
 
     _get(name) {
@@ -874,6 +881,7 @@ class Pods {
         this._input = new GioUnix.InputStream({fd, close_fd: true});
         this._output = new GioUnix.OutputStream({fd, close_fd: false});
         this.open = true;
+        this.openedAt = GLib.get_monotonic_time();
         this._logged = new Set();
         log(`${this.name}: channel open`);
         this._send(HANDSHAKE);
@@ -1116,7 +1124,9 @@ class Pods {
 
     /** 04 00 04 00 0E 00 [address, least significant byte first] [type]. */
     _receiveSource(b) {
-        if (b.length < 13 || b[12] > 0x02) {
+        // The type: 0 none, 1 a call, 2 media, others (6 from an iPhone)
+        // another kind of sound, taken as media.
+        if (b.length < 13) {
             log(`${this.name}: source message not understood: ${hex(b)}`);
             return;
         }
@@ -1243,7 +1253,8 @@ class Pods {
             return null;
         if (advert.lidOpen && !advert.inEar && !(fresh && before.lidOpen))
             return 'opened';
-        if (!advert.lidOpen && fresh && before.lidOpen)
+        // An advertisement can come late: a close after any opening counts.
+        if (!advert.lidOpen && before?.lidOpen)
             return 'closed';
         return null;
     }
@@ -1366,6 +1377,10 @@ export class AirPods {
                     this._playbackStarted();
             });
         Main.sessionMode.connectObject('updated', () => this._syncScan(), this);
+
+        const control = Volume.getMixerControl();
+        this._output = control.get_default_sink();
+        control.connectObject('default-sink-changed', () => this._defaultSinkChanged(), this);
     }
 
     disable() {
@@ -1374,6 +1389,7 @@ export class AirPods {
         this._cancellable.cancel();
         this._cancellable = null;
         Main.sessionMode.disconnectObject(this);
+        Volume.getMixerControl().disconnectObject(this);
         Gio.DBus.session.signal_unsubscribe(this._playbackId);
         this._stopScan();
         for (const pods of this._pods.values())
@@ -1628,11 +1644,15 @@ export class AirPods {
 
     // The case
 
-    /** An LE discovery runs while AirPods are known, none is connected, and the screen is unlocked. */
+    /**
+     * An LE discovery runs while known AirPods are not connected, and the
+     * screen is unlocked: the case of AirPods Pro opens also while AirPods
+     * Max play, and AirPods Max that are put on connect.
+     */
     _syncScan() {
         const pods = [...this._pods.values()];
         const want = !!this._cancellable && !!this.values.caseOpen && !!this._adapterPath &&
-            pods.length > 0 && !pods.some(p => p.open) && !Main.sessionMode.isLocked;
+            pods.some(p => !p.open) && !Main.sessionMode.isLocked;
         if (want === this._scanning)
             return;
         if (want)
@@ -1685,9 +1705,11 @@ export class AirPods {
         const address = proxy.get_cached_property('Address')?.deepUnpack() ?? '';
         const rssi = proxy.get_cached_property('RSSI')?.deepUnpack() ?? -127;
         for (const pods of this._pods.values()) {
-            if (pods.open)
-                continue;
             const keys = this.keysOf(pods);
+            // Connected AirPods are followed only to see their lid close,
+            // and only by their key.
+            if (pods.open && !keys?.irk)
+                continue;
             const mine = keys?.irk
                 ? addressMatches(unhex(keys.irk), address)
                 : advert.model === pods.advertModel && rssi >= ADVERT_RSSI_UNKEYED;
@@ -1697,6 +1719,11 @@ export class AirPods {
             if (change || this.values.logAdverts) {
                 log(`${pods.name}: advert ${hex(advert.entry.slice(0, 11))} rssi ${rssi}` +
                     `${keys?.irk ? '' : ' (no keys)'}${change ? `: ${change}` : ''}`);
+            }
+            if (pods.open) {
+                if (change === 'closed')
+                    this._emit(change, pods);
+                return;
             }
             // Connecting first: the card says whether they connect.
             this._maybeConnect(pods, change === 'opened' ? 'lid' : 'advert');
@@ -1725,6 +1752,12 @@ export class AirPods {
         // Not for a while after another device took them from here: they
         // went back and forth.
         const takenLately = GLib.get_monotonic_time() - pods.movedAt < RECLAIM_AFTER_MS * 1000;
+        // Other AirPods are worn here: an opened case only shows the card,
+        // these connect once they are put in. Connecting them broke the
+        // sound to the worn ones.
+        const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
+        if (otherWorn && !worn)
+            return;
         if ((free && (trigger === 'lid' || worn)) ||
             (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
             log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
@@ -1754,6 +1787,10 @@ export class AirPods {
     earsChanged(pods, before) {
         const now = pods.inEar;
         log(`${pods.name}: ears ${hex(pods.ears)}, worn ${before} -> ${now}`);
+        if (before === null && now === 0 && pods.outputBefore &&
+            Volume.getMixerControl().get_default_sink() === this._sinkOf(pods))
+            this._giveBack(pods, pods.outputBefore);
+        pods.outputBefore = null;
         if (now === null || before === null || now === before)
             return;
         const c = this.values;
@@ -1888,8 +1925,40 @@ export class AirPods {
     _makeOutput(pods) {
         const control = Volume.getMixerControl();
         const sink = this._sinkOf(pods);
+        pods.outputBefore = null;
         if (sink && control.get_default_sink() !== sink)
             control.set_default_sink(sink);
+    }
+
+    /**
+     * WirePlumber makes the output chosen last the default again as soon as
+     * it comes, so AirPods that connect take the sound from what plays, also
+     * in their case. AirPods that just connected and are not worn give it
+     * back; a choice made later in the list of outputs is kept.
+     */
+    _defaultSinkChanged() {
+        const control = Volume.getMixerControl();
+        const sink = control.get_default_sink();
+        const pods = [...this._pods.values()].find(p => p.open && this._sinkOf(p) === sink);
+        const fresh = pods && GLib.get_monotonic_time() - pods.openedAt < OUTPUT_GIVE_BACK_MS * 1000;
+        if (fresh && pods.inEar === null) {
+            // Their ears come in a moment: see earsChanged().
+            pods.outputBefore = this._output;
+            return;
+        }
+        if (fresh && pods.inEar === 0 && this._giveBack(pods, this._output))
+            return;
+        this._output = sink;
+    }
+
+    /** Make before the default again, if it is still there. */
+    _giveBack(pods, before) {
+        const control = Volume.getMixerControl();
+        if (!before || !control.get_sinks().includes(before))
+            return false;
+        log(`${pods.name}: not worn: the sound stays on ${before.get_description()}`);
+        control.set_default_sink(before);
+        return true;
     }
 
     /** Whether the sound to AirPods is being started again (RESTART_SCRIPT). */

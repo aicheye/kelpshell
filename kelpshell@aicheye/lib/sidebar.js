@@ -5857,8 +5857,9 @@ class AirPodsPopup {
         this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
 
+    /** The lid closed, also on AirPods that connected as it opened. */
     closed(pods) {
-        if (pods === this._pods && !pods.open)
+        if (pods === this._pods)
             this.hide();
     }
 
