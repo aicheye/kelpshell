@@ -1,0 +1,88 @@
+@use 'theme' as *;
+
+/* ---------- media ---------- */
+
+/* The card padding and the padding of .kelp-media-jump leave room for the
+   hover fill around the cover. */
+.kelp-media {
+  padding: $space-4;
+  spacing: $space-2;
+}
+.kelp-media-head {
+  spacing: $space-4;
+}
+/* The cover in it has square corners, as the picture itself has. */
+.kelp-media-jump {
+  border-radius: 8px; /* own: around the cover, which has square corners */
+  padding: $space-2;
+  transition-duration: $motion;
+}
+.kelp-media-jump:hover,
+.kelp-media-jump:focus {
+  background-color: $fill-hover;
+}
+.kelp-media-jump:active {
+  background-color: $fill-selected;
+}
+.kelp-media-cover {
+  width: 40px;
+  height: 40px;
+  background-color: $fill-hover;
+}
+.kelp-media-cover-icon {
+  icon-size: $icon-medium;
+}
+.kelp-media-title {
+  font-size: $text-body;
+  font-weight: 600;
+}
+.kelp-media-artist {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+/* The bar starts at the left edge of the cover and ends at the right edge
+   of the text: both are 3px inside .kelp-media-jump. */
+.kelp-media-progress {
+  height: 3px;
+  margin: $space-3 $space-2 $space-2 $space-2;
+  border-radius: $radius-tiny;
+  background-color: $fill-selected;
+}
+.kelp-media-progress-fill {
+  height: 3px;
+  border-radius: $radius-tiny;
+  background-color: $track-fill;
+}
+.collapsed .kelp-media-progress {
+  margin: $space-1 $space-1 0 $space-1;
+}
+.kelp-media-controls {
+  spacing: $space-1;
+}
+.kelp-media-button {
+  border-radius: 8px; /* own: around the cover, which has square corners */
+  padding: $space-4;
+}
+.collapsed .kelp-media-button {
+  padding: $space-3;
+}
+/* Collapsed, the card is 52px wide: 1px border and 6px padding on each side
+   leave 38px, and the 34px cover sits in the middle of that. */
+.collapsed .kelp-media {
+  padding: $space-3;
+  spacing: $space-2;
+}
+.collapsed .kelp-media-jump {
+  border-radius: $radius-card-row;
+  padding: $space-1;
+}
+.collapsed .kelp-media-cover {
+  width: 34px;
+  height: 34px;
+}
+.collapsed .kelp-media-button {
+  border-radius: $radius-card-row;
+}
+.collapsed .kelp-media-controls {
+  spacing: 0;
+}

@@ -1,0 +1,67 @@
+@use 'theme' as *;
+
+/* ---------- system meters ---------- */
+
+/* Fill colours are from the GNOME palette: blue 2, purple 2, orange 2,
+ * yellow 3, green 2. */
+/* The padding is on the meters, not on the card: the card gets shorter
+   while it is shown or hidden, and cuts the meters off at its border. */
+.kelp-system {
+  padding: 0;
+  transition-duration: $motion;
+}
+.kelp-system:hover,
+.kelp-system:focus {
+  border-color: $line-strong;
+}
+/* 14px at the sides: the labels start where the text of the clock and of
+   the notifications starts. */
+.kelp-meters {
+  padding: $space-6 $space-6;
+  spacing: $space-5;
+}
+.kelp-meter-row {
+  spacing: $space-4;
+}
+.kelp-meter-label {
+  width: 30px;
+  font-size: $text-micro;
+  font-weight: $weight-bold;
+  color: $text-tertiary;
+}
+.kelp-meter {
+  height: 4px;
+  border-radius: $radius-tiny;
+  background-color: $fill-hover;
+}
+.kelp-meter-fill {
+  height: 4px;
+  border-radius: $radius-tiny;
+}
+.kelp-meter-fill.cpu {
+  background-color: pick(#62a0ea, #3584e4);
+}
+.kelp-meter-fill.mem {
+  background-color: pick(#c061cb, #9141ac);
+}
+.kelp-meter-fill.disk {
+  background-color: pick(#ffa348, #ff7800);
+}
+.kelp-meter-fill.io {
+  background-color: pick(#f8e45c, #e5a50a);
+}
+.kelp-meter-fill.net {
+  background-color: pick(#57e389, #2ec27e);
+}
+.kelp-meter-value {
+  width: 32px;
+  font-size: $text-caption;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  text-align: right;
+  color: $icon;
+}
+.collapsed .kelp-meters {
+  padding: $space-5 $space-4;
+  spacing: $space-3;
+}

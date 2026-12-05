@@ -1,0 +1,57 @@
+@use 'theme' as *;
+
+/* ---------- window switcher ---------- */
+
+.kelp-switcher-shade {
+  background-color: pick(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.18));
+}
+.kelp-switcher-shadow {
+  border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
+  background-color: rgba(0, 0, 0, 0.02);
+  box-shadow: pick(0 14px 36px rgba(0, 0, 0, 0.5), 0 12px 30px rgba(0, 0, 0, 0.26));
+}
+/* Over a card further back in the fan; lib/switcher.js sets the opacity.
+   Radius is RADIUS there. */
+.kelp-switcher-dim {
+  border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
+  background-color: #000000;
+}
+/* Shown only on a window that is on another workspace. */
+.kelp-switcher-ws {
+  margin: $space-4;
+  padding: $space-1 $space-4;
+  border-radius: $radius-pill;
+  font-size: $text-caption;
+  font-weight: $weight-bold;
+  background-color: rgba(0, 0, 0, 0.60);
+  color: #ffffff;
+}
+/* Under the fan: a card with the icons of the windows, and under it a card
+   with the title of the selected window. */
+.kelp-switcher-icons {
+  border-radius: 18px; /* own: the icons card of the switcher */
+  padding: $space-3;
+  spacing: $space-1;
+}
+.kelp-switcher-title-card {
+  border-radius: 14px; /* own: the title card of the switcher */
+  padding: $space-3 $space-6;
+}
+/* Icon size is ICON_SIZE in lib/switcher.js. */
+.kelp-switcher-icon {
+  border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
+  padding: $space-3;
+  transition-duration: $motion-fast;
+}
+.kelp-switcher-icon:hover {
+  background-color: $fill-hover;
+}
+.kelp-switcher-icon:selected {
+  background-color: st-transparentize(-st-accent-color, 0.55);
+}
+.kelp-switcher-title {
+  font-size: $text-body;
+  font-weight: 600;
+  text-align: center;
+  color: $text-strong;
+}

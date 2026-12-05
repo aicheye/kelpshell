@@ -1,0 +1,68 @@
+@use 'theme' as *;
+
+/* ---------- tray: background apps and drives ---------- */
+
+/* The row in the controls card, close under the status icons: the two
+   read as one block. */
+.kelp-tray-slot {
+  padding: 0;
+}
+.kelp-tray {
+  spacing: $space-1;
+}
+.kelp-tray-group {
+  padding: $space-3 $space-4;
+}
+.kelp-tray-icons {
+  spacing: $space-4;
+}
+.kelp-tray-icon {
+  icon-size: $icon-body;
+}
+.kelp-tray-more {
+  font-size: $text-small;
+  font-weight: 600;
+  color: $text-secondary;
+}
+.collapsed .kelp-tray-more {
+  font-size: $text-micro;
+}
+.collapsed .kelp-tray-group {
+  padding: $space-3 $space-1;
+}
+
+/* The list of either. The room between two rows is half over and half
+   under each, so a row that closes takes its room with it. */
+.kelp-item-menu {
+  min-width: 250px;
+}
+.kelp-item-menu .kelp-side-list {
+  spacing: 0;
+}
+.kelp-item-caption {
+  padding: $space-3 $space-5 $space-3 $space-5;
+}
+.kelp-item-row-slot {
+  padding: 1px 0; /* own: half of the $space-1 between two rows */
+}
+/* 32px: the height of a name with a line under it, so every row is as high. */
+.kelp-item-row {
+  padding: $space-4 $space-3 $space-4 $space-5;
+}
+.kelp-item-row .kelp-row-box {
+  min-height: 32px;
+}
+.kelp-item-app-icon {
+  icon-size: $icon-large;
+}
+.kelp-item-name {
+  font-size: $text-body;
+}
+.kelp-item-message {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-item-quit {
+  border-radius: 7px; /* own: the quit button, fixed as the row padding leaves too little */
+  padding: $space-3;
+}

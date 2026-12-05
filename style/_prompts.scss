@@ -1,0 +1,227 @@
+@use 'theme' as *;
+
+/* ---------- prompts ---------- */
+
+/* The shell's dialogs: authentication, passwords, audio device, power off,
+   run, permissions. lib/dialogs.js puts the box of each in a wrapper with
+   this class, which draws the material and the shadow of the popups. */
+.kelp-shadow-dialog {
+  border-radius: $radius-panel;
+  background-color: transparent;
+  box-shadow: none;
+  -kelp-shadow-y: 16px;
+  -kelp-shadow-blur: 44px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.45);
+}
+/* The box, the shell's .modal-dialog. No background: the wrapper draws the
+   material under it. The shell theme gives it 24px of padding, a spacing of
+   18px and a radius of 18px. */
+.kelp-dialog {
+  background-color: transparent;
+  border: 1px solid $line;
+  border-radius: $radius-panel;
+  box-shadow: none;
+  padding: $space-7;
+  spacing: $space-6;
+  color: $text;
+  /* Of a line that has no class of its own, and of the text fields. */
+  font-size: $text-body;
+}
+/* The shell theme gives these a width in em of its 11pt, 28 and 24: 411px
+   and 352px. In em of the 13.5px above they are that wide with 30 and 26,
+   and the lines break where they do in the shell theme. */
+.kelp-dialog.prompt-dialog {
+  width: 30em;
+}
+.kelp-dialog.end-session-dialog,
+.kelp-dialog.run-dialog {
+  width: 26em;
+}
+.kelp-dialog .modal-dialog-content-box {
+  padding-top: $space-3;
+  spacing: $space-6;
+}
+.kelp-dialog .message-dialog-content {
+  spacing: $space-4;
+}
+/* The shell theme: 1.364em at a weight of 800, which is 20px. */
+.kelp-dialog .message-dialog-title {
+  font-size: $text-headline;
+  font-weight: $weight-bold;
+  color: $text-strong;
+}
+/* A title that does not fit in one line gets this class from the shell. */
+.kelp-dialog .message-dialog-title.lightweight {
+  font-size: $text-title;
+  font-weight: $weight-bold;
+}
+.kelp-dialog .message-dialog-description {
+  font-size: $text-body;
+  color: $text-secondary;
+}
+
+/* The buttons. The shell theme's are a fill of 10% white with a radius of
+   12px, and it mixes the accent colour into the fill of a focused one. A
+   declaration here replaces the shell's whatever the selectors, so the fill
+   of every state is given again. The ring around the focused button is the
+   shell theme's. */
+.kelp-dialog .modal-dialog-button-box {
+  padding-top: $space-2;
+}
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button {
+  font-size: $text-body;
+  font-weight: 600;
+  padding: $space-5 $space-5;
+  border-radius: $radius-control;
+  color: $text;
+  background-color: $fill-hover;
+  transition-duration: $motion;
+}
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:focus {
+  color: $text-strong;
+  background-color: $fill-hover;
+}
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:hover,
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:focus:hover {
+  color: $text-strong;
+  background-color: $fill-selected;
+}
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:active,
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:active:hover,
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:active:focus {
+  color: $text-strong;
+  background-color: $fill-pressed;
+}
+.kelp-dialog .modal-dialog-button-box .modal-dialog-button:insensitive {
+  color: $text-tertiary;
+  background-color: $fill-subtle;
+}
+
+/* A text field: the one of the launcher. The ring around the focused field
+   is the shell theme's. */
+.kelp-dialog StEntry,
+.kelp-dialog StEntry:hover,
+.kelp-dialog StEntry:focus {
+  color: $text-strong;
+  caret-color: $fg;
+  selection-background-color: st-transparentize(-st-accent-color, 0.3);
+  background-color: $fill-hover;
+  border-radius: $radius-control;
+  padding: $space-5 $space-5;
+}
+.kelp-dialog StEntry:insensitive {
+  color: $text-tertiary;
+  background-color: $fill-subtle;
+}
+.kelp-dialog StEntry StLabel.hint-text {
+  margin-left: 0;
+  color: $text-tertiary;
+}
+/* The lines under a password field: an error, what a fingerprint reader
+   says, and an empty one that keeps their place. */
+.kelp-dialog .prompt-dialog-error-label,
+.kelp-dialog .prompt-dialog-info-label,
+.kelp-dialog .prompt-dialog-null-label {
+  font-size: $text-small;
+  padding: $space-4 $space-5;
+  border-radius: $radius-control;
+  margin: $space-1 0;
+}
+/* As wide as the row of buttons: the 30em of the box. The shell theme
+   has 20em, and centres the field. In the prompt for a disk password the
+   fields are in a grid, which gives them its width. */
+.kelp-dialog .prompt-dialog-password-entry {
+  width: 30em;
+}
+.kelp-dialog .prompt-dialog-password-grid .prompt-dialog-password-entry {
+  width: auto;
+}
+.kelp-dialog .prompt-dialog-info-label {
+  color: $icon;
+  background-color: $fill-subtle;
+}
+.kelp-dialog .caps-lock-warning-label {
+  font-size: $text-small;
+}
+.kelp-dialog .check-box StLabel {
+  font-size: $text-body;
+  color: $icon;
+}
+
+/* The authentication prompt: the picture and the name of the account. */
+.kelp-dialog .polkit-dialog-user-layout {
+  spacing: $space-4;
+  margin-bottom: $space-1;
+}
+.kelp-dialog .polkit-dialog-user-layout .polkit-dialog-user-label,
+.kelp-dialog .polkit-dialog-user-layout .polkit-dialog-user-root-label {
+  font-size: $text-title;
+  font-weight: 600;
+}
+
+/* The audio device prompt: one button for each kind of device. The shell
+   theme fills them with shades of #36363a, the grey of its own box. */
+.kelp-dialog .audio-selection-box {
+  spacing: $space-4;
+}
+.kelp-dialog .audio-selection-box .audio-selection-device {
+  border-radius: 12px; /* own: GNOME's audio device tiles */
+  padding: $space-2;
+  color: $text;
+  background-color: transparent;
+  transition-duration: $motion;
+}
+.kelp-dialog .audio-selection-box .audio-selection-device:focus {
+  color: $text-strong;
+  background-color: $fill-subtle;
+}
+.kelp-dialog .audio-selection-box .audio-selection-device:hover,
+.kelp-dialog .audio-selection-box .audio-selection-device:focus:hover {
+  color: $text-strong;
+  background-color: $fill-hover;
+}
+.kelp-dialog .audio-selection-box .audio-selection-device:active,
+.kelp-dialog .audio-selection-box .audio-selection-device:active:hover,
+.kelp-dialog .audio-selection-box .audio-selection-device:active:focus {
+  color: $text-strong;
+  background-color: $fill-selected;
+}
+/* The shell makes each button as wide as it is high, so the 64px of the
+   picture and the 12px of padding of the shell theme stay: with less, the
+   button is too narrow for "Headphones". */
+.kelp-dialog .audio-selection-device-label {
+  font-size: $text-body;
+  font-weight: 600;
+}
+
+/* A list in a prompt: the apps that keep a session from ending, the
+   processes that keep a disk busy. */
+.kelp-dialog .dialog-list {
+  spacing: $space-5;
+}
+.kelp-dialog .dialog-list .dialog-list-title {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+}
+.kelp-dialog .dialog-list .dialog-list-box,
+.kelp-dialog .dialog-list .dialog-list-box .dialog-list-item {
+  spacing: $space-4;
+}
+.kelp-dialog .dialog-list .dialog-list-box .dialog-list-item .dialog-list-item-title {
+  font-size: $text-body;
+  font-weight: 600;
+}
+.kelp-dialog .dialog-list .dialog-list-box .dialog-list-item .dialog-list-item-title-description,
+.kelp-dialog .dialog-list .dialog-list-box .dialog-list-item .dialog-list-item-description {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-dialog .end-session-dialog-battery-warning,
+.kelp-dialog.end-session-dialog .dialog-list-title {
+  font-size: $text-body;
+  border-radius: $radius-control;
+}
+.kelp-dialog .run-dialog-description {
+  font-size: $text-small;
+  color: $text-tertiary;
+}

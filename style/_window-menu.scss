@@ -1,0 +1,22 @@
+@use 'theme' as *;
+
+/* ---------- window menu ---------- */
+
+.kelp-win-menu {
+  min-width: 170px;
+  padding: $space-2;
+}
+/* Rows as close as in a context menu. */
+.kelp-win-menu .kelp-row {
+  padding: $space-3 $space-5;
+}
+.kelp-win-menu-kill {
+  color: pick(#ff7b72, #c01c28);
+}
+.kelp-win-menu-kill:hover,
+.kelp-win-menu-kill:selected {
+  background-color: pick(rgba(224, 27, 36, 0.20), rgba(224, 27, 36, 0.12));
+}
+.kelp-win-menu-kill:active {
+  background-color: pick(rgba(224, 27, 36, 0.30), rgba(224, 27, 36, 0.20));
+}

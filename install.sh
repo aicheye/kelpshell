@@ -31,9 +31,6 @@ if [[ -e "$TARGET" && ! -L "$TARGET" ]]; then
     exit 1
 fi
 
-# The light style is made from the dark one.
-"$REPO/dev/light-css.py"
-
 mkdir -p "$(dirname "$TARGET")" "$CONFIG_DIR"
 ln -sfn "$REPO/$UUID" "$TARGET"
 echo "Linked $TARGET -> $REPO/$UUID"

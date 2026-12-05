@@ -1,0 +1,85 @@
+@use 'theme' as *;
+
+/* ---------- AirPods ---------- */
+
+.kelp-airpods-levels {
+  spacing: $space-6;
+}
+.kelp-airpods-battery-box {
+  spacing: $space-2;
+}
+.kelp-airpods-battery-sign {
+  icon-size: $icon-body;
+  color: $icon;
+}
+.kelp-airpods-battery-letter {
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: $icon;
+}
+/* A battery glyph as in macOS's menus: 25 x 12 with its tip. */
+.kelp-airpods-battery {
+  width: 25px;
+  height: 12px;
+  color: $text-strong;
+}
+.kelp-airpods-battery-text {
+  font-size: $text-small;
+  font-feature-settings: "tnum";
+  color: $text-secondary;
+}
+.kelp-airpods-popup {
+  padding: $space-5 $space-6 $space-5 $space-5;
+  spacing: $space-5;
+  min-width: 300px;
+}
+.kelp-airpods-popup-picture {
+  /* AIRPODS_PICTURE_POPUP, before the picture is read. */
+  width: 64px;
+  height: 64px;
+}
+.kelp-airpods-popup-text {
+  spacing: $space-3;
+}
+.kelp-airpods-popup-name {
+  font-size: $text-title;
+  font-weight: $weight-bold;
+}
+/* As a suggested action of Adwaita: the accent. */
+.kelp-airpods-popup-button {
+  padding: $space-4 $space-7;
+  border-radius: $radius-card-row;
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  transition-duration: $motion;
+}
+.kelp-airpods-popup-button:hover,
+.kelp-airpods-popup-button:focus {
+  background-color: st-lighten(-st-accent-color, 6%);
+}
+.kelp-airpods-popup-button:active {
+  background-color: st-darken(-st-accent-color, 6%);
+}
+.kelp-airpods-menu {
+  min-width: 250px;
+}
+.kelp-airpods-entry {
+  margin: $space-1 $space-1 $space-2 $space-1;
+  padding: $space-4 $space-4;
+  border-radius: $radius-popup-row;
+  border: none;
+  background-color: $fill-hover;
+  color: $text;
+  font-size: $text-body;
+  caret-color: $fg-soft;
+  selection-background-color: $text-selection;
+  selected-color: $fg;
+}
+.kelp-airpods-entry:focus {
+  background-color: $fill-selected;
+}
+.kelp-airpods-slider {
+  margin: $space-2 $space-5 $space-4 $space-5;
+}

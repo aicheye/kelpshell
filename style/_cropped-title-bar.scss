@@ -1,0 +1,51 @@
+@use 'theme' as *;
+
+/* ---------- title bar of a cropped window ---------- */
+
+/* The apps this bar is drawn for are dark in both styles. */
+// The same in both styles from here.
+
+.kelp-titlebar {
+  background-color: #2e2e32;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom-width: 0;
+}
+/* The colours of a libadwaita header bar in the dark style, focused and not.
+   The font of the title and its padding are set in titlebar.js, from the
+   titlebar-font setting and the number of buttons. */
+.kelp-titlebar.backdrop {
+  background-color: #28282c;
+}
+.kelp-titlebar-title {
+  font-size: 11pt;
+  font-weight: $weight-bold;
+  color: #ffffff;
+}
+.kelp-titlebar.backdrop .kelp-titlebar-title,
+.kelp-titlebar.backdrop .kelp-titlebar-button {
+  color: rgba(255, 255, 255, 0.50);
+}
+/* Sizes as in a libadwaita header bar: 24px discs with 16px icons, 13px
+   apart. BUTTON, BUTTON_GAP and BUTTON_MARGIN in titlebar.js repeat them. */
+.kelp-titlebar-controls {
+  spacing: $space-5;
+  padding: 0 $space-4;
+}
+.kelp-titlebar-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 12px; /* own: a round button, half its size */
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.10);
+  transition-duration: $motion;
+}
+.kelp-titlebar-button:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+.kelp-titlebar-button:active {
+  background-color: rgba(255, 255, 255, 0.30);
+}
+.kelp-titlebar-button StIcon {
+  icon-size: $icon-body;
+}
+// Themed again from here.

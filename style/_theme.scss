@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The style a stylesheet is made for: dark.scss and light.scss set it.
+
+$theme: dark !default;
+
+/// $dark in the dark style, $light in the light one.
+@function pick($dark, $light) {
+    @if $theme == light {
+        @return $light;
+    }
+    @return $dark;
+}
+
+/// Text and lines: white at $alpha in the dark style, black in the light.
+@function fg($alpha) {
+    @return pick(rgba(255, 255, 255, $alpha), rgba(0, 0, 0, $alpha));
+}
+
+$fg: pick(#ffffff, #101114);
+$fg-soft: pick(#f4f4f6, #1c1e22);
+
+// ---------------------------------------------------------------------------
+// The design system. Every part uses these and no values of its own: a new
+// size, colour or speed is added here, with what it is for.
+
+// Text, px. Body is the text of a row, small the second text of a row and
+// the text of controls, caption the headings over rows and labels under
+// pictures, micro the letters of the calendar's days. Title is the name in
+// a card or a dialog, headline the title of a large surface, display the
+// clock.
+$text-micro: 10px;
+$text-caption: 11px;
+$text-small: 12px;
+$text-body: 13px;
+$text-title: 15px;
+$text-headline: 17px;
+$text-display: 26px;
+$weight-bold: 700;
+
+// Colours of text and symbols.
+$text: $fg-soft;
+$text-strong: $fg;          // on a chosen or pressed control
+$icon: fg(0.80);
+$text-secondary: fg(0.62);
+$text-tertiary: fg(0.42);
+$text-disabled: fg(0.30);
+
+// Fills of a control or a row over a card, and lines.
+// The states are libadwaita's: 7 % hover, 10 % selected, 16 % pressed.
+$fill-subtle: fg(0.05);     // a track, a well: something that is not pressed
+$fill-hover: fg(0.07);      // under the pointer, or chosen with the keys
+$fill-selected: fg(0.10);   // on, or the one that is chosen
+$fill-pressed: fg(0.16);    // while the button is down
+$line: fg(0.10);            // a hairline, a border, a separator
+
+// Room, px, in steps.
+$space-1: 2px;
+$space-2: 4px;
+$space-3: 6px;
+$space-4: 8px;
+$space-5: 12px;
+$space-6: 16px;
+$space-7: 24px;
+
+// Corners, px. Concentric: a shape near the corner of another one has the
+// outer radius less the border and padding between their edges, so both
+// curves have one centre (inset()). Only the outermost surfaces and the
+// shapes that stand alone take a radius of their own; everything inside
+// them takes inset() of what it is in.
+$radius-card: 16px;         // a card of the sidebar, a banner
+$radius-popup: 14px;        // a menu, a preview, a popup beside the sidebar
+$radius-panel: 20px;        // the launcher, a dialog, the screenshot panel
+$radius-control: 10px;      // a button or a field that stands alone
+$radius-tooltip: 8px;
+$radius-tiny: 2px;          // bars, meters, the knob of a scroll bar
+$radius-pill: 99px;
+$border: 1px;               // the border of a card, a popup or a panel
+
+// The fewest px a shape near a corner keeps. Where the padding leaves
+// less, the shape takes this fixed radius, as Apple's concentric shapes
+// fall back to a fixed one.
+$radius-least: 6px;
+
+/// The radius of a shape $padding inside a shape of $radius whose edge is
+/// $border wide.
+@function inset($radius, $padding, $border: 0px) {
+    @return max($radius - $border - $padding, $radius-least);
+}
+
+// The paddings of the cards, and what sits behind them.
+$card-padding: $space-3;            // the notifications and controls cards
+$card-padding-collapsed: $space-2;  // a collapsed card
+$popup-padding: $space-3;
+$panel-padding: $space-5;
+$radius-card-row: inset($radius-card, $card-padding, $border);                      // 9
+$radius-card-row-collapsed: inset($radius-card, $card-padding-collapsed, $border);  // 11
+$radius-popup-row: inset($radius-popup, $popup-padding, $border);                   // 7
+$radius-panel-row: inset($radius-panel, $panel-padding, $border);                   // 7
+
+// Icons, px.
+$icon-small: 14px;          // a check mark, a mark at the end of a row
+$icon-body: 16px;           // an icon in a row or a button
+$icon-medium: 20px;        // an icon that leads a launcher result or a media control
+$icon-large: 24px;
+$icon-huge: 32px;
+
+// Motion of a state change (hover, press), ms. What comes and goes, moves
+// or changes size uses lib/motion.js and lib/settle.js.
+$motion-fast: 80ms;
+$motion: 120ms;
+
+// Rows of a menu or a popup (lib/ui.js menuRow()). As libadwaita's: 32px
+// high whatever their text, 12px of room at the sides.
+$row-height: 32px;
+$row-padding-y: $space-3;
+$row-padding-x: $space-5;
+$row-spacing: $space-4;     // between the icon, the title and the rest
+// Where the title of a row starts, from the row's edge: a row part that
+// lines up with the titles (a slider under a mode) starts here.
+$row-title-x: $row-padding-x + $icon-body + $row-spacing;
+
+// Sliders, progress and meters: the track and what fills it.
+$track: fg(0.14);
+$track-fill: fg(0.85);
+
+// Scroll bar handles, as libadwaita's: still, under the pointer, dragged.
+$scroll-handle: fg(0.25);
+$scroll-handle-hover: fg(0.35);
+$scroll-handle-active: fg(0.45);
+
+// A border that has to show more than $line: a card under the pointer, a
+// meter's outline.
+$line-strong: fg(0.22);
+$text-selection: fg(0.30);

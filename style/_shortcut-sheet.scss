@@ -1,0 +1,60 @@
+@use 'theme' as *;
+
+/* ---------- shortcut sheet ---------- */
+
+.kelp-sheet-overlay {
+  background-color: rgba(0, 0, 0, 0.36);
+}
+.kelp-sheet {
+  padding: $space-7 $space-7 $space-7 $space-7;
+  border-radius: $radius-panel;
+}
+.kelp-sheet-columns {
+  spacing: 40px; /* own: between the columns of the sheet */
+}
+.kelp-sheet-column {
+  spacing: $space-7;
+}
+.kelp-sheet-group {
+  spacing: $space-3;
+  min-width: 300px;
+}
+.kelp-sheet-title {
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: -st-accent-color;
+  padding-bottom: $space-2;
+}
+.kelp-sheet-row {
+  spacing: $space-7;
+}
+.kelp-sheet-label {
+  font-size: $text-body;
+  color: $icon;
+}
+.kelp-sheet-caps {
+  spacing: $space-2;
+}
+/* A key cap: lit from above, with a darker lower edge. */
+.kelp-keycap {
+  font-size: $text-small;
+  font-weight: 600;
+  color: $text-secondary;
+  min-width: 14px;
+  text-align: center;
+  padding: $space-2 $space-4;
+  border-radius: 7px; /* own: a key cap */
+  background-color: $fill-subtle;
+  border: 1px solid $line;
+  border-bottom: pick(2px solid rgba(0, 0, 0, 0.34), 2px solid rgba(0, 0, 0, 0.18));
+}
+.kelp-keycap-key {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  color: $text-strong;
+  background-color: $fill-pressed;
+}
+.kelp-keycap-join {
+  font-size: $text-small;
+  color: $text-tertiary;
+}

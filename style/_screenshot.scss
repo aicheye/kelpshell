@@ -1,0 +1,179 @@
+@use 'theme' as *;
+
+/* ---------- screenshot and recording panel ---------- */
+
+/* The shell's panel (lib/shot.js). A declaration here replaces the shell's
+   whatever the selectors, so the fill of every state of a button is given
+   again. The panel is 20px with a 1px border and 8px of padding, so what is
+   in it is 11px, and the parts of the switch are 3px inside that. */
+.kelp-shadow-shot {
+  border-radius: $radius-panel;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+}
+.kelp-shot .screenshot-ui-panel {
+  border-radius: $radius-panel;
+  border: 1px solid $line;
+  padding: $space-4;
+  spacing: $space-4;
+  color: $text;
+  font-size: $text-body;
+}
+.kelp-shot .screenshot-ui-type-button {
+  border-radius: inset($radius-panel, $space-4, $border);
+  padding: $space-5 $space-6;
+  min-width: 52px;
+  color: $text-secondary;
+  background-color: transparent;
+  box-shadow: none;
+  transition-duration: $motion;
+}
+.kelp-shot .screenshot-ui-type-button .icon-label-button-container {
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  spacing: $space-3;
+}
+.kelp-shot .screenshot-ui-type-button .icon-label-button-container > StIcon {
+  icon-size: $icon-large;
+}
+.kelp-shot .screenshot-ui-type-button:hover,
+.kelp-shot .screenshot-ui-type-button:focus,
+.kelp-shot .screenshot-ui-type-button:focus:hover {
+  color: $text;
+  background-color: $fill-hover;
+  box-shadow: none;
+}
+.kelp-shot .screenshot-ui-type-button:active,
+.kelp-shot .screenshot-ui-type-button:active:hover,
+.kelp-shot .screenshot-ui-type-button:active:focus,
+.kelp-shot .screenshot-ui-type-button:checked,
+.kelp-shot .screenshot-ui-type-button:checked:focus {
+  color: $text;
+  background-color: $fill-selected;
+  box-shadow: none;
+}
+.kelp-shot .screenshot-ui-type-button:checked:hover,
+.kelp-shot .screenshot-ui-type-button:checked:active {
+  color: $text;
+  background-color: $fill-pressed;
+}
+.kelp-shot .screenshot-ui-type-button:insensitive {
+  color: $text-disabled;
+  background-color: transparent;
+}
+/* The switch between a screenshot and a recording: the look of the tabs
+   of the picker. */
+.kelp-shot .screenshot-ui-shot-cast-container {
+  padding: $space-2;
+  spacing: $space-2;
+  border-radius: inset($radius-panel, $space-4, $border);
+  background-color: $fill-subtle;
+}
+.kelp-shot .screenshot-ui-shot-cast-button {
+  padding: $space-3 $space-5;
+  border-radius: inset($radius-panel, $space-4 + $space-2, $border);
+  color: $text-secondary;
+  background-color: transparent;
+  transition-duration: $motion-fast;
+}
+.kelp-shot .screenshot-ui-shot-cast-button:hover,
+.kelp-shot .screenshot-ui-shot-cast-button:focus,
+.kelp-shot .screenshot-ui-shot-cast-button:active {
+  color: $text;
+  background-color: transparent;
+}
+.kelp-shot .screenshot-ui-shot-cast-button:checked {
+  color: $text-strong;
+  background-color: $fill-selected;
+}
+.kelp-shot .screenshot-ui-shot-cast-button:insensitive {
+  color: $text-disabled;
+}
+.kelp-shot .screenshot-ui-show-pointer-button {
+  border-radius: inset($radius-panel, $space-4, $border);
+  padding: $space-4;
+  color: $text-secondary;
+  background-color: transparent;
+  box-shadow: none;
+  transition-duration: $motion;
+}
+.kelp-shot .screenshot-ui-show-pointer-button StIcon {
+  icon-size: $icon-body;
+}
+.kelp-shot .screenshot-ui-show-pointer-button:hover,
+.kelp-shot .screenshot-ui-show-pointer-button:focus,
+.kelp-shot .screenshot-ui-show-pointer-button:focus:hover {
+  color: $text;
+  background-color: $fill-hover;
+  box-shadow: none;
+}
+.kelp-shot .screenshot-ui-show-pointer-button:active,
+.kelp-shot .screenshot-ui-show-pointer-button:active:hover,
+.kelp-shot .screenshot-ui-show-pointer-button:active:focus,
+.kelp-shot .screenshot-ui-show-pointer-button:checked,
+.kelp-shot .screenshot-ui-show-pointer-button:checked:focus {
+  color: $text;
+  background-color: $fill-selected;
+  box-shadow: none;
+}
+.kelp-shot .screenshot-ui-show-pointer-button:checked:hover,
+.kelp-shot .screenshot-ui-show-pointer-button:checked:active {
+  color: $text;
+  background-color: $fill-pressed;
+}
+/* The ring of the button that takes the picture, and its red middle for a
+   recording: the red of the recording chip. */
+.kelp-shot .screenshot-ui-capture-button {
+  border: 3px fg(0.90); /* own: the selected area's frame */
+  padding: $space-2;
+}
+.kelp-shot .screenshot-ui-capture-button:cast .screenshot-ui-capture-button-circle {
+  background-color: #e01b24;
+}
+.kelp-shot .screenshot-ui-capture-button:cast:hover .screenshot-ui-capture-button-circle,
+.kelp-shot .screenshot-ui-capture-button:cast:focus .screenshot-ui-capture-button-circle {
+  background-color: #ed333b;
+}
+.kelp-shot .screenshot-ui-capture-button:cast:active .screenshot-ui-capture-button-circle {
+  background-color: #c01c28;
+}
+.kelp-shot .screenshot-ui-close-button {
+  background-color: pick(rgba(28, 28, 34, 0.92), rgba(250, 250, 252, 0.94));
+  border: 1px solid $line;
+  color: $icon;
+  box-shadow: pick(0 2px 6px rgba(0, 0, 0, 0.30), 0 2px 6px rgba(0, 0, 0, 0.16));
+}
+.kelp-shot .screenshot-ui-close-button:hover {
+  background-color: pick(rgba(48, 48, 56, 0.96), rgba(238, 238, 242, 0.96));
+  color: $text-strong;
+}
+.kelp-shot .screenshot-ui-close-button:active {
+  background-color: pick(rgba(62, 62, 72, 0.96), rgba(226, 226, 232, 0.96));
+}
+.kelp-shot .screenshot-ui-close-button StIcon {
+  icon-size: $icon-body;
+}
+.kelp-shot .screenshot-ui-tooltip {
+  background-color: pick(rgba(20, 20, 26, 0.94), rgba(250, 250, 252, 0.96));
+  border: 1px solid $line;
+  border-radius: $radius-tooltip;
+  padding: $space-3 $space-5;
+  color: $text;
+  font-size: $text-small;
+}
+/* The selected area and the chosen window have the ring of lib/shot.js,
+   and the area has no handles: a corner or a side is taken where the shell
+   has it. The darkening around them is SELECT_SHADE there. */
+.kelp-shot .screenshot-ui-area-selector .screenshot-ui-area-indicator-shade {
+  background-color: rgba(0, 0, 0, 0.5);
+}
+.kelp-shot .screenshot-ui-area-selector .screenshot-ui-area-indicator-selection {
+  border: 0 transparent;
+}
+.kelp-shot .screenshot-ui-area-selector-handle {
+  background-color: transparent;
+  box-shadow: none;
+}
+/* A screen that is chosen is the one that is not darkened. */
+.kelp-shot .screenshot-ui-screen-selector:checked {
+  border: 0 transparent;
+}

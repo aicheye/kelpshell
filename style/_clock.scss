@@ -1,0 +1,77 @@
+@use 'theme' as *;
+
+/* ---------- clock ---------- */
+
+.kelp-clock {
+  padding: $space-6 $space-5 $space-5 $space-5;
+  transition-duration: $motion;
+}
+.kelp-clock:hover,
+.kelp-clock:focus {
+  border-color: $line-strong;
+}
+/* The week strip is closer to the card edge than the time and the date, so
+   each of its seven cells is wide enough and the digits of the first day
+   start under the time. */
+.kelp-clock-row,
+.kelp-clock-date {
+  padding-left: $space-2;
+}
+.kelp-clock-time {
+  font-size: 31px; /* own: the clock */
+  font-weight: $weight-bold;
+  font-feature-settings: "tnum";
+}
+.kelp-clock-ampm {
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: $text-secondary;
+  padding-left: $space-3;
+  padding-bottom: $space-3;
+}
+.kelp-clock-date {
+  font-size: $text-body;
+  font-weight: 500;
+  color: $text-secondary;
+}
+.kelp-week {
+  margin-top: $space-5;
+}
+.kelp-week-day {
+  border-radius: inset($radius-card, $space-5, $border);
+  padding: $space-3 0 $space-3 0;
+}
+.kelp-week-letter {
+  font-size: $text-micro;
+  font-weight: $weight-bold;
+  color: $text-tertiary;
+}
+.kelp-week-number {
+  font-size: $text-caption;
+  font-weight: 500;
+  font-feature-settings: "tnum";
+  color: $icon;
+}
+.kelp-week-day.today {
+  background-color: -st-accent-color;
+}
+.kelp-week-day.today .kelp-week-letter,
+.kelp-week-day.today .kelp-week-number {
+  color: -st-accent-fg-color;
+}
+.collapsed .kelp-clock {
+  padding: $space-4 0 $space-5 0;
+}
+.collapsed .kelp-clock-row {
+  padding-left: 0;
+}
+.collapsed .kelp-clock-time {
+  font-size: 22px; /* own: the clock of the collapsed card */
+  text-align: center;
+}
+.kelp-clock-short {
+  margin-top: $space-2;
+  font-size: $text-micro;
+  font-weight: $weight-bold;
+  color: $text-secondary;
+}

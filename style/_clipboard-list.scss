@@ -1,0 +1,31 @@
+@use 'theme' as *;
+
+/* ---------- clipboard list ---------- */
+
+.kelp-clipboard-scroll {
+  max-height: 432px;
+  margin-top: $space-4;
+}
+.kelp-clipboard-list {
+  spacing: $space-1;
+}
+.kelp-clip {
+  padding: $space-4 $space-5;
+}
+.kelp-clip-text {
+  font-size: $text-body;
+}
+/* Nothing copied yet: a picture and one line in the middle. */
+.kelp-clipboard-empty {
+  padding: $space-7 $space-6 $space-6 $space-6;
+  spacing: $space-4;
+}
+.kelp-clipboard-empty-icon {
+  icon-size: 28px; /* own: the size of an image in a clipboard row */
+  color: $text-tertiary;
+}
+.kelp-clipboard-empty-title {
+  font-size: $text-body;
+  font-weight: 600;
+  color: $icon;
+}

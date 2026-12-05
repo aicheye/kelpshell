@@ -1,0 +1,16 @@
+@use 'theme' as *;
+
+/* ---------- notification banners ---------- */
+
+/* Same radius as .notification-banner in the shell theme. lib/tweaks.js sets
+ * the margin of the banner and of this shadow to the layout gap plus 12px. */
+.kelp-shadow-banner {
+  margin: $space-2;
+  border-radius: $radius-card;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.40);
+}
+.kelp-banner {
+  border: 1px solid $line;
+  border-radius: $radius-card;
+  box-shadow: none;
+}
