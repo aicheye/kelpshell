@@ -129,7 +129,6 @@ const OP_BATTERY = 0x04;
 const OP_EAR = 0x06;
 const OP_CONTROL = 0x09;
 const OP_AUDIO_SOURCE = 0x0e;
-const OP_PRIORITY_LIST = 0x14;
 const OP_RENAME = 0x1a;
 const OP_INFORMATION = 0x1d;
 const OP_HOSTS = 0x2e;
@@ -227,6 +226,8 @@ const HANDOFF_KEEP_MS = 300;
 // How long after the sound to the AirPods stopped they are taken for
 // another device's, unless they say they play from here.
 const HANDOFF_LOST_MS = 1500;
+// AVRCP's absolute volume, as BlueZ gives it on MediaTransport1.
+const TRANSPORT_VOLUME_MAX = 127;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
 const HANDOFF_CHECK_MS = 2500;
@@ -235,12 +236,9 @@ const TIPI_RECONNECT_NEXT_MS = 5000;
 const TIPI_RECONNECT_TRIES = 3;
 const TIPI_SWAP_WINDOW_MS = 10000;
 const TIPI_AGAIN_MS = 10000;
-const TIPI_LIST_REPEAT_MS = 2000;
-const TIPI_LISTS_MAX = 8;
 
 // In the hosts table.
 const HOST_CONNECTED = 0x02;   // status
-const HOST_LISTED = 0x01;      // flags: kept with the other one
 const HOST_PLAYS = 0x02;       // flags: the one they play from
 
 // The BLE advertisement.
@@ -571,11 +569,6 @@ class Tipi {
         this._myFlags = 0;
         this._other = '';
         this._otherConnected = false;
-        this._partner = '';
-        this._listedWith = '';
-        this._listedFirst = false;
-        this._listedAt = 0;
-        this._lists = 0;
         this._primaryIn = false;
         this._secondaryIn = false;
         this._primaryOutAt = 0;
@@ -620,34 +613,6 @@ class Tipi {
                 this._otherConnected = host.status === HOST_CONNECTED;
             }
         }
-        if (this._otherConnected)
-            this._partner = this._other;
-
-        if (this._known && this._partner)
-            this._updateList(me);
-    }
-
-    // Both listed, the one playing first, when the AirPods do not list this
-    // computer. Listed, it is left alone: a new order at each handoff made
-    // the iPhone drop the AirPods for a moment.
-    _updateList(me) {
-        if (this._myFlags & HOST_LISTED)
-            return;
-        const mineFirst = (this._myFlags & HOST_PLAYS) !== 0;
-        const same = this._listedWith === this._partner && this._listedFirst === mineFirst;
-        const now = GLib.get_monotonic_time();
-        if ((same && now - this._listedAt < TIPI_LIST_REPEAT_MS * 1000) || this._lists >= TIPI_LISTS_MAX)
-            return;
-        const addresses = mineFirst ? [me, this._partner] : [this._partner, me];
-        const list = [...HEADER, OP_PRIORITY_LIST, 0x00, addresses.length];
-        for (const address of addresses)
-            list.push(...address.split(':').map(x => parseInt(x, 16)).reverse());
-        log(`keeping this computer with ${this._partner}, ${mineFirst ? 'this computer' : 'it'} first`);
-        this._cb.send(list);
-        this._listedWith = this._partner;
-        this._listedFirst = mineFirst;
-        this._listedAt = now;
-        this._lists++;
     }
 
     earsChanged(primaryIn, secondaryIn, inCase) {
@@ -1561,9 +1526,17 @@ export class AirPods {
 
     _propertiesChanged(proxy, changed) {
         if (proxy.get_interface_name() === 'org.bluez.MediaTransport1') {
-            const state = changed.deepUnpack().State?.deepUnpack();
+            const props = changed.deepUnpack();
+            const state = props.State?.deepUnpack();
             if (state && state !== 'active')
                 this._podsAt(proxy.get_object_path())?.transportLost();
+            // PipeWire applies a volume the AirPods send (the crown, the
+            // buttons) once none came for 200 ms, so while it turns the
+            // level is given here at once.
+            const volume = props.Volume?.deepUnpack();
+            const pods = volume === undefined ? null : this._podsAt(proxy.get_object_path());
+            if (pods)
+                this._emit('volume', pods, volume / TRANSPORT_VOLUME_MAX);
             return;
         }
         if (proxy.get_interface_name() !== 'org.bluez.Device1')
