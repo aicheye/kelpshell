@@ -166,6 +166,13 @@ const SWIPE_AGAIN_MS = 300;         // over a fullscreen window: a swipe this so
 const NUDGE_PX = 215;
 const NUDGE_SHARE = 0.125;
 const NUDGE_OUT_MS = 90;
+// A window that a drop has sent from another monitor (Tiling._arriveAcross):
+// hidden while Mutter moves it, then faded in at its place; out of view, it
+// looks in from the edge it is behind by ARRIVE_PEEK_PX for ARRIVE_PEEK_MS.
+const ARRIVE_HIDE_MS = 160;
+const ARRIVE_FADE_MS = 150;
+const ARRIVE_PEEK_PX = 140;
+const ARRIVE_PEEK_MS = 450;
 
 // The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
@@ -382,6 +389,7 @@ class Tile {
         // Where the tile was on each strip it has left, see Strip.placeOf.
         this.places = new WeakMap();
         this.placed = false;
+        this.arriving = false;  // sent from another monitor by a drop, see Tiling._leaveFor
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
         this._request = null;
@@ -1269,16 +1277,16 @@ class Tile {
      * the strip (Tiling._nudgeFull) and when it goes to another workspace
      * (Tiling.moveToWorkspace). A key that repeats keeps it out.
      */
-    nudgeBy(dx, dy = 0) {
+    nudgeBy(dx, dy = 0, {px = null, ms = NUDGE_OUT_MS} = {}) {
         const animator = this.wm.animator;
         if (this.dead || this.grabbed || !animator.enabled)
             return;
         const frame = visibleRect(this.wm.config, this.win);
         if (dx)
-            this.nudge.target = dx * Math.min(NUDGE_PX, frame.width * NUDGE_SHARE);
+            this.nudge.target = dx * (px ?? Math.min(NUDGE_PX, frame.width * NUDGE_SHARE));
         if (dy)
-            this.nudgeY.target = dy * Math.min(NUDGE_PX, frame.height * NUDGE_SHARE);
-        this._nudgeLeft = NUDGE_OUT_MS / 1000;
+            this.nudgeY.target = dy * (px ?? Math.min(NUDGE_PX, frame.height * NUDGE_SHARE));
+        this._nudgeLeft = ms / 1000;
         animator.add(this);
     }
 
@@ -6655,7 +6663,8 @@ export class Tiling {
      * is its place, which can be on another monitor, and Mutter reports
      * that as a size change. The shell would then draw the window flying
      * from that edge to its place for 250 ms, with the ring already at
-     * the place.
+     * the place. Nor of a window that a drop sends to another monitor
+     * (_leaveFor).
      */
     _patchMapAnimation() {
         const wm = Main.wm;
@@ -6674,7 +6683,7 @@ export class Tiling {
                 return true;
             const tile = tiling.tiles.get(win);
             if (!tiling._unmapped.has(win))
-                return !tile?.opening;
+                return !tile?.opening && !tile?.arriving;
             if (!tile && !tiling._shouldTile(win))
                 return true;
             tiling._wantOpen.add(win);
@@ -7291,8 +7300,10 @@ export class Tiling {
             return;
         const primary = global.display.get_primary_monitor();
         const crossed = win.get_monitor() !== primary;
-        if (crossed)
+        if (crossed) {
+            this._leaveFor(win);
             win.move_to_monitor(primary);
+        }
         if (win.get_workspace()?.index() !== index)
             win.change_workspace_by_index(index, false);
         this._placeBetween(win, prev, next, crossed);
@@ -7306,8 +7317,10 @@ export class Tiling {
         if (!win || monitor < 0 || monitor >= global.display.get_n_monitors())
             return;
         const crossed = win.get_monitor() !== monitor;
-        if (crossed)
+        if (crossed) {
+            this._leaveFor(win);
             win.move_to_monitor(monitor);
+        }
         // With workspaces on every monitor, the card lists the windows of
         // the active workspace, so the window comes to that one.
         const ws = global.workspace_manager.get_active_workspace();
@@ -7356,6 +7369,72 @@ export class Tiling {
         }
         tile.placed = !crossed;
         this._relayout(strip, strip.focus);
+        if (crossed)
+            this._arriveAcross(tile);
+    }
+
+    /**
+     * A window a drop sends to another monitor is hidden before Mutter
+     * moves it, and the shell does not animate the size change Mutter
+     * reports for the move (_patchMapAnimation): the shell drew the window
+     * flying from its old place, across both monitors and under the
+     * windows there, for 250 ms.
+     */
+    _leaveFor(win) {
+        const tile = this.tiles.get(win);
+        const actor = win.get_compositor_private();
+        if (!tile || !actor || !this.animator.enabled)
+            return;
+        tile.arriving = true;
+        actor.remove_transition('opacity');
+        actor.opacity = 0;
+    }
+
+    /**
+     * A window a drop sent from another monitor (_leaveFor): Mutter moves
+     * it there and the client answers some frames later. It is hidden for
+     * that time, then fades in at its place. When that place is out of
+     * view, behind an edge of the monitor, it is raised and looks in from
+     * that edge for a moment, so it is seen where it went.
+     */
+    _arriveAcross(tile) {
+        const actor = tile.actor;
+        if (!actor || !tile.arriving)
+            return;
+        let id = 0;
+        actor.connectObject('destroy', () => {
+            if (id)
+                GLib.source_remove(id);
+            id = 0;
+        }, tile);
+        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ARRIVE_HIDE_MS, () => {
+            id = 0;
+            tile.arriving = false;
+            if (!tile.strip) {
+                actor.opacity = 255;
+                return GLib.SOURCE_REMOVE;
+            }
+            const monitor = global.display.get_monitor_geometry(tile.strip.monitor);
+            const at = tile.drawn();
+            let side = 0;
+            if (at.x >= monitor.x + monitor.width - 1)
+                side = 1;
+            else if (at.x + at.width <= monitor.x + 1)
+                side = -1;
+            if (side) {
+                tile.win.raise();
+                // Its edge on the monitor's edge, and ARRIVE_PEEK_PX in.
+                const behind = side > 0 ? at.x - (monitor.x + monitor.width)
+                    : monitor.x - (at.x + at.width);
+                tile.nudgeBy(-side, 0, {px: behind + ARRIVE_PEEK_PX * St.ThemeContext.get_for_stage(global.stage).scale_factor, ms: ARRIVE_PEEK_MS});
+            }
+            actor.ease({
+                opacity: 255,
+                duration: ARRIVE_FADE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     moveToWorkspaceBy(delta) {
