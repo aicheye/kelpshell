@@ -30,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
 import {SideMenu} from './menu.js';
-import {disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
+import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -5220,7 +5220,12 @@ class VolumeRow {
         this._slider.add_style_class_name('kelp-volume-slider');
         this._slider.x_expand = true;
         this._slider.y_align = Clutter.ActorAlign.CENTER;
-        steadySlider(this._slider, {write: value => this._write(value), resync: () => this._sync()});
+        steadySlider(this._slider, {
+            write: value => this._write(value),
+            resync: () => this._sync(),
+            every: VOLUME_WRITE_MS,
+            settle: VOLUME_SETTLE_MS,
+        });
 
         this.actor = new St.BoxLayout({
             style_class: 'kelp-volume',

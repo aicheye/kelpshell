@@ -17,6 +17,10 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 // After a slider is let go, how long the values set during the drag may
 // still come back, ms.
 const SLIDER_SETTLE_MS = 400;
+// For a volume: Bluetooth outputs take each level over the air and send it
+// back, the last ones up to about a second later.
+export const VOLUME_WRITE_MS = 100;
+export const VOLUME_SETTLE_MS = 1000;
 const CENTER = Clutter.ActorAlign.CENTER;
 
 function check(actor, on) {
@@ -278,8 +282,11 @@ export function disclosure(open = false) {
  * are older than the knob, and showing them made it jump back and forth);
  * then resync() shows the level the system has. onHold(held) is told each
  * change. A click, a drag, a key and a scroll all count as the user's.
+ * every: write at most once in that many ms (and the last level on the
+ * way), for an output that answers each level, as AirPods do. settle: ms
+ * the levels that come back are not shown after it is let go.
  */
-export function steadySlider(slider, {write, resync = null, onHold = null}) {
+export function steadySlider(slider, {write, resync = null, onHold = null, every = 0, settle: settleMs = SLIDER_SETTLE_MS}) {
     slider.held = false;
     let pressed = false;
     let settle = 0;
@@ -295,7 +302,7 @@ export function steadySlider(slider, {write, resync = null, onHold = null}) {
         if (on) {
             slider.held = true;
         } else {
-            settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SLIDER_SETTLE_MS, () => {
+            settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, settleMs, () => {
                 settle = 0;
                 slider.held = false;
                 if (slider.mapped)
@@ -329,16 +336,41 @@ export function steadySlider(slider, {write, resync = null, onHold = null}) {
     };
     slider.connect('scroll-event', once);
     slider.connect('key-press-event', once);
+    let timer = 0;
+    let written = null;
+    const writeNow = () => {
+        written = slider.value;
+        write(slider.value);
+    };
     slider.connect('notify::value', () => {
-        if (!pressed || later)
+        if (!pressed)
+            return;
+        if (every > 0) {
+            if (timer)
+                return;
+            writeNow();
+            timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, every, () => {
+                if (slider.value !== written) {
+                    writeNow();
+                    return GLib.SOURCE_CONTINUE;
+                }
+                timer = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
+        if (later)
             return;
         later = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
             later = 0;
-            write(slider.value);
+            writeNow();
             return GLib.SOURCE_REMOVE;
         });
     });
     slider.connect('destroy', () => {
+        if (timer)
+            GLib.source_remove(timer);
+        timer = 0;
         if (later)
             laters.remove(later);
         if (settle)

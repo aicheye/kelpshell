@@ -2150,6 +2150,25 @@ export class AirPods {
         else
             this._held.delete(address);
         log(`${on ? 'holding back' : 'letting go'} the sound to ${pods.name}`);
+        // The other device sets the AirPods' volume to its own, and they
+        // send it here when they come back: the volume here is kept and
+        // set again once they play from here, as a Mac does.
+        this._heldVolume ??= new Map();
+        const sink = this._sinkOf(pods);
+        if (on && sink) {
+            this._heldVolume.set(address, sink.volume);
+        } else if (!on && this._heldVolume.has(address)) {
+            const volume = this._heldVolume.get(address);
+            this._heldVolume.delete(address);
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, HANDOFF_SETTLE_MS, () => {
+                const now = this._sinkOf(pods);
+                if (now && now.volume !== volume) {
+                    now.volume = volume;
+                    now.push_volume();
+                }
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         // One at a time, in order: a release that ran before its hold
         // would leave the sound held.
         this._holdQueue ??= [];
