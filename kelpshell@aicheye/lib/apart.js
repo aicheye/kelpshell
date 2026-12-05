@@ -8,6 +8,8 @@
 
 import St from 'gi://St';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
 const APART = 24;   // px, the least distance between two parallel edges by default
 
 /**
@@ -59,4 +61,34 @@ export function apartRect(rect, rects, {xLo, xHi, yLo, yHi, apart = APART}) {
         .flatMap(r => [r.y, r.y + r.height]);
     const y = apartSpan(rect.y, rect.height, yEdges, yLo, yHi, apart);
     return {x, y, width: rect.width, height: rect.height};
+}
+
+/**
+ * Where something width x height px goes next to the sidebar, in stage
+ * coordinates: the floating cards, the menus and the downloads grid. Its
+ * middle is level with the middle of anchor ({y, height} on the stage)
+ * where the monitor has room, and no edge runs along an edge of a window
+ * behind. The first window starts about 8 px right of the cards, so the
+ * 24 px of a banner would put it over 30 px from them; 12 px still keeps
+ * the two edges apart. A null anchor stands for the lower end of the
+ * monitor, where the controls card is.
+ */
+export function besidePlace(sidebar, width, height, anchor) {
+    const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    const monitor = Main.layoutManager.primaryMonitor;
+    const {y: ay, height: ah} = anchor ?? {y: monitor.y + monitor.height, height: 0};
+    const margin = sidebar.config.values.sidebar.margin * s;
+    const left = sidebar.rightEdge + 8 * s;
+    const top = monitor.y + margin;
+    const bottom = monitor.y + monitor.height - margin;
+    const {x, y} = apartRect({
+        x: left,
+        y: Math.max(top, Math.min(ay + ah / 2 - height / 2, bottom - height)),
+        width,
+        height,
+    }, windowRects(sidebar.tiling, monitor.index), {
+        xLo: left, xHi: monitor.x + monitor.width - margin, yLo: top, yHi: bottom,
+        apart: 12,
+    });
+    return {x: Math.round(x), y: Math.round(y)};
 }
