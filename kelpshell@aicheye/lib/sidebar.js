@@ -6045,24 +6045,53 @@ class AirPodsPopup {
         this._makeTurns();
         // Placed again when its height changes: one measured before its
         // first layout can be short, and the card hung below the screen.
+        // Not from the signal itself, which comes during a layout: a move
+        // there asked for another layout, which changed the height again,
+        // and the shell hung in that loop. Before the next frame instead.
+        this._placeLater = 0;
+        this._placeAnimate = false;
         this.actor.connect('notify::height', () => {
             if (this.actor.visible)
-                this._place();
+                this._placeSoon(false);
         });
         // A panel that opens where the card is would cover it: the card
         // moves over the panel, or under it when there is no room over it.
         this._unwatchMenus = watchMenus(() => {
             if (this.actor.visible && !isLeaving(this.actor))
-                this._place(true);
+                this._placeSoon(true);
+        });
+    }
+
+    /** _place() once, before the next frame. animate: if any of the calls asked for it. */
+    _placeSoon(animate) {
+        this._placeAnimate ||= animate;
+        if (this._placeLater)
+            return;
+        this._placeLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._placeLater = 0;
+            const ease = this._placeAnimate;
+            this._placeAnimate = false;
+            if (this.actor.visible)
+                this._place(ease);
+            return GLib.SOURCE_REMOVE;
         });
     }
 
     /** animate: move to the place over CARD_MS, for a card that is shown. */
     _place(animate = false) {
         const from = this.actor.y;
-        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
-        let y = this.actor.y;
-        const height = this.actor.get_preferred_height(this.actor.get_preferred_width(-1)[1])[1];
+        // Where placeBeside() puts it, worked out without moving it: a move
+        // would end a move that is on its way.
+        const [, width] = this.actor.get_preferred_width(-1);
+        const [, height] = this.actor.get_preferred_height(width);
+        const at = besidePlace(this._sidebar, width, height,
+            anchorRect(this._sidebar.quickSettingsSource ?? this.actor));
+        if (this.actor.x !== at.x)
+            this.actor.x = at.x;
+        const cards = this._sidebar.actor;
+        if (cards?.get_parent() === this.actor.get_parent() && this.actor.get_next_sibling() !== cards)
+            this.actor.get_parent().set_child_below_sibling(this.actor, cards);
+        let y = at.y;
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const gap = AIRPODS_MENU_GAP * s;
         const monitor = Main.layoutManager.primaryMonitor;
@@ -6072,9 +6101,14 @@ class AirPodsPopup {
                 continue;
             y = r.y - gap - height >= top ? r.y - gap - height : r.y + r.height + gap;
         }
+        // Already on its way there: left to go on.
+        const going = this.actor.get_transition('y');
+        if (going && going.get_interval().peek_final_value() === y)
+            return;
         this.actor.remove_transition('y');
         if (!animate || from === y) {
-            this.actor.y = y;
+            if (this.actor.y !== y)
+                this.actor.y = y;
             return;
         }
         this.actor.y = from;
@@ -6208,6 +6242,9 @@ class AirPodsPopup {
     destroy() {
         this._hideAfter(0);
         this._unwatchMenus();
+        if (this._placeLater)
+            global.compositor.get_laters().remove(this._placeLater);
+        this._placeLater = 0;
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
         this._picture.child = null;
