@@ -109,6 +109,7 @@ export class SideMenu {
             return null;
         this._anchor = anchor;
         this._fill(true);
+        this._markEnds();
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
         this._place();
@@ -138,6 +139,7 @@ export class SideMenu {
         const page = this._pages.at(-1);
         if (!page) {
             this._fill(false);
+            this._markEnds();
             return;
         }
         this._list.destroy_all_children();
@@ -146,6 +148,25 @@ export class SideMenu {
         this._add(menuRow({icon: 'go-previous-symbolic', title: page.title, styleClass: 'kelp-row-back'}),
             () => this.pop());
         page.fill(this);
+        this._markEnds();
+    }
+
+    /**
+     * Give the first and the last group of the list their :first-child and
+     * :last-child now. St sets them only at the next layout, and the height
+     * the menu eases to is read before that: with the last group's room
+     * under it, 12 px too tall, so the menu grew and then jumped back.
+     */
+    _markEnds() {
+        const children = this._list.get_children();
+        children.forEach((child, i) => {
+            for (const [name, on] of [['first-child', i === 0], ['last-child', i === children.length - 1]]) {
+                if (on)
+                    child.add_style_pseudo_class(name);
+                else
+                    child.remove_style_pseudo_class(name);
+            }
+        });
     }
 
     /** Show page in place of what is shown, see the class comment. */
@@ -257,6 +278,7 @@ export class SideMenu {
         if (this._blocksBanners)
             Main.messageTray.bannerBlocked = true;
         this._fill(false);
+        this._markEnds();
 
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
