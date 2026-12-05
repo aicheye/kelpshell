@@ -2083,6 +2083,38 @@
   color: #101114;
 }
 
+/* ---------- workspace overview ---------- */
+/* Over the material of the whole monitor (lib/overview.js), a little
+   darker, so that the rows and the windows stand out from the wallpaper. */
+.kelp-overview-shade {
+  background-color: rgba(0, 0, 0, 0.06);
+}
+
+/* A workspace: its strip of windows on a fill, lit for the active one. */
+.kelp-overview-row {
+  border-radius: 20px;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.kelp-overview-row:checked {
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.kelp-overview-row:drop {
+  background-color: st-transparentize(-st-accent-color, 0.7);
+}
+
+.kelp-overview-number {
+  padding-left: 16px;
+  font-size: 15px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.42);
+}
+
+.kelp-overview-row:checked .kelp-overview-number {
+  color: #101114;
+}
+
 /* ---------- the shell's popup menus (lib/stock.js) ---------- */
 /* The shell's calendar and quick settings popups are not shown: Today
    (lib/today.js) and Control Center (lib/control.js) are in their place.

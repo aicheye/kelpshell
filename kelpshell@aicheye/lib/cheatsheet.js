@@ -68,6 +68,7 @@ const COLUMNS = [
         {
             title: 'Workspaces', rows: [
                 {label: 'Previous, next', actions: ['workspace-up', 'workspace-down']},
+                {label: 'Overview', actions: ['overview']},
                 {label: 'Go to', range: ['workspace-1', 'workspace-9']},
                 {label: 'Send window', actions: ['move-to-workspace-up', 'move-to-workspace-down']},
                 {label: 'Send window to', range: ['move-to-workspace-1', 'move-to-workspace-9']},

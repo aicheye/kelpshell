@@ -23,6 +23,7 @@ import {Launcher} from './lib/launcher.js';
 import {Clipboard} from './lib/clipboard.js';
 import {clearPictures} from './lib/picture.js';
 import {Switcher} from './lib/switcher.js';
+import {Overview} from './lib/overview.js';
 import {Cheatsheet} from './lib/cheatsheet.js';
 import {LockPicture, LockScreen, findFingerprintReader} from './lib/lockscreen.js';
 import {Rehearsal} from './lib/warm.js';
@@ -258,6 +259,9 @@ export default class Kelpshell extends Extension {
         this.switcher = new Switcher(this);
         this.switcher.enable();
 
+        this.overview = new Overview(this);
+        this.overview.enable();
+
         this.cheatsheet = new Cheatsheet(this);
         this.cheatsheet.enable();
 
@@ -300,6 +304,7 @@ export default class Kelpshell extends Extension {
         this.rehearsal = new Rehearsal();
         this.rehearsal.add('launcher', () => this.launcher?.rehearse());
         this.rehearsal.add('shortcuts', () => this.cheatsheet?.rehearse());
+        this.rehearsal.add('overview', () => this.overview?.rehearse());
         this.rehearsal.add('clipboard', () => this.clipboard?.rehearse());
         this.rehearsal.add('today', () => this.sidebar?.rehearseToday());
         this.rehearsal.add('control center', () => this.sidebar?.rehearseControlCenter());
@@ -395,6 +400,7 @@ export default class Kelpshell extends Extension {
             () => this.shot?.disable(),
             () => this.privacy?.disable(),
             () => this.cheatsheet?.disable(),
+            () => this.overview?.disable(),
             () => this.switcher?.disable(),
             () => this.clipboard?.disable(),
             // A lock keeps the decoded pictures: the downloads pile shows
@@ -431,6 +437,7 @@ export default class Kelpshell extends Extension {
         this._kept = kept;
         this.rehearsal = null;
         this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
+        this.overview = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
         this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
@@ -533,6 +540,11 @@ export default class Kelpshell extends Extension {
             'terminal': {run: () => this._spawn(this._terminal())},
             'files': {run: () => this._spawn(this.config.values.commands.files)},
             'launcher': {run: () => this.launcher.toggle(), modes: ANY | Shell.ActionMode.POPUP},
+            // The overview holds a grab: the key closes it in that mode.
+            'overview': {
+                run: () => this.overview.toggle(),
+                modes: Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP,
+            },
             // The list takes no grab, so the key closes it again in the
             // same mode. Of the popups it opens over the launcher only:
             // Clipboard.open() refuses the others.
