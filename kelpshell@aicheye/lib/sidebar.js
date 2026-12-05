@@ -5956,15 +5956,17 @@ class AirPodsPopup {
         return turn ?? null;
     }
 
-    /** The picture of pods: its arrival where it can, else still. */
-    _pictureOf(pods) {
+    /** Put the picture of pods in the card: its arrival, played, where it can, else still. */
+    _setPicture(pods) {
         const turn = this._turnOf(pods);
-        if (turn) {
-            turn.actor.get_parent()?.remove_child(turn.actor);
-            turn.play();
-            return turn.actor;
+        if (!turn) {
+            this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+            return;
         }
-        return airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+        turn.actor.get_parent()?.remove_child(turn.actor);
+        this._picture.child = turn.actor;
+        // On the stage first: a timeline of an actor that is not does not start.
+        turn.play();
     }
 
     get _enabled() {
@@ -5999,7 +6001,7 @@ class AirPodsPopup {
         const fresh = !this.actor.visible || this.actor.opacity === 0 || this._leaving || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
-            this._picture.child = this._pictureOf(pods);
+            this._setPicture(pods);
             this._name.text = pods.name;
             this._button.remove_transition('opacity');
             this._button.visible = this._button.reactive = button;
@@ -6036,8 +6038,8 @@ class AirPodsPopup {
         if (!this._enabled || !advert || (pods.open && !advert.bothInCase))
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
-        // They connect by themselves once they are worn (lib/airpods.js);
-        // until then a click takes them.
+        // They connect by themselves once a bud is out of the case
+        // (lib/airpods.js); until then a click takes them.
         const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
         this._show(pods, battery, !connecting);
         this._openedAt.set(pods, GLib.get_monotonic_time());
