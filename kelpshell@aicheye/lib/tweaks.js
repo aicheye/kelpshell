@@ -19,6 +19,7 @@ import {apartRect, windowRects} from './apart.js';
 import {ShadowBin} from './backdrop.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
+import {comeOut, goIn} from './motion.js';
 import {holdTransitions} from './settle.js';
 import {endRehearsal} from './warm.js';
 
@@ -27,8 +28,6 @@ const STARTUP_MS = 500;
 
 // px between the edges of a tiled window and the edges of a banner over it.
 const BANNER_INSET = 12;
-// px a banner by the sidebar's notification card slides in and out by.
-export const BANNER_SLIDE = 16;
 // ms a banner by the card takes to follow the card to where it has settled.
 const BANNER_SETTLE_MS = 120;
 
@@ -693,7 +692,6 @@ export class Tweaks {
     _showBanner(tray, place) {
         const bin = tray._bannerBin;
         const notification = tray._notification;
-        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         notification.acknowledged = true;
         notification.playSound();
         if (notification.urgency === MessageTray.Urgency.CRITICAL ||
@@ -707,14 +705,10 @@ export class Tweaks {
         bin.translation_y = place.y;
         // A new banner comes out of the sidebar. One that is shown already
         // moves to the place of its new size.
-        if (!this._bannerNear || bin.opacity === 0)
-            bin.translation_x = place.x - BANNER_SLIDE * s;
+        const fresh = !this._bannerNear;
         this._bannerNear = true;
-        bin.ease({
-            opacity: 255,
-            translation_x: place.x,
-            duration: MessageTray.ANIMATION_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        comeOut(bin, place.x, {
+            fresh,
             onComplete: () => {
                 tray._notificationState = MessageTray.State.SHOWN;
                 tray._showNotificationCompleted();
@@ -737,17 +731,13 @@ export class Tweaks {
     /** _hideNotification of the shell, with the banner going into the sidebar. */
     _hideBanner(tray, animate) {
         const bin = tray._bannerBin;
-        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         tray._notificationFocusGrabber.ungrabFocus();
         tray._banner.disconnectObject(tray);
         tray._resetNotificationLeftTimeout();
         bin.remove_all_transitions();
         tray._notificationState = MessageTray.State.HIDING;
-        bin.ease({
-            opacity: 0,
-            translation_x: bin.translation_x - BANNER_SLIDE * s,
-            duration: animate ? MessageTray.ANIMATION_TIME : 0,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        goIn(bin, {
+            animate,
             onStopped: () => {
                 tray._notificationState = MessageTray.State.HIDDEN;
                 tray._hideNotificationCompleted();

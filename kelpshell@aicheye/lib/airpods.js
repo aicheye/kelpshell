@@ -1037,7 +1037,10 @@ class Pods {
         case OP_EAR:
             if (b.length >= 8) {
                 const before = this.inEar;
+                const wasInCase = this.ears?.every(e => e === IN_CASE);
                 this.ears = [b[6], b[7]];
+                if (wasInCase && !this.ears.every(e => e === IN_CASE))
+                    this._manager.takenOut(this);
                 this._tipi.earsChanged(b[6] === IN_EAR, b[7] === IN_EAR, b[6] === 0x02 || b[7] === 0x02);
                 this._manager.earsChanged(this, before);
                 this._syncCase();
@@ -1239,7 +1242,8 @@ class Pods {
 
     /**
      * An advertisement of these AirPods. Returns what changed: 'opened'
-     * when the lid opened, 'closed' when it closed, or null.
+     * when the lid opened, 'closed' when it closed, 'out' when a bud came
+     * out of the open case, or null.
      */
     advertised(advert, keys) {
         let battery = null;
@@ -1270,6 +1274,8 @@ class Pods {
         // An advertisement can come late: a close after any opening counts.
         if (!advert.lidOpen && before?.lidOpen)
             return 'closed';
+        if (advert.lidOpen && !advert.bothInCase && fresh && before.bothInCase)
+            return 'out';
         return null;
     }
 
@@ -1435,7 +1441,8 @@ export class AirPods {
     /**
      * fn is called for an event: 'changed' (any change of any AirPods),
      * 'arrived' (pods: connected and their battery reported), 'opened'
-     * (pods: their case opened nearby), 'closed' (pods: it closed).
+     * (pods: their case opened nearby), 'closed' (pods: it closed), 'out'
+     * (pods: a bud came out of the case).
      * Returns an id for disconnect().
      */
     connect(event, fn) {
@@ -1742,7 +1749,8 @@ export class AirPods {
             if (pods.open) {
                 // Opened again while both buds are back in the case and
                 // still connected: the card of an opened case as well.
-                if (change === 'closed' || (change === 'opened' && advert.bothInCase))
+                if (change === 'closed' || change === 'out' ||
+                    (change === 'opened' && advert.bothInCase))
                     this._emit(change, pods);
                 if (change === 'closed' && advert.bothInCase)
                     pods.disconnectInCase('lid closed on both buds');
@@ -1799,6 +1807,10 @@ export class AirPods {
 
     arrived(pods) {
         this._emit('arrived', pods);
+    }
+
+    takenOut(pods) {
+        this._emit('out', pods);
     }
 
     connectFailed(pods) {
