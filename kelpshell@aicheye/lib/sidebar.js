@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The sidebar: a column of cards on the left edge of the primary monitor.
-// Clock, workspace minimap, media, notifications, downloads, privacy,
-// AirPods, and status controls. Cards that have nothing to show (no player, no
+// Clock, workspace minimap, media, notifications, downloads, privacy, and
+// status controls. Cards that have nothing to show (no player, no
 // notifications, an empty downloads folder, nothing recorded or listened
 // to) are hidden. The downloads card is lib/downloads.js.
 
@@ -4569,6 +4569,31 @@ class OutputMenu extends SideMenu {
     constructor(sidebar, control) {
         super(sidebar, 'kelp-output-menu');
         this._control = control;
+        // AirPods (lib/airpods.js) are not shown anywhere else, as on macOS:
+        // their row here has their battery, and connected ones have their
+        // listening modes and a row for their settings under it. When they
+        // connect a popup shows their battery for a few seconds.
+        this._airpods = sidebar.airpods;
+        this._settings = new AirPodsMenu(sidebar);
+        this._popup = new AirPodsPopup(sidebar);
+        this._airpods?.onChanged(() => {
+            if (!this._overlay)
+                return;
+            const pods = this._settings.pods;
+            this._settings.sync(pods?.open ? pods : null);
+            // After the click that changed a mode: its button is in the rows.
+            if (!this._rebuildId) {
+                this._rebuildId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+                    this._rebuildId = 0;
+                    this._rebuild();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+        });
+        this._airpods?.onArrived(pods => {
+            if (this._overlay && sidebar.config.values.airpods.popup)
+                this._popup.show(pods, sidebar.quickSettingsSource);
+        });
         // The ids of the devices. libgvc has no list of them, only a signal
         // for each one that comes and goes. Those that were there before
         // this was made are read in open(), see _known().
@@ -4589,7 +4614,59 @@ class OutputMenu extends SideMenu {
 
     destroy() {
         this._control.disconnectObject(this);
+        if (this._rebuildId)
+            GLib.source_remove(this._rebuildId);
+        this._rebuildId = 0;
+        this._settings.destroy();
+        this._popup.destroy();
         super.destroy();
+    }
+
+    /** The AirPods whose control channel is open that are this device, or null. */
+    _podsOf(device, stream) {
+        const name = (stream?.get_name() ?? '').toUpperCase();
+        const description = device.get_description();
+        return this._airpods?.connected.find(pods => {
+            const address = pods.address.replace(/:/g, '_');
+            return (address && name.includes(address)) || description === pods.name;
+        }) ?? null;
+    }
+
+    /** The modes of the AirPods in a row, the one in use marked, and a row for their settings. */
+    _addAirPods(pods) {
+        if (pods.mode !== null) {
+            const modes = new St.BoxLayout({style_class: 'kelp-airpods-modes kelp-airpods-menu-modes'});
+            for (const mode of pods.modes) {
+                const button = new St.Button({
+                    style_class: 'kelp-airpods-mode',
+                    child: new St.Icon({gicon: airpodsModeIcon(mode), style_class: 'kelp-icon'}),
+                    accessible_name: AIRPODS_MODES[mode].name,
+                    can_focus: true,
+                    x_expand: true,
+                });
+                if (mode === pods.mode)
+                    button.add_style_pseudo_class('checked');
+                button.connect('clicked', () => pods.setMode(mode));
+                modes.add_child(button);
+            }
+            this._list.add_child(modes);
+            // The name of the mode in use, as macOS has it under the icons.
+            this._list.add_child(label(AIRPODS_MODES[pods.mode]?.name ?? '', 'kelp-airpods-mode-name',
+                {x_align: Clutter.ActorAlign.CENTER}));
+        }
+        const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
+        box.add_child(new St.Label({
+            text: 'AirPods Settings', x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-name',
+        }));
+        const actor = new St.Button({style_class: 'kelp-side-row', child: box, x_expand: true});
+        const anchor = this._anchor;
+        const run = () => {
+            this.close();
+            this._settings.toggle(anchor, pods);
+        };
+        this._list.add_child(actor);
+        this._rows.push(this._row({actor, run}));
     }
 
     open(anchor) {
@@ -4636,7 +4713,14 @@ class OutputMenu extends SideMenu {
             const device = control.lookup_output_id(id);
             if (!device)
                 continue;
-            const [name, origin] = outputNames(device, control.get_stream_from_device(device));
+            const stream = control.get_stream_from_device(device);
+            const pods = this._podsOf(device, stream);
+            let [name, origin] = outputNames(device, stream);
+            // For AirPods the battery: the lowest of the parts that are worn.
+            const worn = pods ? [pods.battery.headset, pods.battery.left, pods.battery.right]
+                .filter(b => b).sort((x, y) => x.level - y.level) : [];
+            if (worn.length > 0)
+                origin = `${worn[0].level}%`;
             // x_expand on the box itself: with it only on a label inside,
             // the box of a row does not take the width of the button, and
             // the row is drawn in its middle.
@@ -4673,6 +4757,8 @@ class OutputMenu extends SideMenu {
             };
             this._list.add_child(actor);
             this._rows.push(this._row({actor, run}));
+            if (pods)
+                this._addAirPods(pods);
         }
         if (this._rows.length === 0)
             this._list.add_child(label('No output devices', 'kelp-side-empty'));
@@ -5399,9 +5485,7 @@ const AIRPODS_MODES = {
 };
 // A battery at or under this, percent, is drawn red.
 const AIRPODS_LOW = 20;
-// Logical px: the picture in the card, in the collapsed card, in the popup.
-const AIRPODS_PICTURE = 44;
-const AIRPODS_PICTURE_COLLAPSED = 34;
+// Logical px: the picture in the popup.
 const AIRPODS_PICTURE_POPUP = 96;
 // The popup is shown this long after AirPods connect, ms.
 const AIRPODS_POPUP_MS = 4000;
@@ -5504,159 +5588,6 @@ class AirPodsLevels {
     }
 }
 
-// The card of the AirPods whose control channel is open (lib/airpods.js),
-// shown while they are connected: their picture and name, the battery of
-// each part, and the listening modes, the one in use marked, as the
-// AirPods module of the macOS Control Center has them. A click on the
-// picture or the name opens their settings (AirPodsMenu). Collapsed, the
-// card has the picture, the lowest battery and the mode in use, which a
-// click changes to the next.
-class AirPodsCard {
-    constructor(sidebar) {
-        this._sidebar = sidebar;
-        this._airpods = sidebar.airpods;
-        this._collapsed = false;
-        this._pods = null;
-        this._pictureKey = null;
-        this._modesKey = null;
-
-        this._picture = new St.Bin({style_class: 'kelp-airpods-picture'});
-        this._name = label('', 'kelp-airpods-name', {
-            x_expand: true, y_align: Clutter.ActorAlign.CENTER,
-        });
-        this._name.clutter_text.ellipsize = Pango.EllipsizeMode.END;
-        const headBox = new St.BoxLayout({style_class: 'kelp-airpods-head-box', x_expand: true});
-        headBox.add_child(this._picture);
-        headBox.add_child(this._name);
-        this._head = new St.Button({
-            style_class: 'kelp-row-button kelp-airpods-head',
-            child: headBox,
-            x_expand: true,
-            can_focus: true,
-        });
-        this._head.connect('clicked', () => {
-            if (this._pods)
-                this._menu.toggle(this.actor, this._pods);
-        });
-
-        this._levels = new AirPodsLevels();
-        this._modes = new St.BoxLayout({style_class: 'kelp-airpods-modes', x_expand: true});
-        this._modeName = label('', 'kelp-airpods-mode-name', {x_align: Clutter.ActorAlign.CENTER});
-
-        const content = new St.BoxLayout({style_class: 'kelp-airpods', orientation: VERTICAL});
-        content.add_child(this._head);
-        content.add_child(this._levels.actor);
-        content.add_child(this._modes);
-        content.add_child(this._modeName);
-        this._full = new FullHeight(content);
-        const surface = new St.Bin({style_class: 'kelp-card kelp-card-cut', child: this._full});
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false}, true);
-        this.slot = new CardSlot(this.actor);
-        this._shown = false;
-
-        this._menu = new AirPodsMenu(sidebar);
-        this._popup = new AirPodsPopup(sidebar);
-        this._airpods?.onChanged(() => this._sync());
-        this._airpods?.onArrived(pods => {
-            if (sidebar.config.values.airpods.popup)
-                this._popup.show(pods, this.actor.mapped ? this.actor : null);
-        });
-        this._sync();
-    }
-
-    _sync() {
-        if (!this.actor)
-            return;
-        const pods = this._airpods?.connected[0] ?? null;
-        this._menu.sync(pods);
-        if (!pods) {
-            this._shown = false;
-            this._pods = null;
-            this.slot.setShown(false);
-            return;
-        }
-        // A new pair, other modes or another kind change the height of
-        // the card, which then eases to it.
-        const modesKey = `${pods.path} ${pods.modes.join()} ${this._collapsed}`;
-        const change = () => this._fill(pods, modesKey);
-        if (this._shown && this._modesKey !== modesKey)
-            this._full.easeOver(change);
-        else
-            change();
-        this._pods = pods;
-        this._shown = true;
-        this.slot.setShown(true);
-    }
-
-    _fill(pods, modesKey) {
-        const file = pods.picture?.get_path() ?? pods.kind;
-        const pictureKey = `${file} ${this._collapsed}`;
-        if (pictureKey !== this._pictureKey) {
-            this._pictureKey = pictureKey;
-            this._picture.child = airpodsPicture(pods,
-                this._collapsed ? AIRPODS_PICTURE_COLLAPSED : AIRPODS_PICTURE);
-        }
-        this._name.text = pods.name;
-        this._levels.set(pods);
-
-        if (modesKey !== this._modesKey) {
-            this._modesKey = modesKey;
-            this._modes.destroy_all_children();
-            this._modeButtons = new Map();
-            for (const mode of pods.modes) {
-                const button = new St.Button({
-                    style_class: 'kelp-airpods-mode',
-                    child: new St.Icon({gicon: airpodsModeIcon(mode), style_class: 'kelp-icon'}),
-                    accessible_name: AIRPODS_MODES[mode].name,
-                    can_focus: true,
-                    x_expand: true,
-                });
-                button.connect('clicked', () => {
-                    const p = this._pods;
-                    if (!p)
-                        return;
-                    if (this._collapsed) {
-                        // The next mode of the AirPods after the one in use.
-                        const modes = p.modes;
-                        p.setMode(modes[(modes.indexOf(p.mode) + 1) % modes.length]);
-                    } else {
-                        p.setMode(mode);
-                    }
-                });
-                this._modes.add_child(button);
-                this._modeButtons.set(mode, button);
-            }
-        }
-        const current = pods.mode;
-        for (const [mode, button] of this._modeButtons) {
-            if (mode === current)
-                button.add_style_pseudo_class('checked');
-            else
-                button.remove_style_pseudo_class('checked');
-            // Collapsed, the one in use alone.
-            button.visible = !this._collapsed || mode === current ||
-                (current === null && mode === pods.modes[0]);
-        }
-        this._modes.visible = current !== null;
-        this._modeName.text = AIRPODS_MODES[current]?.name ?? '';
-        this._modeName.visible = !this._collapsed && current !== null;
-    }
-
-    setCollapsed(collapsed) {
-        this._collapsed = collapsed;
-        this._name.visible = !collapsed;
-        this._levels.setCollapsed(collapsed);
-        this._modes.orientation = collapsed ? VERTICAL : HORIZONTAL;
-        this._sync();
-    }
-
-    destroy() {
-        this._menu.destroy();
-        this._popup.destroy();
-        this.actor = null;
-    }
-}
-
 // Shown next to the sidebar for a few seconds when AirPods connect, as
 // macOS and iOS show a card then: the picture, the name and the battery.
 class AirPodsPopup {
@@ -5721,6 +5652,10 @@ class AirPodsMenu extends SideMenu {
     toggle(anchor, pods) {
         this._pods = pods;
         super.toggle(anchor);
+    }
+
+    get pods() {
+        return this.isOpen ? this._pods : null;
     }
 
     /** The AirPods changed, or went (null). */
@@ -5995,10 +5930,9 @@ export class Sidebar {
         this._downloads = new DownloadsCard(this, state?.downloads);
         this._system = new SystemCard(this);
         this._privacy = new PrivacyCard(this);
-        this._airpods = new AirPodsCard(this);
         this._controls = new ControlsCard(this, state?.background);
         this._cards = [this._clock, this._minimap, this._media, this._notifications,
-            this._downloads, this._system, this._privacy, this._airpods, this._controls];
+            this._downloads, this._system, this._privacy, this._controls];
         // The whole of a card stops a click, its padding too.
         for (const card of this._cards)
             card.actor.reactive = true;
@@ -6030,11 +5964,10 @@ export class Sidebar {
         // under it, and the controls card, in a box with no spacing of its
         // own: see CardSlot.
         this._systemSlot = new CardSlot(this._system.actor);
-        this._gapSlots.push(this._privacy.slot, this._airpods.slot);
+        this._gapSlots.push(this._privacy.slot);
         const bottom = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
         bottom.add_child(this._systemSlot);
         bottom.add_child(this._privacy.slot);
-        bottom.add_child(this._airpods.slot);
         bottom.add_child(this._controls.actor);
         this.actor.add_child(bottom);
 

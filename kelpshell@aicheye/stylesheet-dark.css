@@ -861,32 +861,9 @@
 
 /* ---------- AirPods ---------- */
 
-.kelp-airpods {
-  padding: 6px;
-  spacing: 6px;
-}
-.collapsed .kelp-airpods {
-  padding: 4px;
-}
-.kelp-airpods-head {
-  padding: 4px 6px;
-}
-.collapsed .kelp-airpods-head {
-  padding: 4px 0;
-}
-.kelp-airpods-head-box {
-  spacing: 8px;
-}
-.kelp-airpods-name {
-  font-size: 13px;
-  font-weight: 700;
-}
 .kelp-airpods-levels {
   spacing: 6px;
   padding: 0 4px;
-}
-.collapsed .kelp-airpods-levels {
-  padding: 0 2px;
 }
 .kelp-airpods-level {
   spacing: 4px;
@@ -912,9 +889,12 @@
   font-feature-settings: "tnum";
   color: rgba(255, 255, 255, 0.62);
 }
-/* 9px: behind the 6px padding of the card. */
+/* 9px: behind the 6px padding of the menu. */
 .kelp-airpods-modes {
   spacing: 2px;
+}
+.kelp-airpods-menu-modes {
+  margin: 2px 4px 0 4px;
 }
 .kelp-airpods-mode {
   border-radius: 9px;
@@ -935,6 +915,7 @@
   background-color: rgba(255, 255, 255, 0.20);
 }
 .kelp-airpods-mode-name {
+  padding-bottom: 4px;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.62);
 }
