@@ -250,6 +250,9 @@ const HOST_STATE_MASK = 0x0f;
 // The laptop counts as in use with input this recent: a Mac in use takes
 // AirPods whose case opens even while an iPhone has them idle.
 const IN_USE_MS = 60000;
+// AirPods that another device took from here are not taken back from an
+// advertisement for this long, ms.
+const RECLAIM_AFTER_MS = 300000;
 // Advertisements weaker than this are not of AirPods near this computer.
 const ADVERT_RSSI = -80;
 // Without their IRK, AirPods of the same model this close are taken for
@@ -1225,6 +1228,7 @@ export class AirPods {
         this._pods = new Map();
         // The players this paused, by reason ('ears', 'handoff'), by bus name.
         this._paused = {ears: new Set(), handoff: new Set()};
+        this._movedAt = 0;
         // The volume before a conversation lowered it, and the one it was
         // lowered to: {sink, before, lowered}.
         this._ducked = null;
@@ -1665,9 +1669,13 @@ export class AirPods {
         const idle = state === HOST_STATE_IDLE;
         const worn = a.inEar && !a.bothInCase;
         const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
-        // Idle with another device, only when the case has just opened:
-        // worn AirPods that another device has just taken stay there.
-        if ((free && (trigger === 'lid' || worn)) || (idle && inUse && trigger === 'lid')) {
+        // Idle with another device while this computer is in use: as a Mac
+        // in use, it takes them when the case opens or they are put in.
+        // Not for a while after another device took them from here: they
+        // went back and forth.
+        const takenLately = GLib.get_monotonic_time() - this._movedAt < RECLAIM_AFTER_MS * 1000;
+        if ((free && (trigger === 'lid' || worn)) ||
+            (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
             log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
             pods.connect();
         // Idle with another device: only for playback started here.
@@ -1730,6 +1738,7 @@ export class AirPods {
 
     /** Another device kept the AirPods. wasHere: they played from this computer before. */
     moved(pods, wasHere) {
+        this._movedAt = GLib.get_monotonic_time();
         if (!wasHere || !this.values.switching)
             return;
         const other = pods.otherDevice ?? 'another device';

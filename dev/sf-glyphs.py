@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Write glyphs of the SF Symbols font as symbolic SVGs, for
-# dev/airpods-symbols.sh: square, the glyph in the middle with a little
-# room around it.
+# dev/airpods-symbols.sh: square, the glyph in the middle, as wide or as
+# high as the square.
 #
 #   sf-glyphs.py FONT DIR name=CODE...
 #
@@ -13,8 +13,9 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.ttLib import TTFont
 
-# The room around the glyph, as a share of its larger side.
-ROOM = 0.08
+# Room around the glyph, as a share of its larger side: none, as the
+# symbolic icons of the theme fill their square.
+ROOM = 0
 
 font_path, out_dir = sys.argv[1], sys.argv[2]
 font = TTFont(font_path)
