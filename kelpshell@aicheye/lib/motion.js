@@ -27,8 +27,8 @@ function slide() {
 
 /**
  * actor comes out of the sidebar to translation_x x. One that is not shown
- * starts SLIDE px left of it; one that is shown, or on its way in, moves on
- * from where it is. The move starts once the actor has been drawn
+ * starts SLIDE px left of it and see-through; one that is shown, or on its
+ * way in, moves on from where it is. The move starts once the actor has been drawn
  * (settle.js). fresh: start SLIDE px left of x also when shown.
  * onComplete: when it is there.
  */
@@ -37,8 +37,11 @@ export function comeOut(actor, x = 0, {fresh = false, onComplete} = {}) {
     leaving.delete(actor);
     actor.remove_all_transitions();
     actor.show();
-    if (hidden)
+    if (hidden) {
         actor.translation_x = x - slide();
+        // A rehearsal (lib/warm.js) leaves the actor opaque.
+        actor.opacity = 0;
+    }
     easeSettled(actor, {
         opacity: 255,
         translation_x: x,
