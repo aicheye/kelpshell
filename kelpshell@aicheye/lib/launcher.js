@@ -21,7 +21,8 @@
 // with the text cursor at the end), and Enter does the one chosen.
 //
 // An app, a site or a system action picked for a text moves up the next
-// time that text, or its start, is typed (lib/picks.js).
+// time that text or a similar one is typed, and a pick that was a mistake
+// is taken back (lib/picks.js).
 //
 // The rows are in three parts, in this order: local results, the web search,
 // provider results. Provider results arrive after the others, and each
@@ -836,7 +837,7 @@ export class Launcher {
         if (!result.activate)
             return;
         if (result.key)
-            this._picks.add(this._entry.text, result.key);
+            this._picks.add(this._entry.text, result.key, result.kept?.() ?? null);
         this.close();
         try {
             result.activate(alternate);
@@ -885,6 +886,11 @@ export class Launcher {
         const running = app.get_n_windows() > 0;
         return {
             key: `app:${app.get_id()}`,
+            // An app this starts and that still has a window later was wanted.
+            kept: () => {
+                const had = app.get_n_windows() > 0;
+                return () => !had && app.get_n_windows() > 0;
+            },
             gicon: app.get_icon(),
             title: app.get_name(),
             subtitle: entry.description === app.get_name() ? '' : entry.description,
@@ -1081,7 +1087,7 @@ export class Launcher {
             scored.push({score: symbol.score * weight, result: this._glyphResult(symbol, 'Symbol')});
         }
 
-        // What was picked before for this text goes up.
+        // What was picked before for this text or a similar one goes up.
         const picked = this._picks.scores(raw);
         for (const s of scored)
             s.score += picked.get(s.result.key) ?? 0;

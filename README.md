@@ -84,7 +84,7 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 - A file found has Open With, Copy Path, Show in Folder and Move to Trash at its end: Tab goes through them.
 - A query that starts with `>` runs a command. A typed web address opens in the browser.
 - Enter opens the selected result. Ctrl+Enter opens a new window of an app that is already running.
-- Learns what you pick: an app, site or system action chosen after typing `1` moves up the next time you type `1`.
+- Learns what you pick: an app, site or system action chosen after typing `1` moves up for `1`, and less for similar text (`1p`, `pass`). A wrong pick is taken back: pick a row, then within a minute search something similar and pick another, and the second counts for both searches.
 
 ### Window switcher
 
