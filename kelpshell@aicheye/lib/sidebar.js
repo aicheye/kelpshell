@@ -4654,7 +4654,14 @@ class OutputMenu extends SideMenu {
 
     /** The modes of the AirPods in a row, the one in use marked, and a row for their settings. */
     _addAirPods(pods) {
+        // All under the name of the AirPods, at the left of their name, so
+        // the rows read as one group with the row of the AirPods.
         if (pods.mode !== null && pods.modes.length > 0) {
+            const group = new St.BoxLayout({
+                style_class: 'kelp-airpods-menu-group',
+                orientation: Clutter.Orientation.VERTICAL,
+            });
+            // One track with the buttons in it, as a segmented control.
             const modes = new St.BoxLayout({style_class: 'kelp-airpods-modes kelp-airpods-menu-modes'});
             for (const mode of pods.modes) {
                 const button = new St.Button({
@@ -4669,17 +4676,22 @@ class OutputMenu extends SideMenu {
                 button.connect('clicked', () => pods.setMode(mode));
                 modes.add_child(button);
             }
-            this._list.add_child(modes);
+            group.add_child(modes);
             // The name of the mode in use, as macOS has it under the icons.
-            this._list.add_child(label(AIRPODS_MODES[pods.mode]?.name ?? '', 'kelp-airpods-mode-name',
+            group.add_child(label(AIRPODS_MODES[pods.mode]?.name ?? '', 'kelp-airpods-mode-name',
                 {x_align: Clutter.ActorAlign.CENTER}));
+            this._list.add_child(group);
         }
         const box = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
         box.add_child(new St.Label({
             text: 'AirPods Settings', x_expand: true,
-            y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-name',
+            y_align: Clutter.ActorAlign.CENTER, style_class: 'kelp-output-origin',
         }));
-        const actor = new St.Button({style_class: 'kelp-side-row', child: box, x_expand: true});
+        // It opens a menu of its own, in the column of the check marks.
+        box.add_child(new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-output-check'}));
+        const actor = new St.Button({
+            style_class: 'kelp-side-row kelp-airpods-settings-row', child: box, x_expand: true,
+        });
         const anchor = this._anchor;
         const run = () => {
             this.close();
