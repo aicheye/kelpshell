@@ -29,7 +29,7 @@ import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
-import {SideMenu, openMenuRects, watchMenus} from './menu.js';
+import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
@@ -5256,7 +5256,8 @@ class TrayRow {
 /**
  * The level of the output next to the volume icon of the collapsed sidebar,
  * while it changes: a bar on a small card that comes out of the sidebar
- * and goes back VOLUME_FLYOUT_MS after the last change.
+ * and goes back VOLUME_FLYOUT_MS after the last change. Not while a panel
+ * is open, which has a volume slider of its own.
  */
 class VolumeFlyout {
     constructor(sidebar) {
@@ -5272,10 +5273,16 @@ class VolumeFlyout {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        this._unwatchMenus = watchMenus(() => {
+            if (anyMenuOpen())
+                this.hide();
+        });
     }
 
     /** Show level (0 to 1) next to anchor, and go after a while. */
     show(level, anchor) {
+        if (anyMenuOpen())
+            return;
         this._bar.fraction = level;
         if (!this.actor.visible || isLeaving(this.actor)) {
             placeBeside(this._sidebar, this.actor, anchor);
@@ -5298,6 +5305,7 @@ class VolumeFlyout {
     }
 
     destroy() {
+        this._unwatchMenus();
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;

@@ -52,6 +52,11 @@ export function openMenuRects() {
     return rects;
 }
 
+/** Whether a menu is open. */
+export function anyMenuOpen() {
+    return openMenus.size > 0;
+}
+
 /** fn() whenever a menu opens, closes or moves. Returns the function that stops it. */
 export function watchMenus(fn) {
     watchers.add(fn);
@@ -414,20 +419,18 @@ export class SideMenu {
                 this._select(index);
             return Clutter.EVENT_PROPAGATE;
         });
+        // Only this row is touched: a menu that fills again destroys its
+        // rows one by one, and the row under the pointer gets this as it
+        // goes, while the rows before it in this._rows are destroyed.
         row.actor.connect('leave-event', (_a, event) => {
             const to = event.get_related();
-            if (this._rows[this._selected] === row && !(to && row.actor.contains(to)))
-                this._unselect();
+            if (this._rows[this._selected] === row && !(to && row.actor.contains(to))) {
+                this._selected = -1;
+                row.actor.remove_style_pseudo_class('selected');
+            }
             return Clutter.EVENT_PROPAGATE;
         });
         return row;
-    }
-
-    /** No row is chosen. */
-    _unselect() {
-        this._selected = -1;
-        for (const row of this._rows)
-            row.actor.remove_style_pseudo_class('selected');
     }
 
     /**
