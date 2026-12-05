@@ -7170,6 +7170,11 @@ export class Sidebar {
      * slide's and the peek's, so there they only fade. The strut keeps its
      * width: the windows do not move for the overview.
      */
+    /** How far overviewAway() moves the sidebar to the left, px. */
+    awayShift() {
+        return this._covered !== true ? this._margin() + this._cardWidth() : 0;
+    }
+
     overviewAway(away, ms = 0) {
         const actor = this.actor;
         if (!actor)

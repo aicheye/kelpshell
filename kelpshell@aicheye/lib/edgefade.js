@@ -146,6 +146,86 @@ export class EdgeFade {
         this._level = 1;         // how much of the darkening and the blur is drawn, see fadeTo()
         this._shadeFull = null;  // the shade at level 1
         this._levelTimeline = null;
+        this._offset = 0;        // px the edge is moved by, see slideTo()
+        this._slideTimeline = null;
+    }
+
+    /**
+     * Move the edge of the darkening and the blur by offset px (to the
+     * left when it is less than 0), eased there over ms: they go and come
+     * with the sidebar when it slides out for the overview. What the blur
+     * shows stays where it is; only its edge moves.
+     */
+    slideTo(offset, ms = 0) {
+        this._slideTimeline?.stop();
+        this._slideTimeline = null;
+        const from = this._offset;
+        if (ms <= 0 || from === offset || !St.Settings.get().enable_animations) {
+            this._setOffset(offset);
+            return;
+        }
+        const timeline = new Clutter.Timeline({actor: global.stage, duration: ms});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        timeline.connect('new-frame', () =>
+            this._setOffset(from + (offset - from) * timeline.get_progress()));
+        timeline.connect('stopped', (_t, finished) => {
+            if (finished)
+                this._setOffset(offset);
+            if (this._slideTimeline === timeline)
+                this._slideTimeline = null;
+        });
+        this._slideTimeline = timeline;
+        timeline.start();
+    }
+
+    _setOffset(offset) {
+        this._offset = offset;
+        if (!this.actor)
+            return;
+        for (const layer of [this.actor, this.frost]) {
+            layer.translation_x = offset;
+            for (const child of layer.get_children())
+                child.translation_x = -offset;
+        }
+        this._applyShade();
+    }
+
+    /** The shade at its level and offset, to the window shader. */
+    _applyShade() {
+        const full = this._shadeFull;
+        const level = this._level;
+        const dx = this._offset;
+        const shade = full && level > 0
+            ? {...full, x0: full.x0 + dx, ramp: full.ramp + dx, x1: full.x1 + dx, strength: full.strength * level}
+            : null;
+        const key = JSON.stringify(full) + level + dx;
+        if (key === this._shadeKey)
+            return false;
+        this._shadeKey = key;
+        setShade(shade);
+        for (const actor of global.get_window_actors())
+            actor.queue_redraw();
+        return true;
+    }
+
+    /** How far the darkening and the blur reach from the monitor edge, px. */
+    reach() {
+        const full = this._shadeFull;
+        return Math.max(full ? full.x1 - full.x0 : 0,
+            this.frost?.visible ? this.frost.x + this.frost.width - (full?.x0 ?? this.frost.x) : 0);
+    }
+
+    /**
+     * Draw the darkening and the blur over sibling, a cover of the
+     * windows in the same group, or back where they are with null.
+     */
+    stackOver(sibling) {
+        if (!this.actor)
+            return;
+        const ui = this.actor.get_parent();
+        const below = sibling ?? global.window_group;
+        ui.set_child_above_sibling(this.actor, below);
+        ui.set_child_above_sibling(this.frost, below);
     }
 
     /**
@@ -180,11 +260,7 @@ export class EdgeFade {
         this._level = level;
         if (!this.actor)
             return;
-        const full = this._shadeFull;
-        setShade(full && level > 0 ? {...full, strength: full.strength * level} : null);
-        this._shadeKey = JSON.stringify(full) + level;
-        for (const actor of global.get_window_actors())
-            actor.queue_redraw();
+        this._applyShade();
         this.frost.opacity = Math.round(255 * level);
         this.actor.opacity = Math.round(255 * level);
     }
@@ -216,6 +292,8 @@ export class EdgeFade {
     disable() {
         this._levelTimeline?.stop();
         this._levelTimeline = null;
+        this._slideTimeline?.stop();
+        this._slideTimeline = null;
         if (this._soonId)
             GLib.source_remove(this._soonId);
         this._soonId = 0;
@@ -352,12 +430,9 @@ export class EdgeFade {
             };
         }
         this._shadeFull = shade;
-        if (shade && this._level < 1)
-            shade = this._level > 0 ? {...shade, strength: shade.strength * this._level} : null;
-        const shadeKey = JSON.stringify(this._shadeFull) + this._level;
-        if (shadeKey !== this._shadeKey) {
-            this._shadeKey = shadeKey;
-            setShade(shade);
+        const before = this._shadeKey;
+        this._applyShade();
+        if (this._shadeKey !== before) {
             if (this._room !== null) {
                 // The shader reads the shade at every paint, so the windows
                 // are only painted again, and their clones in the blurred
@@ -520,6 +595,7 @@ export class EdgeFade {
             this._layers = look.levels.map(level => {
                 const layer = glass.createLayer([[0, 0, 0], 0, 1], level);
                 this.frost.add_child(layer);
+                layer.translation_x = -this._offset;
                 return layer;
             });
         }
@@ -551,5 +627,6 @@ export class EdgeFade {
             source, x: -x, y: 0, width: band.full[0], height: band.full[1],
         }));
         this.actor.add_child(slice);
+        slice.translation_x = -this._offset;
     }
 }

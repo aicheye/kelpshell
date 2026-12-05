@@ -63,7 +63,6 @@ const BACK_MS = 360;           // the closing: a window to its real place and si
 const DIM_MS = 300;            // the darkening of the wallpaper, in and out
 const FLOAT_MS = 200;          // a window on no strip fades where it is
 const SIDEBAR_MS = 320;        // the sidebar out and back
-const FADE_BACK_MS = 240;      // the darkening and blur under the sidebar, back after the closing
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const SCROLL_MS = 120;
@@ -416,21 +415,29 @@ export class Overview {
         this._raiseActive(target);
         if (win)
             this._raiseWindow(win);
-        // The darkening and blur under the sidebar are drawn under the
-        // picture of the wallpaper: they come back once it is gone
-        // (_finishClose), and not while it hides them.
-        this._sidebarAway(false, SIDEBAR_MS, false);
+        this._sidebarAway(false, SIDEBAR_MS);
         this._closing = this._animate(BACK_MS, () => this._finishClose());
     }
 
     /** Send the sidebar away for the overview, or bring it back, over ms. */
-    _sidebarAway(away, ms, fade = true) {
+    _sidebarAway(away, ms) {
         if (away === this._away)
             return;
         this._away = away;
         this.sidebar?.overviewAway(away, ms);
-        if (fade)
-            this._tiling.fade?.fadeTo(away ? 0 : 1, ms);
+        // The darkening and blur under the sidebar slide out and in with it,
+        // all the way, as they reach past its cards. Over a fullscreen
+        // window the sidebar only fades, and they fade with it.
+        const fade = this._tiling.fade;
+        const shift = this.sidebar?.awayShift?.() ?? 0;
+        if (!away) {
+            fade?.slideTo(0, ms);
+            fade?.fadeTo(1, ms);
+        } else if (shift > 0) {
+            fade?.slideTo(-Math.max(shift, fade.reach()), ms);
+        } else {
+            fade?.fadeTo(0, ms);
+        }
     }
 
     /** The clone of win over every other. */
@@ -448,8 +455,7 @@ export class Overview {
         this._timeline = null;
         this._base?.destroy();
         this._base = null;
-        if (!this.isOpen)
-            this._tiling.fade?.fadeTo(1, FADE_BACK_MS);
+        this._tiling.fade?.stackOver(null);
         for (const node of [...this._nodes]) {
             if (node.kind !== 'row' && node.kind !== 'veil')
                 this._drop(node);
@@ -509,8 +515,12 @@ export class Overview {
             ui.set_child_below_sibling(this._overlay, sidebar);
         else
             ui.set_child_above_sibling(this._overlay, null);
-        if (this._base)
+        if (this._base) {
             ui.set_child_below_sibling(this._base, this._overlay);
+            // Over the picture of the wallpaper, so that they are seen as
+            // they slide.
+            this._tiling.fade?.stackOver(this._base);
+        }
     }
 
     // ---- the model and its layout ----
