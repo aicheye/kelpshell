@@ -3,6 +3,8 @@
 // The workspace overview (Super+O): every workspace of the primary monitor
 // as one row, each row its strip of columns drawn smaller, in their order
 // and at their widths, with the windows of a column stacked as they are.
+// Each other monitor is one row more under them, without a number: it has
+// the one strip. Its windows fly in from where they are on it.
 // The row of the active workspace is lit, and an empty workspace is an
 // empty row.
 //
@@ -285,7 +287,8 @@ export class Overview {
             if (node.kind === 'veil') {
                 node.now = {...to, o: 0};
                 node.timing = {ms: DIM_MS};
-            } else if (node.kind === 'thumb' && node.ws === active) {
+            } else if (node.kind === 'thumb' && (node.ws === active || node.ws?.monitor !== undefined)) {
+                // Of another monitor: from where it is there, off this one.
                 node.now = this._drawnRect(node.win, to.o) ?? {...to, o: 0};
                 flying.push(node);
             } else if (node.kind === 'float') {
@@ -354,8 +357,10 @@ export class Overview {
         // puts them, under the cover: the windows fly straight to their
         // last places. Following the strip as it scrolled to the picked
         // window made them turn and jump halfway.
+        const pickedStrip = win ? this._tiling.tiles.get(win)?.strip : null;
         for (const strip of this._tiling.strips.values()) {
-            if (strip.workspace !== target)
+            // With the strip of a window picked on another monitor.
+            if (strip.workspace !== target && strip !== pickedStrip)
                 continue;
             const focus = win && this._tiling.tiles.get(win)?.strip === strip
                 ? this._tiling.tiles.get(win).column : null;
@@ -390,7 +395,7 @@ export class Overview {
                 // Once the windows are nearly at their places.
                 node.timing = node.ws === target
                     ? {delay: BACK_MS - FLOAT_MS, ms: FLOAT_MS} : {ms: FLOAT_MS};
-            } else if (node.kind === 'thumb' && node.ws === target) {
+            } else if (node.kind === 'thumb' && (node.ws === target || node.ws?.monitor !== undefined)) {
                 const shown = node.win;
                 node.to = () => this._drawnRect(shown, 255) ?? {...now, o: 0};
                 node.timing = {ms: BACK_MS, ease: EASE.quint};
@@ -530,6 +535,15 @@ export class Overview {
      * order: [{ws, columns: [{width, tiles: [{win, weight}]}]}].
      */
     _model() {
+        const columnsOf = strip => (strip?.columns ?? [])
+            .filter(col => !col.pending && col.tiles.length > 0)
+            .map(col => ({
+                width: col.width,
+                tiles: col.tiles
+                    .filter(t => t.win.get_compositor_private())
+                    .map(t => ({win: t.win, weight: t.weight || 1})),
+            }))
+            .filter(col => col.tiles.length > 0);
         const wm = global.workspace_manager;
         const primary = global.display.get_primary_monitor();
         const strips = [...this._tiling.strips.values()];
@@ -537,25 +551,48 @@ export class Overview {
         for (let i = 0; i < wm.get_n_workspaces(); i++) {
             const ws = wm.get_workspace_by_index(i);
             const strip = strips.find(st => st.workspace === ws && st.monitor === primary);
-            const columns = (strip?.columns ?? [])
-                .filter(col => !col.pending && col.tiles.length > 0)
-                .map(col => ({
-                    width: col.width,
-                    tiles: col.tiles
-                        .filter(t => t.win.get_compositor_private())
-                        .map(t => ({win: t.win, weight: t.weight || 1})),
-                }))
-                .filter(col => col.tiles.length > 0);
-            rows.push({ws, columns});
+            const columns = columnsOf(strip);
+            rows.push({ws, monitor: primary, columns});
+        }
+        // Each other monitor is one row more, under the workspaces: its
+        // strip, with the windows of the active workspace when workspaces
+        // are on every monitor.
+        const active = wm.get_active_workspace();
+        const perMonitor = Meta.prefs_get_workspaces_only_on_primary();
+        for (let m = 0; m < global.display.get_n_monitors(); m++) {
+            if (m === primary)
+                continue;
+            const strip = strips.find(st => st.monitor === m &&
+                (perMonitor ? st.workspace === null : st.workspace === active));
+            rows.push({ws: this._monitorRow(m), monitor: m, columns: columnsOf(strip)});
         }
         return rows;
+    }
+
+    /**
+     * The key of the row of a monitor that is not the primary, in place of
+     * a workspace: the same object for as long as the monitor is there.
+     * Its index() is the active workspace's, whose windows it shows.
+     */
+    _monitorRow(monitor) {
+        this._monitorRows ??= new Map();
+        let row = this._monitorRows.get(monitor);
+        if (!row) {
+            row = {
+                monitor,
+                index: () => global.workspace_manager.get_active_workspace_index(),
+            };
+            this._monitorRows.set(monitor, row);
+        }
+        return row;
     }
 
     _signatureOf(model) {
         const tiles = col => col.tiles.map(t => `${t.win.get_stable_sequence()}*${t.weight}`).join(',');
         return model.map(row => {
             const columns = row.columns.map(col => `${col.width}/${tiles(col)}`).join('|');
-            return `${this._tiling.workspaceId(row.ws)}:${columns}`;
+            const id = row.ws.monitor !== undefined ? `m${row.ws.monitor}` : this._tiling.workspaceId(row.ws);
+            return `${id}:${columns}`;
         }).join(';');
     }
 
@@ -611,14 +648,21 @@ export class Overview {
         const rows = [];
         const wins = new Map();
         const wsOf = new Map();
+        const stripOf = row => {
+            if (row.monitor === undefined || row.monitor === global.display.get_primary_monitor())
+                return stripH;
+            const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(row.monitor);
+            return Math.max(1, area.height - 2 * gap);
+        };
         model.forEach((row, i) => {
+            const rowStripH = stripOf(row);
             const y = Math.round(top + i * (rowH + ROW_GAP * s) - this._scrollY);
             const rect = {x: rowX, y, w: rowW, h: rowH, o: 255};
             const stripW = row.columns.reduce((sum, col) => sum + col.width, 0) +
                 Math.max(0, row.columns.length - 1) * gap;
-            const k = Math.min(innerH / stripH, stripW > 0 ? innerW / stripW : Infinity);
+            const k = Math.min(innerH / rowStripH, stripW > 0 ? innerW / stripW : Infinity);
             const left = innerX + (innerW - stripW * k) / 2;
-            const y0 = y + (rowH - stripH * k) / 2;
+            const y0 = y + (rowH - rowStripH * k) / 2;
             const columns = [];
             let x = 0;
             for (const col of row.columns) {
@@ -626,7 +670,7 @@ export class Overview {
                 columns.push({x: cx, width: col.width * k, wins: col.tiles.map(t => t.win)});
                 // The heights the strip gives the windows of a column.
                 const n = col.tiles.length;
-                const avail = stripH - (n - 1) * gap;
+                const avail = rowStripH - (n - 1) * gap;
                 const total = col.tiles.reduce((sum, t) => sum + t.weight, 0);
                 let ty = 0;
                 let used = 0;
@@ -643,7 +687,7 @@ export class Overview {
                 }
                 x += col.width + gap;
             }
-            rows.push({ws: row.ws, rect, columns});
+            rows.push({ws: row.ws, monitor: row.monitor, rect, columns});
         });
         return {rows, wins, wsOf};
     }
@@ -685,9 +729,10 @@ export class Overview {
         // when the last window of a workspace closes, the shell removes
         // the empty workspace at the end, and the row that goes is the one
         // whose window closed.
-        const last = layout.rows[layout.rows.length - 1];
+        const last = layout.rows.findLast(row => row.ws.monitor === undefined);
         const shown = new Set(layout.rows.map(row => row.ws));
-        const bottom = [...this._rows].reduce((a, b) => !a || b[1].now.y > a[1].now.y ? b : a, null);
+        const bottom = [...this._rows].filter(([ws]) => ws.monitor === undefined)
+            .reduce((a, b) => !a || b[1].now.y > a[1].now.y ? b : a, null);
         const emptied = last && this._rows.get(last.ws);
         if (bottom && emptied && bottom[1] !== emptied && !shown.has(bottom[0]) &&
             last.columns.length === 0) {
@@ -706,7 +751,8 @@ export class Overview {
             }
             this._rest(node, row.rect);
             this._apply(node, node.now);
-            node.label.text = `${i + 1}`;
+            // A monitor's row has no number: it has no workspaces.
+            node.label.text = row.ws.monitor === undefined ? `${i + 1}` : '';
             if (row.ws === active)
                 node.actor.add_style_pseudo_class('checked');
             else
@@ -1114,7 +1160,7 @@ export class Overview {
             return Clutter.EVENT_STOP;
         if (node?.kind === 'thumb')
             this.close(node.win);
-        else if (node?.kind === 'row')
+        else if (node?.kind === 'row' && node.ws.monitor === undefined)
             this.close(null, {index: node.ws.index()});
         else
             this.close();
@@ -1191,6 +1237,7 @@ export class Overview {
         let width = 0;
         const model = this._model().map(row => ({
             ws: row.ws,
+            monitor: row.monitor,
             columns: row.columns.map(col => {
                 if (col.tiles.some(t => t.win === win))
                     width = col.width;
@@ -1220,8 +1267,9 @@ export class Overview {
         const same = target?.row === drag.target?.row && target?.gap === drag.target?.gap;
         if (!same) {
             drag.target = target;
+            const over = target ? drag.base.rows[target.row]?.ws : null;
             for (const node of this._rows.values()) {
-                if (target && node.ws.index() === target.row)
+                if (over && node.ws === over)
                     node.actor.add_style_pseudo_class('drop');
                 else
                     node.actor.remove_style_pseudo_class('drop');
@@ -1269,8 +1317,12 @@ export class Overview {
             const columns = drag.base.rows[target.row]?.columns ?? [];
             const prev = columns[target.gap - 1]?.wins[0] ?? null;
             const next = columns[target.gap]?.wins[0] ?? null;
+            const row = drag.base.rows[target.row];
             try {
-                this._tiling.placeWindow(drag.node.win, target.row, prev, next);
+                if (row?.ws.monitor !== undefined)
+                    this._tiling.placeOnMonitor(drag.node.win, row.ws.monitor, prev, next);
+                else if (row)
+                    this._tiling.placeWindow(drag.node.win, row.ws.index(), prev, next);
             } catch (e) {
                 console.warn(`kelpshell: overview, drop: ${e.message}`);
             }
