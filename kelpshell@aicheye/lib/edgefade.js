@@ -143,6 +143,50 @@ export class EdgeFade {
         this._band = null;       // {monitor, x, y, width, height}
         this._room = null;       // px, see follow()
         this._ends = null;       // [px, px], see follow()
+        this._level = 1;         // how much of the darkening and the blur is drawn, see fadeTo()
+        this._shadeFull = null;  // the shade at level 1
+        this._levelTimeline = null;
+    }
+
+    /**
+     * Draw the darkening and the blur at level (0 to 1) of their strength,
+     * eased there over ms: they come and go with the sidebar, when it
+     * slides out for the overview, at the end of a session and at its
+     * start.
+     */
+    fadeTo(level, ms = 0) {
+        this._levelTimeline?.stop();
+        this._levelTimeline = null;
+        const from = this._level;
+        if (ms <= 0 || from === level || !St.Settings.get().enable_animations) {
+            this._setLevel(level);
+            return;
+        }
+        const timeline = new Clutter.Timeline({actor: global.stage, duration: ms});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        timeline.connect('new-frame', () =>
+            this._setLevel(from + (level - from) * timeline.get_progress()));
+        timeline.connect('stopped', (_t, finished) => {
+            if (finished)
+                this._setLevel(level);
+            if (this._levelTimeline === timeline)
+                this._levelTimeline = null;
+        });
+        this._levelTimeline = timeline;
+        timeline.start();
+    }
+
+    _setLevel(level) {
+        this._level = level;
+        if (!this.actor)
+            return;
+        const full = this._shadeFull;
+        setShade(full && level > 0 ? {...full, strength: full.strength * level} : null);
+        this._shadeKey = JSON.stringify(full) + level;
+        for (const actor of global.get_window_actors())
+            actor.queue_redraw();
+        this.frost.opacity = Math.round(255 * level);
+        this.actor.opacity = Math.round(255 * level);
     }
 
     enable() {
@@ -170,6 +214,8 @@ export class EdgeFade {
     }
 
     disable() {
+        this._levelTimeline?.stop();
+        this._levelTimeline = null;
         if (this._soonId)
             GLib.source_remove(this._soonId);
         this._soonId = 0;
@@ -210,7 +256,7 @@ export class EdgeFade {
             this.actor.hide();
         } else if (this._band) {
             this.actor.remove_all_transitions();
-            this.actor.opacity = 255;
+            this.actor.opacity = Math.round(255 * this._level);
             this.actor.show();
         }
     }
@@ -305,7 +351,10 @@ export class EdgeFade {
                 strength,
             };
         }
-        const shadeKey = JSON.stringify(shade);
+        this._shadeFull = shade;
+        if (shade && this._level < 1)
+            shade = this._level > 0 ? {...shade, strength: shade.strength * this._level} : null;
+        const shadeKey = JSON.stringify(this._shadeFull) + this._level;
         if (shadeKey !== this._shadeKey) {
             this._shadeKey = shadeKey;
             setShade(shade);

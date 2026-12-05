@@ -2126,15 +2126,23 @@
   background-color: rgba(0, 0, 0, 0.22);
 }
 
-/* A workspace: clear over the wallpaper, with its strip of windows in it.
-   The active one is told by its number. */
+/* A workspace: a tint over the wallpaper with a hairline round it, and
+   its strip of windows in it. No material: its blur would show the real
+   windows under the overview. The active one has a stronger tint and line. */
 .kelp-overview-row {
   border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.kelp-overview-row:checked {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 /* The fill in the row: lit for the one a window is held over. */
 .kelp-overview-fill {
-  border-radius: 20px;
+  border-radius: 19px;
 }
 
 .kelp-overview-row:drop .kelp-overview-fill {
