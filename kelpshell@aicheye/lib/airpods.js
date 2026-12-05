@@ -178,34 +178,111 @@ const CASE_DISCONNECT_MS = 1000;
 const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
 
 // Product ids are the p of the device's Modalias (bluetooth:v004CpXXXX);
-// the BLE advertisement has the two bytes the other way. The model numbers
-// are those of support.apple.com/109525; the AirPods report theirs in the
-// information message.
+// the BLE advertisement has the two bytes the other way. Ids and model
+// numbers from MagicPodsCore (src/sdk/aap/enums/AapModelIds.h), AppleDB
+// (deviceFiles/AirPods, deviceFiles/Beats), LibrePods and EarPort, and
+// support.apple.com/109525 for the AirPods; the AirPods report their model
+// number in the information message.
 //
-// kind: 'buds' have a left, a right and a case battery; 'max' have one.
-// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh; for
-// AirPods Max with the colour after it.
+// kind: 'buds' have a left, a right and a case battery; 'max' have one, and
+// one ear sensor (AirPods Max, and Beats with one battery).
+// modes: the listening modes, see Pods.modes: 'adaptive' (off, adaptive,
+// transparency, noise cancellation), 'anc' (off, transparency, noise
+// cancellation), 'ancOnly' (off, noise cancellation), or none.
+// symbol: the SF Symbol of the output list and the volume icon, 'buds' or
+// 'max'; Beats have none and get the theme's headphones.
+// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh, with the
+// first of colors after it where there are colours (AirPods Max: the
+// config's maxColor).
 const MODELS = [
+    // AirPods 1 look as AirPods 2 do.
+    {name: 'AirPods', products: [0x2002], numbers: ['A1523', 'A1722'], kind: 'buds', symbol: 'buds', picture: 'airpods-2'},
+    {name: 'AirPods', products: [0x200f], numbers: ['A2032', 'A2031'], kind: 'buds', symbol: 'buds', picture: 'airpods-2'},
+    {name: 'AirPods', products: [0x2013], numbers: ['A2565', 'A2564'], kind: 'buds', symbol: 'buds', picture: 'airpods-3'},
+    {name: 'AirPods 4', products: [0x2019], numbers: ['A3053', 'A3050', 'A3054'], kind: 'buds', symbol: 'buds', picture: 'airpods-4'},
     {
-        name: 'AirPods Pro 3', products: [0x2027], numbers: ['A3063', 'A3064', 'A3065'],
-        kind: 'buds', picture: 'airpods-pro-3', adaptive: true,
+        name: 'AirPods 4', products: [0x201b], numbers: ['A3056', 'A3055', 'A3057'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-4-anc',
     },
     {
-        name: 'AirPods Pro 2', products: [0x2014, 0x2024],
-        numbers: ['A2931', 'A2699', 'A2698', 'A3047', 'A3048', 'A3049'],
-        kind: 'buds', picture: 'airpods-pro-3', adaptive: true,
+        name: 'AirPods 5', products: [0x2036], numbers: ['A3531', 'A3532', 'A3533'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-5',
     },
     {
-        name: 'AirPods Max', products: [0x200a], numbers: ['A2096'],
-        kind: 'max', picture: 'airpods-max-2020', colors: ['spacegray', 'silver', 'skyblue', 'pink', 'green'],
+        name: 'AirPods 5', products: [0x2030], numbers: ['A3439', 'A3440', 'A3441'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-5-wcc',
     },
     {
-        name: 'AirPods Max', products: [0x201f], numbers: ['A3184'],
-        kind: 'max', picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange'],
+        name: 'AirPods Pro', products: [0x200e], numbers: ['A2084', 'A2083'],
+        kind: 'buds', symbol: 'buds', modes: 'anc', picture: 'airpods-pro-1',
     },
     {
-        name: 'AirPods Max 2', products: [0x202d], numbers: ['A3454'],
-        kind: 'max', picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange'],
+        name: 'AirPods Pro 2', products: [0x2014], numbers: ['A2931', 'A2699', 'A2698', 'A2618', 'A2619'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-pro-2',
+    },
+    {
+        name: 'AirPods Pro 2', products: [0x2024], numbers: ['A3047', 'A3048', 'A3049'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-pro-2-usbc',
+    },
+    // AppleDB gives AirPods Pro 3 a second id, 0x2028.
+    {
+        name: 'AirPods Pro 3', products: [0x2027, 0x2028], numbers: ['A3063', 'A3064', 'A3065'],
+        kind: 'buds', symbol: 'buds', modes: 'adaptive', picture: 'airpods-pro-3',
+    },
+    {
+        name: 'AirPods Max', products: [0x200a], numbers: ['A2096'], kind: 'max', symbol: 'max', modes: 'anc',
+        picture: 'airpods-max-2020', colors: ['spacegray', 'silver', 'skyblue', 'pink', 'green'],
+    },
+    {
+        name: 'AirPods Max', products: [0x201f], numbers: ['A3184'], kind: 'max', symbol: 'max', modes: 'anc',
+        picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange'],
+    },
+    {
+        name: 'AirPods Max 2', products: [0x202d], numbers: ['A3454'], kind: 'max', symbol: 'max', modes: 'adaptive',
+        picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange', 'red'],
+    },
+    // Beats. Those with one battery report it as the headset's.
+    {name: 'Powerbeats3', products: [0x2003], numbers: ['A1747'], kind: 'max'},
+    {name: 'BeatsX', products: [0x2005], numbers: ['A1763'], kind: 'max'},
+    {name: 'Beats Solo3', products: [0x2006], numbers: ['A1796'], kind: 'max'},
+    // AppleDB gives Beats Studio3 a second id, 0x2007.
+    {name: 'Beats Studio3', products: [0x2009, 0x2007], numbers: ['A1914'], kind: 'max', modes: 'ancOnly'},
+    {name: 'Powerbeats Pro', products: [0x200b], numbers: ['A2047', 'A2048', 'A2453', 'A2454'], kind: 'buds'},
+    {name: 'Beats Solo Pro', products: [0x200c], numbers: ['A1881'], kind: 'max', modes: 'anc'},
+    {name: 'Powerbeats', products: [0x200d], numbers: ['A2015'], kind: 'max'},
+    {
+        name: 'Beats Flex', products: [0x2010], numbers: ['A2295'], kind: 'max',
+        picture: 'beats-flex', colors: ['black', 'yellow', 'gray', 'blue'],
+    },
+    {name: 'Beats Studio Buds', products: [0x2011], numbers: ['A2512', 'A2513'], kind: 'buds', modes: 'anc'},
+    {name: 'Beats Fit Pro', products: [0x2012], numbers: ['A2576', 'A2577'], kind: 'buds', modes: 'anc', picture: 'beats-fit-pro'},
+    {
+        name: 'Beats Studio Buds +', products: [0x2016], numbers: ['A2871', 'A2872', 'A2952'], kind: 'buds', modes: 'anc',
+        picture: 'beats-studio-buds-plus', colors: ['black', 'ivory', 'transparent'],
+    },
+    {
+        name: 'Beats Studio Pro', products: [0x2017], numbers: ['A2924'], kind: 'max', modes: 'anc',
+        picture: 'beats-studio-pro', colors: ['black', 'navy', 'sandstone', 'brown'],
+    },
+    {
+        name: 'Powerbeats Pro 2', products: [0x201d], numbers: ['A3157', 'A3158', 'A3159'], kind: 'buds', modes: 'anc',
+        picture: 'powerbeats-pro-2', colors: ['black', 'sand', 'orange', 'purple'],
+    },
+    {
+        name: 'Beats Solo 4', products: [0x2025], numbers: ['A3140'], kind: 'max',
+        picture: 'beats-solo-4', colors: ['black', 'pink', 'blue'],
+    },
+    {
+        name: 'Beats Solo Buds', products: [0x2026], numbers: ['A3150', 'A3151', 'A3153'], kind: 'buds',
+        picture: 'beats-solo-buds', colors: ['black', 'purple', 'gray', 'red'],
+    },
+    {
+        name: 'Powerbeats Fit', products: [0x202f], numbers: ['A3476', 'A3477'], kind: 'buds', modes: 'anc',
+        picture: 'powerbeats-fit', colors: ['black', 'gray', 'pink', 'orange'],
+    },
+    {
+        name: 'Beats 360', products: [0x2038], numbers: ['A3577'], kind: 'max', modes: 'anc',
+        picture: 'beats-360', colors: ['black', 'cloud', 'sky', 'pink'],
     },
 ];
 
@@ -769,13 +846,31 @@ class Pods {
         return this.settings.get(CONTROL.mode) ?? null;
     }
 
-    /** The listening modes these AirPods have, in the order macOS shows them. */
+    /**
+     * The listening modes these AirPods have, in the order macOS shows them;
+     * none for a model without them. An unknown model gets those it
+     * reports.
+     */
     get modes() {
+        let has = this.mode === MODE.ADAPTIVE ? 'adaptive' : 'anc';
+        if (this.model)
+            has = this.model.modes ?? null;
+        if (!has)
+            return [];
         const modes = [MODE.OFF];
-        if (this.model?.adaptive || this.mode === MODE.ADAPTIVE)
+        if (has === 'adaptive' || this.mode === MODE.ADAPTIVE)
             modes.push(MODE.ADAPTIVE);
-        modes.push(MODE.TRANSPARENCY, MODE.ANC);
+        if (has !== 'ancOnly')
+            modes.push(MODE.TRANSPARENCY);
+        modes.push(MODE.ANC);
         return modes;
+    }
+
+    /** 'buds', 'max', or null for the theme's headphones. */
+    get symbol() {
+        if (this.model)
+            return this.model.symbol ?? null;
+        return this.kind;
     }
 
     /** The parts in an ear, or 1 for AirPods Max on a head. */
@@ -795,11 +890,11 @@ class Pods {
     /** The file of the picture, which may not exist. */
     get picture() {
         const model = this.model;
-        if (!model)
+        if (!model?.picture)
             return null;
         let name = model.picture;
         if (model.colors) {
-            const wanted = this._manager.values.maxColor;
+            const wanted = model.symbol === 'max' ? this._manager.values.maxColor : '';
             name += `-${model.colors.includes(wanted) ? wanted : model.colors[0]}`;
         }
         return Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, `${name}.png`]));

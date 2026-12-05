@@ -116,7 +116,7 @@ export const DEFAULTS = {
         popup: true,          // a card with the battery levels next to the sidebar when AirPods connect, and when their case opens nearby
         switching: true,      // share the AirPods with the user's iPhone and Mac: the device that starts playing gets them, as between Apple devices
         caseOpen: true,       // AirPods whose case opens nearby connect at once when no other device uses them; an LE scan runs while none is connected
-        maxColor: '',         // the colour of AirPods Max in their picture: 'midnight', 'starlight', 'blue', 'purple', 'orange'; Lightning ones: 'spacegray', 'silver', 'skyblue', 'pink', 'green'
+        maxColor: '',         // the colour of AirPods Max in their picture: 'midnight', 'starlight', 'blue', 'purple', 'orange' (AirPods Max 2 also 'red'); Lightning ones: 'spacegray', 'silver', 'skyblue', 'pink', 'green'
     },
     commands: {
         terminal: '',         // empty: first of ptyxis, kgx, gnome-terminal, ...

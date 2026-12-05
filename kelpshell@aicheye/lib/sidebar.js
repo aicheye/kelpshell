@@ -4322,11 +4322,14 @@ function airpodsOf(airpods, device, stream) {
     }) ?? null;
 }
 
-/** An icon of AirPods: a pair of buds, or headphones for AirPods Max. */
+/** An icon of AirPods: a pair of buds, headphones for AirPods Max, the theme's headphones for Beats. */
 function airpodsIcon(pods) {
-    if (pods.kind === 'max')
-        return airpodsSymbol('kelp-airpods-max-symbolic') ?? Gio.ThemedIcon.new('audio-headphones-symbolic');
-    return airpodsSymbol('kelp-airpods-symbolic');
+    const headphones = Gio.ThemedIcon.new('audio-headphones-symbolic');
+    if (pods.symbol === 'max')
+        return airpodsSymbol('kelp-airpods-max-symbolic') ?? headphones;
+    if (pods.symbol === 'buds')
+        return airpodsSymbol('kelp-airpods-symbolic') ?? headphones;
+    return headphones;
 }
 
 /**
@@ -4651,7 +4654,7 @@ class OutputMenu extends SideMenu {
 
     /** The modes of the AirPods in a row, the one in use marked, and a row for their settings. */
     _addAirPods(pods) {
-        if (pods.mode !== null) {
+        if (pods.mode !== null && pods.modes.length > 0) {
             const modes = new St.BoxLayout({style_class: 'kelp-airpods-modes kelp-airpods-menu-modes'});
             for (const mode of pods.modes) {
                 const button = new St.Button({
