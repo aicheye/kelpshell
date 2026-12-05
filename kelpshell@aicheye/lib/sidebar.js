@@ -20,7 +20,6 @@ import St from 'gi://St';
 
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
@@ -34,12 +33,12 @@ import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
+import {comeOut, goIn, isLeaving} from './motion.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
 import {endRehearsal} from './warm.js';
 import {Spring} from './spring.js';
 import {steadyLine} from './text.js';
-import {BANNER_SLIDE} from './tweaks.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 const HORIZONTAL = Clutter.Orientation.HORIZONTAL;
@@ -1238,30 +1237,21 @@ function placeBeside(sidebar, actor, anchor) {
         actor.get_parent().set_child_below_sibling(actor, cards);
 }
 
-/** Show a card placed with placeBeside(): it fades in and comes 6 px to the right. */
+/** Show a card placed with placeBeside(): it comes out of the sidebar (lib/motion.js). */
 function showBeside(actor) {
-    actor.show();
-    actor.remove_all_transitions();
-    actor.translation_x = actor.opacity === 0 ? -6 * scaleFactor() : actor.translation_x;
-    // Once what is in it has been drawn, see settle.js.
-    easeSettled(actor, {
-        opacity: 255,
-        translation_x: 0,
-        duration: 140,
-        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-    });
+    comeOut(actor);
 }
 
+/** Hide a card placed with placeBeside(): it goes back into the sidebar. */
 function hideBeside(actor, onHidden = null) {
-    if (!actor.visible)
+    if (!actor.visible || isLeaving(actor))
         return;
-    actor.remove_all_transitions();
-    actor.ease({
-        opacity: 0,
-        duration: 100,
-        mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        onComplete: () => {
+    goIn(actor, {
+        onStopped: finished => {
+            if (!finished)
+                return;
             actor.hide();
+            actor.translation_x = 0;
             onHidden?.();
         },
     });
@@ -5848,7 +5838,6 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
-        this._leaving = false;
         // The arrivals, by AirPods, made as AirPods are known so that their
         // sheet is read before the card first comes.
         this._turns = new Map();
@@ -5863,49 +5852,6 @@ class AirPodsPopup {
         this.actor.connect('notify::height', () => {
             if (this.actor.visible)
                 this._place();
-        });
-    }
-
-    /**
-     * The card comes out of the sidebar as a notification banner by it
-     * does (lib/tweaks.js): BANNER_SLIDE px to the right, fading in.
-     */
-    _slideOut() {
-        const actor = this.actor;
-        const hidden = !actor.visible || actor.opacity === 0;
-        this._leaving = false;
-        actor.remove_all_transitions();
-        actor.show();
-        if (hidden)
-            actor.translation_x = -BANNER_SLIDE * scaleFactor();
-        // Once what is in it has been drawn, see settle.js.
-        easeSettled(actor, {
-            opacity: 255,
-            translation_x: 0,
-            duration: MessageTray.ANIMATION_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
-    }
-
-    /** The card goes back into the sidebar as a banner does, and is hidden. */
-    _slideIn() {
-        const actor = this.actor;
-        if (!actor.visible)
-            return;
-        actor.remove_all_transitions();
-        this._leaving = true;
-        actor.ease({
-            opacity: 0,
-            translation_x: -BANNER_SLIDE * scaleFactor(),
-            duration: MessageTray.ANIMATION_TIME,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onStopped: finished => {
-                if (!finished)
-                    return;
-                this._leaving = false;
-                actor.hide();
-                actor.translation_x = 0;
-            },
         });
     }
 
@@ -5971,7 +5917,7 @@ class AirPodsPopup {
 
     /** button: a card that comes now has the Connect button. */
     _show(pods, battery, button = false) {
-        const fresh = !this.actor.visible || this.actor.opacity === 0 || this._leaving || pods !== this._pods;
+        const fresh = !this.actor.visible || this.actor.opacity === 0 || isLeaving(this.actor) || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
             this._setPicture(pods);
@@ -5986,7 +5932,7 @@ class AirPodsPopup {
         this._place();
         if (!fresh)
             return;
-        this._slideOut();
+        showBeside(this.actor);
         // The picture comes in a little after the card, growing a little.
         if (St.Settings.get().enable_animations) {
             this._picture.remove_all_transitions();
@@ -6025,6 +5971,12 @@ class AirPodsPopup {
             this.hide();
     }
 
+    /** A bud came out of the case: the card of the opened case goes. */
+    out(pods) {
+        if (pods === this._pods)
+            this.hide();
+    }
+
     /** Connected, with their battery reported. */
     arrived(pods) {
         if (!this._enabled)
@@ -6034,7 +5986,7 @@ class AirPodsPopup {
         if (opened) {
             // The case's card is still up: it loses its Connect button and
             // goes as a connection's card does.
-            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !this._leaving) {
+            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !isLeaving(this.actor)) {
                 if (this._button.reactive)
                     this._fadeButton();
                 this._hideAfter(AIRPODS_POPUP_MS);
@@ -6047,7 +5999,7 @@ class AirPodsPopup {
 
     hide() {
         this._hideAfter(0);
-        this._slideIn();
+        hideBeside(this.actor);
     }
 
     destroy() {
@@ -6363,7 +6315,7 @@ export class Sidebar {
         // AirPods have no card: their case opening nearby, and their
         // connecting, show one next to the sidebar for a moment.
         this._airpodsPopup = new AirPodsPopup(this);
-        this._airpodsIds = ['opened', 'closed', 'arrived'].map(event =>
+        this._airpodsIds = ['opened', 'closed', 'out', 'arrived'].map(event =>
             this.airpods?.connect(event, pods => this._airpodsPopup[event](pods))).filter(id => id);
         this._cards = [this._clock, this._minimap, this._media, this._notifications,
             this._downloads, this._system, this._privacy, this._controls];
