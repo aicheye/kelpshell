@@ -59,16 +59,11 @@ const DRAG_THRESHOLD = 8;      // the pointer moves this far with the button dow
 
 // ms, before the slow-down of the animation settings.
 const FLY_MS = 420;            // the opening: a window of the active workspace to its place
-const FLY_STAGGER_MS = 22;     // from one of those windows to the next, the nearest the middle first
-const AWAY_MS = 560;           // the opening: a window of another workspace from where it is, off the screen
-const ROW_MS = 400;            // the opening: a row in
-const ROW_STAGGER_MS = 45;     // from one row to the next, out from the active one
-const STAGGER_MOST = 4;        // steps of a stagger, at most
 const BACK_MS = 360;           // the closing: a window to its real place and size
-const LEAVE_MS = 240;          // the closing: the other rows and windows out
 const DIM_MS = 300;            // the darkening of the wallpaper, in and out
 const FLOAT_MS = 200;          // a window on no strip fades where it is
 const SIDEBAR_MS = 320;        // the sidebar out and back
+const FADE_BACK_MS = 240;      // the darkening and blur under the sidebar, back after the closing
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const SCROLL_MS = 120;
@@ -115,11 +110,6 @@ function clamp(v, lo, hi) {
 /** px a row at index slides from or to, beside the row at from. */
 function slideOf(index, from) {
     return Math.sign(index - from) * SLIDE * scaleFactor();
-}
-
-/** Steps of a stagger for something n places from where it starts. */
-function steps(n) {
-    return Math.min(STAGGER_MOST, Math.abs(n));
 }
 
 /**
@@ -287,10 +277,9 @@ export class Overview {
             const to = this._rows.get(ws)?.to;
             return to && {to, dy: slideOf(indexOf(ws), activeIndex)};
         };
-        const rowTiming = ws => ({
-            delay: steps(indexOf(ws) - activeIndex) * ROW_STAGGER_MS,
-            ms: ROW_MS, ease: EASE.expo,
-        });
+        // Everything moves together, on one curve with no overshoot: a
+        // stagger and a bounce made the windows look loose.
+        const rowTiming = () => ({ms: FLY_MS, ease: EASE.quint});
         const flying = [];
         for (const node of this._nodes) {
             const to = node.to;
@@ -307,14 +296,11 @@ export class Overview {
                 const dy = slideOf(indexOf(node.ws), activeIndex);
                 node.now = {...to, y: to.y + dy, s: ROW_FROM, o: 0};
                 node.timing = rowTiming(node.ws);
-            } else if (node.kind === 'thumb' && node.ws) {
-                const away = this._awayRect(node.win, indexOf(node.ws) - activeIndex, to.o);
-                const row = rowStart(node.ws);
-                node.now = away ?? (row ? aroundRow(to, row.to, ROW_FROM, row.dy) : {...to, o: 0});
-                node.timing = {
-                    delay: steps(indexOf(node.ws) - activeIndex) * ROW_STAGGER_MS,
-                    ms: away ? AWAY_MS : ROW_MS, ease: EASE.expo,
-                };
+            } else if (node.kind === 'thumb' && node.ws &&
+                       this._awayRect(node.win, indexOf(node.ws) - activeIndex, to.o)) {
+                // As the windows of the active workspace go.
+                node.now = this._awayRect(node.win, indexOf(node.ws) - activeIndex, to.o);
+                flying.push(node);
             } else {
                 const row = rowStart(node.ws);
                 node.now = row ? aroundRow(to, row.to, ROW_FROM, row.dy) : {...to, o: 0};
@@ -325,9 +311,8 @@ export class Overview {
         const m = this._monitorRect;
         const off = r => Math.hypot(r.x + r.w / 2 - m.width / 2, r.y + r.h / 2 - m.height / 2);
         flying.sort((a, b) => off(a.now) - off(b.now));
-        flying.forEach((node, i) => {
-            node.timing = {delay: steps(i) * FLY_STAGGER_MS, ms: FLY_MS, ease: EASE.back};
-        });
+        for (const node of flying)
+            node.timing = {ms: FLY_MS, ease: EASE.quint};
         this._raiseActive(active);
 
         this._overlay.reactive = true;
@@ -366,6 +351,19 @@ export class Overview {
             else if (target !== wm.get_active_workspace())
                 target.activate(global.get_current_time());
         });
+        // The strips of that workspace are placed at once where the switch
+        // puts them, under the cover: the windows fly straight to their
+        // last places. Following the strip as it scrolled to the picked
+        // window made them turn and jump halfway.
+        for (const strip of this._tiling.strips.values()) {
+            if (strip.workspace !== target)
+                continue;
+            const focus = win && this._tiling.tiles.get(win)?.strip === strip
+                ? this._tiling.tiles.get(win).column : null;
+            if (focus)
+                strip.ensureVisible(focus);
+            strip.layout(false);
+        }
 
         if (!animate || !St.Settings.get().enable_animations) {
             this._finishClose();
@@ -381,7 +379,7 @@ export class Overview {
                 node.to = {...node.now, o: 0};
             this._floats = this._floatingThumbs(target, true);
         }
-        const leave = {ms: LEAVE_MS, ease: EASE.cubic};
+        const leave = {ms: BACK_MS, ease: EASE.quint};
         for (const node of this._nodes) {
             const now = node.now;
             if (node.kind === 'veil') {
@@ -396,10 +394,7 @@ export class Overview {
             } else if (node.kind === 'thumb' && node.ws === target) {
                 const shown = node.win;
                 node.to = () => this._drawnRect(shown, 255) ?? {...now, o: 0};
-                node.timing = {
-                    delay: shown === win ? 0 : FLY_STAGGER_MS,
-                    ms: BACK_MS, ease: EASE.quint,
-                };
+                node.timing = {ms: BACK_MS, ease: EASE.quint};
             } else if (node.kind === 'row') {
                 const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
                 node.to = {...now, y: now.y + dy, s: ROW_FROM, o: 0};
@@ -421,17 +416,21 @@ export class Overview {
         this._raiseActive(target);
         if (win)
             this._raiseWindow(win);
-        this._sidebarAway(false, SIDEBAR_MS);
+        // The darkening and blur under the sidebar are drawn under the
+        // picture of the wallpaper: they come back once it is gone
+        // (_finishClose), and not while it hides them.
+        this._sidebarAway(false, SIDEBAR_MS, false);
         this._closing = this._animate(BACK_MS, () => this._finishClose());
     }
 
     /** Send the sidebar away for the overview, or bring it back, over ms. */
-    _sidebarAway(away, ms) {
+    _sidebarAway(away, ms, fade = true) {
         if (away === this._away)
             return;
         this._away = away;
         this.sidebar?.overviewAway(away, ms);
-        this._tiling.fade?.fadeTo(away ? 0 : 1, ms);
+        if (fade)
+            this._tiling.fade?.fadeTo(away ? 0 : 1, ms);
     }
 
     /** The clone of win over every other. */
@@ -449,6 +448,8 @@ export class Overview {
         this._timeline = null;
         this._base?.destroy();
         this._base = null;
+        if (!this.isOpen)
+            this._tiling.fade?.fadeTo(1, FADE_BACK_MS);
         for (const node of [...this._nodes]) {
             if (node.kind !== 'row' && node.kind !== 'veil')
                 this._drop(node);

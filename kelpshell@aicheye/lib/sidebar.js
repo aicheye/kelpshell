@@ -463,6 +463,20 @@ const EaseRow = GObject.registerClass({
         this._closing = true;
         this.reactive = false;
         this.can_focus = false;
+        // No hover or focus fill on the way out: the pointer is often still
+        // over the row whose window it closed, and the row takes no more
+        // events to lose it.
+        const plain = actor => {
+            if (actor instanceof St.Widget) {
+                actor.hover = false;
+                actor.remove_style_pseudo_class('hover');
+                actor.remove_style_pseudo_class('focus');
+                actor.remove_style_pseudo_class('active');
+            }
+            for (const child of actor.get_children())
+                plain(child);
+        };
+        plain(this);
         this._delegate = null;
         this.remove_transition('grow');
         this.grow = 0;
@@ -5695,10 +5709,6 @@ class VolumeRow {
             return;
         stream.volume = volume;
         stream.push_volume();
-        // For finding the delay of a Bluetooth output: when each level is
-        // sent (lib/airpods.js logs when the AirPods report it).
-        if ((stream.name ?? '').startsWith('bluez_'))
-            console.log(`kelpshell: volume: sent ${Math.round(value * 100)}% at ${GLib.get_monotonic_time() / 1000 | 0} ms`);
         if (stream.is_muted && volume > 0)
             stream.change_is_muted(false);
     }

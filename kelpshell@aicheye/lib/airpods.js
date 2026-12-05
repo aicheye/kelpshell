@@ -1845,10 +1845,6 @@ export class AirPods {
             // buttons) once none came for 200 ms, so while it turns the
             // level is given here at once.
             const volume = props.Volume?.deepUnpack();
-            if (volume !== undefined) {
-                console.log(`kelpshell: volume: transport ${Math.round(volume / TRANSPORT_VOLUME_MAX * 100)}% ` +
-                    `at ${GLib.get_monotonic_time() / 1000 | 0} ms`);
-            }
             const pods = volume === undefined ? null : this._podsAt(proxy.get_object_path());
             if (pods)
                 this._emit('volume', pods, volume / TRANSPORT_VOLUME_MAX);
