@@ -1628,11 +1628,15 @@ export class AirPods {
 
     // The case
 
-    /** An LE discovery runs while AirPods are known, none is connected, and the screen is unlocked. */
+    /**
+     * An LE discovery runs while known AirPods are not connected, and the
+     * screen is unlocked: the case of AirPods Pro opens also while AirPods
+     * Max play, and AirPods Max that are put on connect.
+     */
     _syncScan() {
         const pods = [...this._pods.values()];
         const want = !!this._cancellable && !!this.values.caseOpen && !!this._adapterPath &&
-            pods.length > 0 && !pods.some(p => p.open) && !Main.sessionMode.isLocked;
+            pods.some(p => !p.open) && !Main.sessionMode.isLocked;
         if (want === this._scanning)
             return;
         if (want)
