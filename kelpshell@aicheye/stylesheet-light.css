@@ -1713,6 +1713,42 @@
   padding: 8px 12px 2px 12px;
 }
 
+/* An emoji or a symbol in the 32px place of an icon. */
+.kelp-result-glyph {
+  width: 32px;
+  font-size: 26px;
+  text-align: center;
+  color: #101114;
+}
+
+/* The actions of the selected row (a file's Open With, Copy Path, Show in
+   Folder, Move to Trash), round buttons as those of Control Center's foot. */
+.kelp-result-actions {
+  spacing: 4px;
+}
+
+.kelp-result-action {
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  color: rgba(0, 0, 0, 0.8);
+  transition-duration: 80ms;
+}
+
+.kelp-result-action:hover,
+.kelp-result-action:selected {
+  background-color: rgba(0, 0, 0, 0.1);
+  color: #101114;
+}
+
+.kelp-result-action:active {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+.kelp-result-action-icon {
+  icon-size: 16px;
+}
+
 /* ---------- downloads ---------- */
 /* The pile has no card. Its files are buttons with nothing drawn but the
    file. */

@@ -78,6 +78,7 @@ export const DEFAULTS = {
         hotCorner: true,      // the pointer pushed into the top left corner opens it
         typeToOpen: true,     // a letter or a digit typed on a monitor with no window opens it
         webSearch: 'https://www.google.com/search?q=%s',  // %s is the query; '' turns it off
+        bangs: {},            // more "!name terms" searches, name -> address with %s, or {name, url}
         swipeLog: false,      // a line in the journal for each step of a four-finger swipe
     },
     scroll: {

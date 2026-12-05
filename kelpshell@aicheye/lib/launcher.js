@@ -1,12 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The launcher: one text field that searches apps, open windows and system
-// actions, evaluates arithmetic, and runs commands prefixed with ">".
+// actions, and runs commands prefixed with ">".
 //
 // It also searches the browser history (lib/history.js), from the first
 // letter, and what GNOME's search providers offer (files, settings, and the
 // rest of Settings > Search), opens a typed web address, and offers the
 // query as a web search.
+//
+// It answers arithmetic, units, currencies, times and dates
+// (lib/answers.js), and does what a verb says (lib/verbs.js): to the window
+// that had the focus, to apps, to the quick settings, the volume, the
+// brightness, and timers. "!gh terms" searches a site. Prefixes search one
+// thing: "v " the clipboard history, ":" emoji and symbols. A symbol is also
+// found by its name ("em dash") without one.
+//
+// A row can have actions of its own, buttons at its end while it is
+// selected: a file has Open With, Copy Path, Show in Folder and Move to
+// Trash. Tab goes through them before the next row (Right and Left too,
+// with the text cursor at the end), and Enter does the one chosen.
 //
 // The rows are in three parts, in this order: local results, the web search,
 // provider results. Provider results arrive after the others, and each
@@ -28,8 +40,11 @@ import * as RemoteSearch from 'resource:///org/gnome/shell/ui/remoteSearch.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
+import {Rates, arithmetic, convertCurrency, convertUnits, currencyQuery, timeAnswer} from './answers.js';
+import {namedSymbols} from './glyphs.js';
 import {History} from './history.js';
 import {easeSettled} from './settle.js';
+import {EXACT, Verbs, bangQuery, bangs} from './verbs.js';
 import {endRehearsal} from './warm.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -65,6 +80,22 @@ const HISTORY_ROWS = 3;
 const HISTORY_MIN_SCORE = 40;
 // Score added for the most visited page, less down to none for the last read.
 const HISTORY_RANK_BONUS = 15;
+// Answers and the verbs typed whole go over everything else, a bare date or
+// time ("now") under an app of that name.
+const ANSWER_SCORE = 200;
+const BARE_ANSWER_SCORE = 110;
+// Symbols found by name without the ":" prefix: at most this many, under
+// the apps that fit as well.
+const SYMBOL_ROWS = 2;
+// The score of namedSymbols() for a name typed whole, and what it is
+// weighed with then and for a part of a name.
+const SYMBOL_NAMED = 150;
+const SYMBOL_WEIGHT = 0.75;
+const SYMBOL_WEIGHT_PART = 0.4;
+// The least score of namedSymbols() for the start of a word of the name.
+const SYMBOL_START = 100;
+// The search providers whose results are files: their ids are file URIs.
+const FILE_PROVIDERS = ['org.gnome.Nautilus.desktop', 'org.gnome.Nautilus.Devel.desktop'];
 
 // A web address without a scheme: a host with a dot and letters after it.
 const HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}(:\d+)?([/?#]\S*)?$/i;
@@ -84,6 +115,15 @@ export function asUrl(text) {
 function tildePath(text) {
     const home = GLib.get_home_dir();
     return text === home || text.startsWith(`${home}/`) ? `~${text.slice(home.length)}` : text;
+}
+
+/** The local file a search provider's result id names, or null. */
+function fileOf(id) {
+    if (typeof id !== 'string')
+        return null;
+    if (id.startsWith('file://'))
+        return Gio.File.new_for_uri(id);
+    return id.startsWith('/') ? Gio.File.new_for_path(id) : null;
 }
 
 /** Score how well text matches query (both lower case). 0 means no match. */
@@ -119,99 +159,6 @@ function escapeRegExp(s) {
     return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Arithmetic: + - * / % ^, parentheses, and a few functions and constants.
-const FUNCTIONS = {
-    sqrt: Math.sqrt, sin: Math.sin, cos: Math.cos, tan: Math.tan,
-    ln: Math.log, log: Math.log10, abs: Math.abs, round: Math.round,
-    floor: Math.floor, ceil: Math.ceil,
-};
-const CONSTANTS = {pi: Math.PI, e: Math.E};
-
-export function evaluate(expression) {
-    const tokens = expression.toLowerCase().replace(/,/g, '.')
-        .match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[a-z]+|[-+*/%^()]/g);
-    if (!tokens || tokens.join('') !== expression.toLowerCase().replace(/,/g, '.').replace(/\s+/g, ''))
-        return null;
-    let pos = 0;
-    const peek = () => tokens[pos];
-    const take = () => tokens[pos++];
-
-    function primary() {
-        const t = take();
-        if (t === undefined)
-            throw new Error('end');
-        if (t === '(') {
-            const v = sum();
-            if (take() !== ')')
-                throw new Error('paren');
-            return v;
-        }
-        if (t === '-')
-            return -power();
-        if (t === '+')
-            return power();
-        if (/^[a-z]+$/.test(t)) {
-            if (t in CONSTANTS)
-                return CONSTANTS[t];
-            if (t in FUNCTIONS && peek() === '(') {
-                take();
-                const v = sum();
-                if (take() !== ')')
-                    throw new Error('paren');
-                return FUNCTIONS[t](v);
-            }
-            throw new Error('name');
-        }
-        const n = Number(t);
-        if (Number.isNaN(n))
-            throw new Error('number');
-        return n;
-    }
-    function power() {
-        const base = primary();
-        if (peek() === '^') {
-            take();
-            return base ** power();
-        }
-        return base;
-    }
-    function product() {
-        let v = power();
-        while (['*', '/', '%'].includes(peek())) {
-            const op = take();
-            const r = power();
-            if (op === '*')
-                v *= r;
-            else if (op === '/')
-                v /= r;
-            else
-                v %= r;
-        }
-        return v;
-    }
-    function sum() {
-        let v = product();
-        while (['+', '-'].includes(peek())) {
-            const op = take();
-            const r = product();
-            v = op === '+' ? v + r : v - r;
-        }
-        return v;
-    }
-    try {
-        const v = sum();
-        if (pos !== tokens.length || !Number.isFinite(v))
-            return null;
-        return v;
-    } catch {
-        return null;
-    }
-}
-
-function formatNumber(v) {
-    return String(Number(v.toPrecision(12)));
-}
-
 export class Launcher {
     constructor(ext) {
         const {config, backdrop, tiling} = ext;
@@ -226,6 +173,11 @@ export class Launcher {
         this._web = [];
         this._remote = [];
         this._selected = 0;
+        this._action = -1;            // the action of the selected row that is chosen, -1 for the row
+        this._sub = false;            // the rows are a list of the row chosen (Open With), Escape goes back
+        // The window that had the focus when the launcher opened, for the
+        // verbs and for a paste.
+        this.target = null;
         this._apps = null;
         this._providers = null;
         this._remoteId = 0;
@@ -248,6 +200,11 @@ export class Launcher {
                 this._search();
         };
         this._history.refresh();
+        this._verbs = new Verbs(this, this._tiling, matchScore);
+        this._rates = new Rates(() => {
+            if (this.isOpen && currencyQuery(this._entry?.text ?? ''))
+                this._search();
+        });
         this._appSystem = Shell.AppSystem.get_default();
         this._appSystem.connectObject('installed-changed', () => {
             this._apps = null;
@@ -349,10 +306,15 @@ export class Launcher {
         Main.layoutManager.addTopChrome(this._overlay);
     }
 
-    disable() {
+    /** lock: the screen locks; the timers of the verbs go on. */
+    disable(lock = false) {
         this.close(false);
         this._history.destroy();
         this._history = null;
+        this._verbs.destroy(lock);
+        this._rates.destroy();
+        this._verbs = this._rates = null;
+        this.target = null;
         this._cancelRemote();
         this._providers = null;
         this._appSystem.disconnectObject(this);
@@ -414,6 +376,7 @@ export class Launcher {
             return false;
         endRehearsal(this._overlay);
         this._history.refresh();
+        this.target = global.display.focus_window;
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab)
             return false;
@@ -745,19 +708,47 @@ export class Launcher {
         const shift = (state & Clutter.ModifierType.SHIFT_MASK) !== 0;
         switch (symbol) {
         case Clutter.KEY_Escape:
-            this.close();
+            // From the list of a row (Open With) back to the results.
+            if (this._sub)
+                this._search();
+            else
+                this.close();
             return Clutter.EVENT_STOP;
+        case Clutter.KEY_Right:
+        case Clutter.KEY_Left: {
+            // With the text cursor at the end of the text, the actions of
+            // the selected row.
+            const actions = this._results[this._selected]?.actions ?? [];
+            const field = this._entry.clutter_text;
+            const atEnd = field.cursor_position === -1 || field.cursor_position === field.text.length;
+            if (actions.length === 0 || !atEnd || field.selection_bound !== field.cursor_position)
+                return Clutter.EVENT_PROPAGATE;
+            const step = symbol === Clutter.KEY_Right ? 1 : -1;
+            if (step < 0 && this._action < 0)
+                return Clutter.EVENT_PROPAGATE;
+            this._chooseAction(Math.min(actions.length - 1, this._action + step));
+            return Clutter.EVENT_STOP;
+        }
         case Clutter.KEY_Down:
             this._select(this._selected + 1);
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Up:
             this._select(this._selected - 1);
             return Clutter.EVENT_STOP;
-        case Clutter.KEY_Tab:
-            this._select(this._selected + 1);
+        // Tab goes through the actions of a row before the next row.
+        case Clutter.KEY_Tab: {
+            const actions = this._results[this._selected]?.actions ?? [];
+            if (this._action < actions.length - 1)
+                this._chooseAction(this._action + 1);
+            else
+                this._select(this._selected + 1);
             return Clutter.EVENT_STOP;
+        }
         case Clutter.KEY_ISO_Left_Tab:
-            this._select(this._selected - 1);
+            if (this._action >= 0)
+                this._chooseAction(this._action - 1);
+            else
+                this._select(this._selected - 1);
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Return:
         case Clutter.KEY_KP_Enter:
@@ -788,16 +779,70 @@ export class Launcher {
             else
                 row.remove_style_pseudo_class('selected');
         });
-        this._hint.text = this._results[this._selected]?.hint ?? '';
+        this._chooseAction(-1);
+    }
+
+    /**
+     * Choose the action at index of the selected row, -1 for the row
+     * itself. The selected row shows its actions in place of its kind.
+     */
+    _chooseAction(index) {
+        this._action = index;
+        const result = this._results[this._selected];
+        this._list.get_children().forEach((row, i) => {
+            const own = i === this._selected;
+            if (row._kind)
+                row._kind.visible = !own || !row._actions;
+            if (row._actions) {
+                row._actions.visible = own;
+                row._actions.get_children().forEach((button, j) => {
+                    if (own && j === index)
+                        button.add_style_pseudo_class('selected');
+                    else
+                        button.remove_style_pseudo_class('selected');
+                });
+            }
+        });
+        const action = result?.actions?.[index];
+        if (action)
+            this._hint.text = `Enter to ${action.name.toLowerCase()}`;
+        else if (result?.actions?.length)
+            this._hint.text = `${result.hint ?? ''}   Tab for more`.trim();
+        else
+            this._hint.text = result?.hint ?? '';
     }
 
     _activate(index, alternate) {
         const result = this._results[index];
         if (!result || !this.isOpen)
             return;
+        const action = index === this._selected ? result.actions?.[this._action] : null;
+        if (action) {
+            this._runAction(action);
+            return;
+        }
+        // A row that needs more puts its start in the field.
+        if (result.fill !== undefined) {
+            this._entry.text = result.fill;
+            this._entry.clutter_text.set_cursor_position(-1);
+            return;
+        }
+        if (!result.activate)
+            return;
         this.close();
         try {
             result.activate(alternate);
+        } catch (e) {
+            Main.notifyError('Kelpshell', e.message);
+        }
+    }
+
+    /** An action of a row. One with stay keeps the launcher open. */
+    _runAction(action) {
+        if (!action.stay)
+            this.close();
+        try {
+            action.run();
         } catch (e) {
             Main.notifyError('Kelpshell', e.message);
         }
@@ -912,9 +957,36 @@ export class Launcher {
                 },
             }];
         }
+        if (/^v\s/i.test(text.trimStart()))
+            return this._clipboardResults(raw.slice(1).trim().toLowerCase(), max);
+        if (raw.startsWith(':'))
+            return this._glyphResults(raw.slice(1).trim(), max);
+        const bang = bangQuery(raw);
+        if (bang) {
+            const rows = this._bangResults(bang);
+            if (rows)
+                return rows;
+        }
 
         const q = raw.toLowerCase();
         const scored = [];
+
+        // Answers: arithmetic, units, currencies, times and dates.
+        for (const answer of this._answers(raw)) {
+            scored.push({
+                score: answer.bare ? BARE_ANSWER_SCORE : ANSWER_SCORE,
+                result: {
+                    gicon: new Gio.ThemedIcon({name: answer.icon}),
+                    title: answer.title,
+                    subtitle: answer.subtitle,
+                    kind: 'Result',
+                    hint: answer.copy !== null ? 'Enter to copy' : '',
+                    activate: answer.copy !== null ? () => St.Clipboard.get_default().set_text(
+                        St.ClipboardType.CLIPBOARD, answer.copy) : null,
+                },
+            });
+        }
+        scored.push(...this._verbs.results(raw, q));
 
         const url = asUrl(raw);
         if (url) {
@@ -928,24 +1000,6 @@ export class Launcher {
                     activate: () => this._openUri(url),
                 },
             });
-        }
-
-        if (/\d/.test(raw) && /[-+*/%^(]|[a-z]\(/i.test(raw)) {
-            const value = evaluate(raw);
-            if (value !== null) {
-                const textValue = formatNumber(value);
-                scored.push({
-                    score: 200, result: {
-                        gicon: new Gio.ThemedIcon({name: 'accessories-calculator-symbolic'}),
-                        title: textValue,
-                        subtitle: `${raw} =`,
-                        kind: 'Result',
-                        hint: 'Enter to copy',
-                        activate: () => St.Clipboard.get_default().set_text(
-                            St.ClipboardType.CLIPBOARD, textValue),
-                    },
-                });
-            }
         }
 
         const ranks = this._usageRanks();
@@ -990,7 +1044,9 @@ export class Launcher {
         }
 
         for (const action of this._systemResults()) {
-            const score = Math.max(...action.words.split(' ').map(w => matchScore(q, w)),
+            // A verb typed whole ("lock", "sleep") goes first.
+            const exact = action.title.toLowerCase() === q || action.words.split(' ').includes(q);
+            const score = exact ? EXACT : Math.max(...action.words.split(' ').map(w => matchScore(q, w)),
                 matchScore(q, action.title.toLowerCase())) * 0.8;
             if (score <= 0)
                 continue;
@@ -1007,9 +1063,180 @@ export class Launcher {
         }
 
         scored.push(...this._historyResults(q));
+        // Symbols by name: "em dash", "degree".
+        // Only by the start of a word of their name: "cal" is not "identical".
+        const symbols = q.length >= 3 ? namedSymbols(q, SYMBOL_ROWS).filter(x => x.score >= SYMBOL_START) : [];
+        for (const symbol of symbols) {
+            const weight = symbol.score >= SYMBOL_NAMED ? SYMBOL_WEIGHT : SYMBOL_WEIGHT_PART;
+            scored.push({score: symbol.score * weight, result: this._glyphResult(symbol, 'Symbol')});
+        }
 
         scored.sort((a, b) => b.score - a.score);
         return scored.slice(0, max).map(s => s.result);
+    }
+
+    /** The answers for the query: [{title, subtitle, copy, icon, bare}]. */
+    _answers(raw) {
+        const out = [];
+        const add = fn => {
+            try {
+                const answer = fn();
+                if (answer)
+                    out.push(answer);
+            } catch (e) {
+                console.warn(`kelpshell: launcher: ${e.message}`);
+            }
+        };
+        add(() => arithmetic(raw));
+        add(() => convertUnits(raw));
+        add(() => {
+            const query = currencyQuery(raw);
+            return query ? convertCurrency(query, this._rates) : null;
+        });
+        if (out.length === 0)
+            add(() => timeAnswer(raw));
+        return out;
+    }
+
+    /** The clipboard history ("v " and words in it): the newest first. */
+    _clipboardResults(q, max) {
+        const clipboard = this._ext.clipboard;
+        if (!clipboard)
+            return [];
+        const words = q.split(/\s+/).filter(Boolean);
+        const hint = this.target && clipboard.pastes ? 'Enter to paste' : 'Enter to copy';
+        const rows = [];
+        for (const entry of clipboard.entries) {
+            if (rows.length >= max * 2)
+                break;
+            if (entry.kind === 'image') {
+                if (words.length > 0 && !words.every(w => 'image picture'.includes(w)))
+                    continue;
+                rows.push({
+                    gicon: new Gio.ThemedIcon({name: 'image-x-generic-symbolic'}),
+                    title: 'Image',
+                    subtitle: `${entry.mime.replace('image/', '').toUpperCase()}  ·  ${GLib.format_size(entry.bytes.get_size())}`,
+                    kind: 'Clipboard',
+                    hint,
+                    activate: () => clipboard.put(entry, this.target),
+                });
+                continue;
+            }
+            const lower = entry.text.toLowerCase();
+            if (!words.every(w => lower.includes(w)))
+                continue;
+            const lines = entry.text.trim().split('\n');
+            const first = lines.find(l => l.trim()) ?? '';
+            rows.push({
+                gicon: new Gio.ThemedIcon({name: 'edit-paste-symbolic'}),
+                title: first.trim().slice(0, 300),
+                subtitle: lines.length > 1
+                    ? `${lines.length} lines  ·  ${entry.text.length} characters`
+                    : `${entry.text.length} character${entry.text.length === 1 ? '' : 's'}`,
+                kind: 'Clipboard',
+                hint,
+                activate: () => clipboard.put(entry, this.target),
+            });
+        }
+        if (rows.length === 0) {
+            return [{
+                gicon: new Gio.ThemedIcon({name: 'edit-paste-symbolic'}),
+                title: clipboard.entries.length > 0 ? 'Nothing copied has these words' : 'Nothing copied yet',
+                subtitle: 'The clipboard history',
+                kind: 'Clipboard',
+                hint: '',
+                activate: null,
+            }];
+        }
+        return rows;
+    }
+
+    /** An emoji or a symbol as a row: choosing it pastes it as the clipboard list does. */
+    _glyphResult({text, name}, kind) {
+        const clipboard = this._ext.clipboard;
+        // A symbol of one character shows its code, as U+00B0; a longer one
+        // (an emoticon) is too wide for the place of the icon.
+        const chars = [...text];
+        const one = kind === 'Emoji' || chars.length === 1;
+        let subtitle = text;
+        if (kind === 'Emoji')
+            subtitle = '';
+        else if (one)
+            subtitle = `U+${chars[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+        return {
+            icon: one ? () => new St.Label({text, style_class: 'kelp-result-glyph', y_align: Clutter.ActorAlign.CENTER}) : null,
+            gicon: new Gio.ThemedIcon({name: 'insert-text-symbolic'}),
+            title: name[0].toUpperCase() + name.slice(1),
+            subtitle,
+            kind,
+            hint: this.target && clipboard?.pastes ? 'Enter to paste' : 'Enter to copy',
+            activate: () => {
+                clipboard?.glyphs.used(kind === 'Emoji' ? 'emoji' : 'symbols', text);
+                if (clipboard)
+                    clipboard.put(text, this.target);
+                else
+                    St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+            },
+        };
+    }
+
+    /** ":" and a name: emoji, and the symbols of that name. */
+    _glyphResults(query, max) {
+        if (!query) {
+            return [{
+                gicon: new Gio.ThemedIcon({name: 'emoji-people-symbolic'}),
+                title: 'Emoji and symbols',
+                subtitle: 'Type a name after the colon: “:fire”, “:arrow”, “:degree”',
+                kind: 'Emoji',
+                hint: '',
+                activate: null,
+            }];
+        }
+        const symbols = namedSymbols(query, max);
+        const emoji = this._ext.clipboard?.glyphs.sections('emoji', query)[0]?.items ?? [];
+        // A symbol whose name is what was typed goes first.
+        const first = symbols.filter(s => s.score >= SYMBOL_NAMED);
+        return [
+            ...first.map(s => this._glyphResult(s, 'Symbol')),
+            ...emoji.slice(0, max).map(e => this._glyphResult(e, 'Emoji')),
+            ...symbols.filter(s => !first.includes(s)).map(s => this._glyphResult(s, 'Symbol')),
+        ].slice(0, max + 4);
+    }
+
+    /**
+     * Rows for a bang: a search on that site, the bangs whose names start
+     * with what was typed, or null when the name is no bang's and there are
+     * terms (a "!" in a search).
+     */
+    _bangResults({name, terms}) {
+        const all = bangs(this._config.values.launcher.bangs);
+        const known = all.get(name);
+        if (known && terms) {
+            const [title, template] = known;
+            return [{
+                gicon: this._browserIcon(),
+                title: terms,
+                subtitle: `Search ${title}`,
+                kind: `!${name}`,
+                hint: 'Enter to search',
+                activate: () => this._openUri(template.replace('%s', encodeURIComponent(terms))),
+            }];
+        }
+        if (terms)
+            return null;
+        const rank = n => n === name ? 0 : 1;
+        const rows = [...all]
+            .filter(([n, [title]]) => n.startsWith(name) || title.toLowerCase().startsWith(name))
+            .sort(([a], [b]) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))
+            .map(([n, [title]]) => ({
+                gicon: new Gio.ThemedIcon({name: 'system-search-symbolic'}),
+                title: `!${n}`,
+                subtitle: `Search ${title}`,
+                kind: 'Bang',
+                hint: 'Enter, then what to search for',
+                fill: `!${n} `,
+            }));
+        return rows.slice(0, this._config.values.launcher.maxResults + 4);
     }
 
     /**
@@ -1064,11 +1291,23 @@ export class Launcher {
         Gio.AppInfo.launch_default_for_uri(uri, global.create_app_launch_context(0, -1));
     }
 
+    /**
+     * Whether text searches one thing only: a command, the clipboard,
+     * emoji, or a bang that is known or being typed.
+     */
+    _prefixed(text) {
+        const raw = text.trim();
+        if (/^[>:]/.test(raw) || /^v\s/i.test(text.trimStart()))
+            return true;
+        const bang = bangQuery(raw);
+        return !!bang && (!bang.terms || bangs(this._config.values.launcher.bangs).has(bang.name));
+    }
+
     /** The row that sends the query to the search engine. */
     _webResults(text) {
         const raw = text.trim();
         const template = this._config.values.launcher.webSearch;
-        if (!raw || raw.startsWith('>') || typeof template !== 'string' || !template.includes('%s'))
+        if (!raw || this._prefixed(text) || typeof template !== 'string' || !template.includes('%s'))
             return [];
         return [{
             gicon: new Gio.ThemedIcon({name: 'system-search-symbolic'}),
@@ -1102,7 +1341,7 @@ export class Launcher {
         this._cancelRemote();
         const raw = text.trim();
         if (!this._config.values.launcher.searchProviders ||
-            raw.length < PROVIDER_MIN_CHARS || raw.startsWith('>'))
+            raw.length < PROVIDER_MIN_CHARS || this._prefixed(text))
             return;
         const terms = raw.split(/\s+/);
         const cancellable = new Gio.Cancellable();
@@ -1126,27 +1365,135 @@ export class Launcher {
         const max = this._config.values.launcher.maxResults;
         const room = Math.min(6, Math.max(3, max + 3 - this._local.length)) - this._remote.length;
         const kind = provider.appInfo.get_name();
-        const added = metas.slice(0, Math.max(0, room)).map(meta => ({
-            icon: () => meta.createIcon(32),
-            gicon: provider.appInfo.get_icon(),
-            title: meta.name ?? '',
-            subtitle: tildePath((meta.description ?? '').replace(/\s+/g, ' ')),
-            kind,
-            hint: 'Enter to open',
-            activate: () => {
-                this._tiling.expectWindow(this._monitor, PROVIDER_WINDOW_MS);
-                provider.activateResult(meta.id, terms);
-            },
-        }));
+        const files = FILE_PROVIDERS.includes(provider.appInfo.get_id());
+        const added = metas.slice(0, Math.max(0, room)).map(meta => {
+            const result = {
+                icon: () => meta.createIcon(32),
+                gicon: provider.appInfo.get_icon(),
+                title: meta.name ?? '',
+                subtitle: tildePath((meta.description ?? '').replace(/\s+/g, ' ')),
+                kind,
+                hint: 'Enter to open',
+                activate: () => {
+                    this._tiling.expectWindow(this._monitor, PROVIDER_WINDOW_MS);
+                    provider.activateResult(meta.id, terms);
+                },
+            };
+            const file = files ? fileOf(meta.id) : null;
+            if (file)
+                result.actions = this._fileActions(file, result);
+            return result;
+        });
         if (added.length === 0)
             return;
         this._remote.push(...added);
         this._render(this._selected);
     }
 
+    // ---- files ----
+
+    /** What can be done with a file found, besides opening it. */
+    _fileActions(file, result) {
+        return [
+            {icon: 'view-app-grid-symbolic', name: 'Open With', stay: true, run: () => this._openWith(file)},
+            {
+                icon: 'edit-copy-symbolic', name: 'Copy Path',
+                run: () => St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, file.get_path()),
+            },
+            {icon: 'folder-open-symbolic', name: 'Show in Folder', run: () => this._reveal(file)},
+            {icon: 'user-trash-symbolic', name: 'Move to Trash', stay: true, run: () => this._trash(file, result)},
+        ];
+    }
+
+    /** The apps that open the file, as the rows of the list; Escape goes back. */
+    _openWith(file) {
+        file.query_info_async(Gio.FILE_ATTRIBUTE_STANDARD_CONTENT_TYPE, Gio.FileQueryInfoFlags.NONE,
+            GLib.PRIORITY_DEFAULT, null, (_f, res) => {
+                let type = null;
+                try {
+                    type = file.query_info_finish(res).get_content_type();
+                } catch (e) {
+                    this._hint.text = e.message;
+                    return;
+                }
+                if (!this.isOpen)
+                    return;
+                const preferred = Gio.AppInfo.get_default_for_type(type, false);
+                const apps = Gio.AppInfo.get_all_for_type(type)
+                    .filter(info => info.should_show())
+                    .sort((a, b) => (preferred?.equal(b) ? 1 : 0) - (preferred?.equal(a) ? 1 : 0));
+                this._cancelRemote();
+                this._sub = true;
+                this._local = apps.map(info => ({
+                    gicon: info.get_icon() ?? new Gio.ThemedIcon({name: 'application-x-executable-symbolic'}),
+                    title: info.get_name(),
+                    subtitle: `Open ${file.get_basename()}`,
+                    kind: preferred?.equal(info) ? 'Default' : 'App',
+                    hint: 'Enter to open   Esc to go back',
+                    activate: () => {
+                        this._tiling.expectWindow(this._monitor);
+                        info.launch([file], global.create_app_launch_context(0, -1));
+                    },
+                }));
+                if (this._local.length === 0) {
+                    this._local = [{
+                        gicon: new Gio.ThemedIcon({name: 'dialog-information-symbolic'}),
+                        title: 'No app opens this file',
+                        subtitle: file.get_basename(),
+                        kind: '',
+                        hint: 'Esc to go back',
+                        activate: null,
+                    }];
+                }
+                this._web = [];
+                this._remote = [];
+                this._render(0);
+            });
+    }
+
+    /** Show a file in the file manager, or open its folder when none answers. */
+    _reveal(file) {
+        this._tiling.expectWindow(this._monitor);
+        Gio.DBus.session.call(
+            'org.freedesktop.FileManager1', '/org/freedesktop/FileManager1',
+            'org.freedesktop.FileManager1', 'ShowItems',
+            new GLib.Variant('(ass)', [[file.get_uri()], '']),
+            null, Gio.DBusCallFlags.NONE, -1, null, (bus, res) => {
+                try {
+                    bus.call_finish(res);
+                } catch {
+                    const parent = file.get_parent();
+                    if (parent) {
+                        Gio.AppInfo.launch_default_for_uri(parent.get_uri(),
+                            global.create_app_launch_context(0, -1));
+                    }
+                }
+            });
+    }
+
+    /** Move a file to the trash; its row goes. */
+    _trash(file, result) {
+        file.trash_async(GLib.PRIORITY_DEFAULT, null, (_f, res) => {
+            try {
+                file.trash_finish(res);
+            } catch (e) {
+                if (this.isOpen)
+                    this._hint.text = e.message;
+                return;
+            }
+            if (!this.isOpen || !this._results.includes(result))
+                return;
+            this._remote = this._remote.filter(r => r !== result);
+            this._local = this._local.filter(r => r !== result);
+            this._render(Math.min(this._selected, this._local.length + this._web.length + this._remote.length - 1));
+            this._hint.text = `${file.get_basename()} is in the trash`;
+        });
+    }
+
     _search() {
         if (!this._list)
             return;
+        this._sub = false;
         const text = this._entry.text;
         this._local = this._query(text);
         this._web = this._webResults(text);
@@ -1199,8 +1546,38 @@ export class Launcher {
             box.add_child(icon);
             box.add_child(text);
             box.add_child(kind);
+            // The actions of the row, shown in place of its kind while it
+            // is selected.
+            let actions = null;
+            if (result.actions?.length) {
+                actions = new St.BoxLayout({
+                    style_class: 'kelp-result-actions', visible: false, y_align: Clutter.ActorAlign.CENTER,
+                });
+                for (const action of result.actions) {
+                    const button = new St.Button({
+                        style_class: 'kelp-result-action',
+                        child: new St.Icon({icon_name: action.icon, style_class: 'kelp-result-action-icon'}),
+                        accessible_name: action.name,
+                    });
+                    button.connect('clicked', () => this._runAction(action));
+                    button.connect('notify::hover', () => {
+                        if (button.hover)
+                            this._hint.text = action.name;
+                        else
+                            this._chooseAction(this._action);
+                    });
+                    actions.add_child(button);
+                }
+                box.add_child(actions);
+            }
             const row = new St.Button({style_class: 'kelp-result', child: box, x_expand: true});
-            row.connect('clicked', () => this._activate(index, false));
+            row._kind = kind;
+            row._actions = actions;
+            row.connect('clicked', () => {
+                // A click is on the row, whatever action the keys chose.
+                this._action = -1;
+                this._activate(index, false);
+            });
             // Motion and not hover: a row that appears under a resting
             // pointer must not take the selection from the first result.
             row.connect('motion-event', () => {

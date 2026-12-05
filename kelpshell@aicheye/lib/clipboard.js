@@ -1027,6 +1027,42 @@ export class Clipboard {
             this._pasteLater(target);
     }
 
+    // ---- for the launcher ----
+
+    /** The entries, the newest first: {kind: 'text', key, text} or {kind: 'image', key, mime, bytes}. */
+    get entries() {
+        return this._entries;
+    }
+
+    /** The emoji and the symbols of the picker. */
+    get glyphs() {
+        return this._glyphs;
+    }
+
+    /** Whether put() pastes as well as copies. */
+    get pastes() {
+        return this._config.values.clipboard.paste !== false;
+    }
+
+    /**
+     * Put an entry, or a text that is none (an emoji, a symbol), on the
+     * clipboard and paste it into target, as a choice in the list does. A
+     * text that is not an entry stays out of the list, as the picker's.
+     */
+    put(entry, target) {
+        const clipboard = St.Clipboard.get_default();
+        if (typeof entry === 'string') {
+            this._skip = textKey(entry);
+            clipboard.set_text(St.ClipboardType.CLIPBOARD, entry);
+        } else if (entry.kind === 'text') {
+            clipboard.set_text(St.ClipboardType.CLIPBOARD, entry.text);
+        } else {
+            clipboard.set_content(St.ClipboardType.CLIPBOARD, entry.mime, entry.bytes);
+        }
+        if (target && this.pastes)
+            this._pasteLater(target);
+    }
+
     /** Paste into target after the release of the key or button that chose. */
     _pasteLater(target) {
         if (this._pasteId)

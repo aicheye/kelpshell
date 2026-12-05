@@ -74,3 +74,33 @@
   color: $text-tertiary;
   padding: $space-4 $space-5 $space-1 $space-5;
 }
+/* An emoji or a symbol in the 32px place of an icon. */
+.kelp-result-glyph {
+  width: $icon-huge;
+  font-size: $text-display;
+  text-align: center;
+  color: $text-strong;
+}
+/* The actions of the selected row (a file's Open With, Copy Path, Show in
+   Folder, Move to Trash), round buttons as those of Control Center's foot. */
+.kelp-result-actions {
+  spacing: $space-2;
+}
+.kelp-result-action {
+  width: $icon-huge;
+  height: $icon-huge;
+  border-radius: $radius-pill;
+  color: $icon;
+  transition-duration: $motion-fast;
+}
+.kelp-result-action:hover,
+.kelp-result-action:selected {
+  background-color: $fill-selected;
+  color: $text-strong;
+}
+.kelp-result-action:active {
+  background-color: $fill-pressed;
+}
+.kelp-result-action-icon {
+  icon-size: $icon-body;
+}

@@ -413,7 +413,7 @@ export default class Kelpshell extends Extension {
                 if (this.tweaks)
                     this.tweaks.onSuper = null;
             },
-            () => this.launcher?.disable(),
+            () => this.launcher?.disable(lock),
             () => this.tiling?.disable(lock),
             () => setServes(null),
             () => this.scroll?.disable(),
