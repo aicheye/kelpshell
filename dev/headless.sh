@@ -11,6 +11,8 @@
 #   dev/headless.sh key KEY...          press a key combo, e.g. key Super_L Left
 #   dev/headless.sh log                 print extension errors from the shell log
 #
+# KELP_TEST_NAME=name runs a test shell of its own beside the default one.
+#
 # Example:
 #   dev/headless.sh start && dev/headless.sh run gnome-text-editor
 #   dev/headless.sh key Super_L space && dev/headless.sh shot /tmp/launcher.png
@@ -19,7 +21,8 @@ set -euo pipefail
 UUID="kelpshell@aicheye"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # Socket paths are limited to 108 bytes, so this lives in the runtime dir.
-ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kelpshell-test"
+# KELP_TEST_NAME gives a test shell a folder of its own, for several at once.
+ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/${KELP_TEST_NAME:-kelpshell-test}"
 
 session_env() {
     export XDG_RUNTIME_DIR="$ROOT/run"
