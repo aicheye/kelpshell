@@ -7,19 +7,14 @@
 .kelp-overview-shade {
   background-color: $overview-dim;
 }
-/* A workspace: a card of the material (lib/backdrop.js) with its strip of
-   windows in it. */
+/* A workspace: clear over the wallpaper, with its strip of windows in it.
+   The active one is told by its number. */
 .kelp-overview-row {
   border-radius: $radius-panel;
-  border: $border solid $line;
 }
-/* The fill in the card: lit for the active workspace and for the one a
-   window is held over. */
+/* The fill in the row: lit for the one a window is held over. */
 .kelp-overview-fill {
-  border-radius: inset($radius-panel, 0px, $border);
-}
-.kelp-overview-row:checked .kelp-overview-fill {
-  background-color: $fill-selected;
+  border-radius: $radius-panel;
 }
 .kelp-overview-row:drop .kelp-overview-fill {
   background-color: st-transparentize(-st-accent-color, 0.7);

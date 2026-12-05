@@ -2126,21 +2126,15 @@
   background-color: rgba(0, 0, 0, 0.1);
 }
 
-/* A workspace: a card of the material (lib/backdrop.js) with its strip of
-   windows in it. */
+/* A workspace: clear over the wallpaper, with its strip of windows in it.
+   The active one is told by its number. */
 .kelp-overview-row {
   border-radius: 20px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
 }
 
-/* The fill in the card: lit for the active workspace and for the one a
-   window is held over. */
+/* The fill in the row: lit for the one a window is held over. */
 .kelp-overview-fill {
-  border-radius: 19px;
-}
-
-.kelp-overview-row:checked .kelp-overview-fill {
-  background-color: rgba(0, 0, 0, 0.1);
+  border-radius: 20px;
 }
 
 .kelp-overview-row:drop .kelp-overview-fill {

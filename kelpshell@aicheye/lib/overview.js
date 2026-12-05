@@ -43,7 +43,7 @@ import {adjustAnimationTime} from 'resource:///org/gnome/shell/misc/animationUti
 
 import {isLight} from './config.js';
 import {CornerEffect, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
-import {contentRect} from './crop.js';
+import {visibleRect} from './crop.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
 
@@ -170,7 +170,10 @@ export class Overview {
         this._overlay.connect('button-release-event', (_a, event) => this._onRelease(event));
         this._overlay.connect('scroll-event', (_a, event) => this._onScroll(event));
         this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
-        Main.layoutManager.addTopChrome(this._overlay);
+        // In the shell's group under the sidebar, put there at each open:
+        // the sidebar slides out over the overview and back in over it, as
+        // it is over the windows.
+        Main.layoutManager.uiGroup.add_child(this._overlay);
 
         this._tiling.onChanged(this._changedFn = () => this._queueSync());
         global.workspace_manager.connectObject(
@@ -186,7 +189,6 @@ export class Overview {
         if (this._syncId)
             global.compositor.get_laters().remove(this._syncId);
         this._syncId = 0;
-        Main.layoutManager.removeChrome(this._overlay);
         this._overlay.destroy();
         this._overlay = this._veil = null;
         this.sidebar = null;
@@ -255,6 +257,7 @@ export class Overview {
         this._press = this._drag = null;
         this._place(monitor);
         this._cover(monitor);
+        this._stack();
 
         const active = global.workspace_manager.get_active_workspace();
         this._openedOn = active;
@@ -475,6 +478,18 @@ export class Overview {
         this._base = base;
     }
 
+    /** The overlay over the cover and under the sidebar. */
+    _stack() {
+        const ui = Main.layoutManager.uiGroup;
+        const sidebar = this.sidebar?.actor;
+        if (sidebar?.get_parent() === ui)
+            ui.set_child_below_sibling(this._overlay, sidebar);
+        else
+            ui.set_child_above_sibling(this._overlay, null);
+        if (this._base)
+            ui.set_child_below_sibling(this._base, this._overlay);
+    }
+
     // ---- the model and its layout ----
 
     /**
@@ -649,8 +664,8 @@ export class Overview {
     _newRow(ws) {
         let actor = this._pool.pop();
         if (!actor) {
-            // A card of the material; the fill in it lights the active row
-            // and the one a window is held over.
+            // Clear over the wallpaper; the fill in it lights the row a
+            // window is held over.
             actor = new St.Widget({
                 style_class: 'kelp-overview-row',
                 layout_manager: new Clutter.BinLayout(),
@@ -662,7 +677,6 @@ export class Overview {
                 x_expand: true,
                 y_expand: true,
             }));
-            this._backdrop.attach(actor);
             actor._label = new St.Label({
                 style_class: 'kelp-overview-number',
                 x_expand: true,
@@ -767,11 +781,28 @@ export class Overview {
         return node;
     }
 
-    /** The clone at the window's size now: the frame at the box's corner. */
+    /**
+     * The clone at the window's size now: what is drawn of it, the title
+     * bar of lib/titlebar.js included, at the box's corner, as the strip
+     * draws it (tiling's drawnRect is of the same part).
+     */
     _refit(node) {
         const win = node.win;
-        const frame = contentRect(this._config, win);
+        const frame = visibleRect(this._config, win);
         const buffer = win.get_buffer_rect();
+        const bar = this._tiling.titlebars?.barOf(win) ?? null;
+        if (bar !== (node.bar?.source ?? null)) {
+            node.bar?.destroy();
+            node.bar = null;
+            if (bar) {
+                node.bar = new Clutter.Clone({source: bar});
+                node.actor.add_child(node.bar);
+            }
+        }
+        if (node.bar) {
+            node.bar.set_position(bar.x + buffer.x - frame.x, bar.y + buffer.y - frame.y);
+            node.bar.set_size(bar.width, bar.height);
+        }
         if (node.fw === frame.width && node.fh === frame.height &&
             node.bx === buffer.x - frame.x && node.by === buffer.y - frame.y)
             return;

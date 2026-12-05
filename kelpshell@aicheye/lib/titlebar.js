@@ -194,6 +194,11 @@ export class Titlebars {
         this._sync(win);
     }
 
+    /** The bar drawn for win, a child of its window actor, or null. */
+    barOf(win) {
+        return this._bars?.get(win) ?? null;
+    }
+
     _sync(win) {
         const actor = win.get_compositor_private();
         if (!actor)
