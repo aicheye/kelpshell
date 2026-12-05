@@ -814,8 +814,13 @@ class Pods {
         this._keysId = 0;
         this._caseId = 0;
         this._connectedAt = 0;
-        /** When another device last took them from here, µs of the monotonic clock. */
-        this.movedAt = 0;
+        /**
+         * When another device last took them from here, µs of the monotonic
+         * clock. Never, at first: the clock starts at boot, so 0 would read
+         * as "lately" for RECLAIM_AFTER_MS after a boot, and the AirPods
+         * would not be taken at login.
+         */
+        this.movedAt = -Infinity;
         /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
         this.advert = null;
         this._reset();
