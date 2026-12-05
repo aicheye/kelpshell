@@ -859,6 +859,126 @@
   padding: 9px 7px;
 }
 
+/* ---------- AirPods ---------- */
+
+.kelp-airpods {
+  padding: 6px;
+  spacing: 6px;
+}
+.collapsed .kelp-airpods {
+  padding: 4px;
+}
+.kelp-airpods-head {
+  padding: 4px 6px;
+}
+.collapsed .kelp-airpods-head {
+  padding: 4px 0;
+}
+.kelp-airpods-head-box {
+  spacing: 8px;
+}
+.kelp-airpods-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+.kelp-airpods-levels {
+  spacing: 6px;
+  padding: 0 4px;
+}
+.collapsed .kelp-airpods-levels {
+  padding: 0 2px;
+}
+.kelp-airpods-level {
+  spacing: 4px;
+}
+.kelp-airpods-level-bar {
+  height: 4px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-airpods-level-fill {
+  height: 4px;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.80);
+}
+.kelp-airpods-level.low .kelp-airpods-level-fill {
+  background-color: #e01b24; /* light: keep */
+}
+.kelp-airpods-level.charging .kelp-airpods-level-fill {
+  background-color: #2ec27e; /* light: keep */
+}
+.kelp-airpods-level-text {
+  font-size: 11px;
+  font-feature-settings: "tnum";
+  color: rgba(255, 255, 255, 0.62);
+}
+/* 9px: behind the 6px padding of the card. */
+.kelp-airpods-modes {
+  spacing: 2px;
+}
+.kelp-airpods-mode {
+  border-radius: 9px;
+  padding: 7px 0;
+  color: rgba(255, 255, 255, 0.62);
+  transition-duration: 120ms;
+}
+.kelp-airpods-mode:hover,
+.kelp-airpods-mode:focus {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+.kelp-airpods-mode:checked {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+.kelp-airpods-mode:active {
+  background-color: rgba(255, 255, 255, 0.20);
+}
+.kelp-airpods-mode-name {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.kelp-airpods-popup {
+  padding: 14px 18px;
+  spacing: 10px;
+  border-radius: 14px;
+  min-width: 180px;
+}
+.kelp-airpods-popup-picture {
+  padding: 4px 0;
+}
+.kelp-airpods-popup-name {
+  font-size: 14px;
+  font-weight: 700;
+}
+.kelp-airpods-menu {
+  min-width: 250px;
+}
+.kelp-airpods-menu-caption {
+  padding: 10px 10px 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.55);
+}
+.kelp-airpods-entry {
+  margin: 2px 2px 4px 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: none;
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #f4f4f6;
+  font-size: 13px;
+  caret-color: #f4f4f6;
+  selection-background-color: rgba(255, 255, 255, 0.30);
+  selected-color: #ffffff;
+}
+.kelp-airpods-entry:focus {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+.kelp-airpods-slider {
+  margin: 4px 10px 8px 10px;
+}
+
 /* ---------- menus beside the sidebar ---------- */
 
 .kelp-side-menu {

@@ -109,6 +109,13 @@ export const DEFAULTS = {
         pauseOnOutputChange: true,  // another output device pauses the media players
         presetPerOutput: true,      // and loads the EasyEffects preset last used with it
     },
+    airpods: {
+        earDetection: true,   // taking a bud out, or AirPods Max off, pauses the media players; putting it back plays them
+        switchOutput: true,   // AirPods that are put in become the output device
+        conversationVolume: 0.3,  // share of the volume while Conversation Awareness hears the wearer speak
+        popup: true,          // a card with the battery levels next to the sidebar when AirPods connect
+        maxColor: '',         // the colour of AirPods Max in their picture: 'midnight', 'starlight', 'blue', 'purple', 'orange'; Lightning ones: 'spacegray', 'silver', 'skyblue', 'pink', 'green'
+    },
     commands: {
         terminal: '',         // empty: first of ptyxis, kgx, gnome-terminal, ...
         files: 'nautilus --new-window',

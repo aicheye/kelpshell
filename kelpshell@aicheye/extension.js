@@ -33,6 +33,7 @@ import {LockHold} from './lib/lockhold.js';
 import {LidLock} from './lib/lidlock.js';
 import {Outputs} from './lib/outputs.js';
 import {Privacy} from './lib/privacy.js';
+import {AirPods} from './lib/airpods.js';
 import {Shot} from './lib/shot.js';
 import {X11Size} from './lib/x11size.js';
 import {PowerSaver} from './lib/saver.js';
@@ -253,6 +254,15 @@ export default class Kelpshell extends Extension {
         this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
 
+        // Before the sidebar, which has a card for them.
+        try {
+            this.airpods = new AirPods(this.config);
+            this.airpods.enable();
+        } catch (e) {
+            console.warn(`kelpshell: AirPods: ${e.message}`);
+            this.airpods = null;
+        }
+
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
         this.shot.sidebar = this.sidebar;
@@ -311,6 +321,7 @@ export default class Kelpshell extends Extension {
         for (const stop of [
             () => this.privacy?.disable(),
             () => this.sidebar?.disable(),
+            () => this.airpods?.disable(),
             () => this.tiling?.fade?.disable(),
             () => this.backdrop?.glass?.disable(),
             () => this.outputs?.disable(),
@@ -375,6 +386,7 @@ export default class Kelpshell extends Extension {
             () => this.saver?.disable(),
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
+            () => this.airpods?.disable(),
             () => this.shot?.disable(),
             () => this.privacy?.disable(),
             () => this.cheatsheet?.disable(),
@@ -416,7 +428,7 @@ export default class Kelpshell extends Extension {
         this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.airpods = null;
     }
 
     _reportConfigError() {

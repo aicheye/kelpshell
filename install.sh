@@ -50,6 +50,13 @@ else
     echo "Native modules not built: gcc or the GLib headers are missing."
 fi
 
+# Apple's pictures of the AirPods, see dev/airpods-pictures.sh.
+if command -v curl > /dev/null; then
+    "$REPO/dev/airpods-pictures.sh" | sed 's/^/Downloaded /' || true
+else
+    echo "AirPods pictures not downloaded: curl is missing."
+fi
+
 cat <<EOF
 
 Next:
