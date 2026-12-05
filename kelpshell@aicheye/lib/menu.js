@@ -119,9 +119,18 @@ export class SideMenu {
     }
 
     /** The list has changed: the rows of an open menu follow it. */
+    /**
+     * Fill the page again. A change of height (a group that opens under
+     * a row, as the controls of AirPods) eases over PAGE_MS, as a page
+     * turn does.
+     */
     _rebuild() {
-        if (this.isOpen)
-            this._fillPage();
+        if (!this.isOpen)
+            return;
+        const from = this._box.height;
+        this._fillPage();
+        if (!this._turning)
+            this._easeHeight(from);
     }
 
     /** The page on top, or the list of _fill() when there is none. */
@@ -143,11 +152,12 @@ export class SideMenu {
     push(page) {
         if (!this.isOpen)
             return;
-        // The page's row back is level with what was clicked to open it,
-        // so the eye stays where it was.
-        const from = this._pressed;
-        if (from?.mapped)
-            page.top = from.get_transformed_position()[1];
+        // A page is at least as tall as the menu it opened from, as a
+        // module of Control Center on macOS opens in place: the menu keeps
+        // its edge level with what it opened from, and the row back stays
+        // near the top, where the tiles that open pages are.
+        if (this._pages.length === 0)
+            this._rootHeight = this._box.height;
         this._pages.push(page);
         page.enter?.();
         this._turn(1);
@@ -177,7 +187,28 @@ export class SideMenu {
     _turn(direction) {
         const from = this._box.height;
         this._fillPage();
-        const [, to] = this._box.get_preferred_height(this._box.width);
+        this._list.remove_all_transitions();
+        this._list.opacity = 0;
+        this._list.translation_x = direction * SLIDE * scaleFactor();
+        this._list.ease({
+            opacity: 255,
+            translation_x: 0,
+            duration: PAGE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+        this._easeHeight(from);
+    }
+
+    /** From height from to the height of what is shown, moving to its place over the same time. */
+    _easeHeight(from) {
+        // A page is no shorter than the menu it opened from (push()).
+        const floor = this._pages.length > 0 ? this._rootHeight ?? 0 : 0;
+        const [, natural] = this._box.get_preferred_height(this._box.width);
+        const to = Math.max(natural, floor);
+        if (Math.abs(to - from) < 1 && !this._turning) {
+            this._box.height = natural < floor ? floor : -1;
+            return;
+        }
         // The menu moves to its place for the page over the same time.
         const monitor = Main.layoutManager.primaryMonitor;
         const target = monitor ? this._placeFor(this._box.width, to) : null;
@@ -191,15 +222,6 @@ export class SideMenu {
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
         }
-        this._list.remove_all_transitions();
-        this._list.opacity = 0;
-        this._list.translation_x = direction * SLIDE * scaleFactor();
-        this._list.ease({
-            opacity: 255,
-            translation_x: 0,
-            duration: PAGE_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
         this._box.remove_transition('height');
         this._box.height = from;
         this._box.ease({
@@ -209,7 +231,7 @@ export class SideMenu {
             onStopped: finished => {
                 this._turning = false;
                 if (finished && this._box) {
-                    this._box.height = -1;
+                    this._box.height = natural < floor ? floor : -1;
                     this._place();
                 }
             },
@@ -318,19 +340,9 @@ export class SideMenu {
         this._box.set_position(x - monitor.x, y - monitor.y);
     }
 
-    /**
-     * The place on the stage of the menu at width x height: level with
-     * the actor it opened from, or with its row back at the height of what
-     * opened the page on top.
-     */
+    /** The place on the stage of the menu at width x height: level with the actor it opened from. */
     _placeFor(width, height) {
-        const top = this._pages.at(-1)?.top;
-        if (top === undefined)
-            return besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
-        // From the top of the menu to the top of its first row.
-        const node = this._surface.get_theme_node();
-        const inset = node.get_padding(St.Side.TOP) + node.get_border_width(St.Side.TOP);
-        return besidePlace(this._sidebar, width, height, {y: top - inset, height});
+        return besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
     }
 
     /**
@@ -339,10 +351,7 @@ export class SideMenu {
      * chosen one.
      */
     _row(row) {
-        row.actor.connect('clicked', () => {
-            this._pressed = row.actor;
-            row.run();
-        });
+        row.actor.connect('clicked', () => row.run());
         row.actor.connect('motion-event', () => {
             const index = this._rows.indexOf(row);
             if (index >= 0 && index !== this._selected)
@@ -399,7 +408,6 @@ export class SideMenu {
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Return:
         case Clutter.KEY_KP_Enter:
-            this._pressed = this._rows[at]?.actor ?? null;
             this._rows[at]?.run();
             return Clutter.EVENT_STOP;
         default:
