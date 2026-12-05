@@ -30,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
 import {SideMenu} from './menu.js';
-import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
+import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -145,10 +145,34 @@ const Reveal = GObject.registerClass({
         if (value === this._share)
             return;
         this._share = value;
-        if (this.first_child)
+        if (this.first_child && !this._priming)
             this.first_child.opacity = Math.round(255 * value);
         this.notify('share');
         this.queue_relayout();
+    }
+
+    /**
+     * Draw the child once before it opens, then run start(). A child that
+     * opens from nothing is cut off entirely, so its first drawing, text
+     * and icons that were just made, would come with the first step of
+     * the opening and make that step long. Until then the child is drawn
+     * at an opacity of 1 of 255, not cut off, which does not show.
+     */
+    prime(start) {
+        const child = this.first_child;
+        if (!child) {
+            start();
+            return;
+        }
+        this._priming = true;
+        this.clip_to_allocation = false;
+        child.opacity = 1;
+        afterSettle(this, () => {
+            this._priming = false;
+            this.clip_to_allocation = true;
+            child.opacity = Math.round(255 * this.share);
+            start();
+        });
     }
 
     vfunc_get_preferred_height(forWidth) {
@@ -4428,6 +4452,8 @@ class OutputMenu extends SideMenu {
         // of the group that is opening while the menu fills.
         this._reveals = new Map();
         this._opening = null;
+        // The › of each AirPods row, by the same key.
+        this._disclosures = new Map();
 
         this._control.connectObject(
             'output-added', (_c, id) => {
@@ -4501,10 +4527,12 @@ class OutputMenu extends SideMenu {
         this._reveals.set(key, reveal);
         if (key === this._opening) {
             reveal.share = 0;
-            reveal.ease_property('share', 1, {
-                duration: CARD_MS,
+            // Once the rows that were just made have been drawn, so that
+            // work is not a step of the animation.
+            reveal.prime(() => reveal.ease_property('share', 1, {
+                duration: DISCLOSURE_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
+            }));
         }
         if (pods.mode !== null && pods.modes.length > 0) {
             group.add_child(menuHeading('Listening Mode'));
@@ -4611,9 +4639,10 @@ class OutputMenu extends SideMenu {
                     menu._rebuild();
                     return;
                 }
+                this._disclosures.get(key)?.set(false, true);
                 reveal.remove_transition('share');
                 reveal.ease_property('share', 0, {
-                    duration: CARD_MS,
+                    duration: DISCLOSURE_MS,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                     onStopped: finished => {
                         if (!finished)
@@ -4624,8 +4653,13 @@ class OutputMenu extends SideMenu {
                 });
             };
             if (pods) {
-                more = disclosure(open);
+                // An opening group's arrow turns down with it.
+                const opening = this._opening === (pods.address ?? name);
+                more = disclosure(open && !opening);
+                if (opening)
+                    more.set(true, true);
                 more.actor.connect('clicked', toggleOpen);
+                this._disclosures.set(pods.address ?? name, more);
             }
             const row = menuRow({
                 icon: pods ? airpodsIcon(pods) : outputGicon(device),

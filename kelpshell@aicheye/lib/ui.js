@@ -13,6 +13,8 @@ import St from 'gi://St';
 
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 
+import {easeSettled} from './settle.js';
+
 const VERTICAL = Clutter.Orientation.VERTICAL;
 // After a slider is let go, how long the values set during the drag may
 // still come back, ms.
@@ -22,6 +24,8 @@ const SLIDER_SETTLE_MS = 400;
 export const VOLUME_WRITE_MS = 100;
 export const VOLUME_SETTLE_MS = 1000;
 const CENTER = Clutter.ActorAlign.CENTER;
+// ms: a disclosure arrow that turns, with the group it opens.
+export const DISCLOSURE_MS = 200;
 
 function check(actor, on) {
     if (on)
@@ -257,7 +261,7 @@ export function menuGroup() {
 
 /**
  * The › at the end of a row that opens what is under it, turned down
- * while it is open. Returns {actor, set(open)}.
+ * while it is open. Returns {actor, set(open, animate)}.
  */
 export function disclosure(open = false) {
     const icon = new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'});
@@ -266,8 +270,19 @@ export function disclosure(open = false) {
         y_align: CENTER,
     });
     icon.set_pivot_point(0.5, 0.5);
-    const set = on => {
-        icon.rotation_angle_z = on ? 90 : 0;
+    // animate: turn over DISCLOSURE_MS, from the next frame that is drawn.
+    const set = (on, animate = false) => {
+        const angle = on ? 90 : 0;
+        icon.remove_transition('rotation-angle-z');
+        if (!animate) {
+            icon.rotation_angle_z = angle;
+            return;
+        }
+        easeSettled(icon, {
+            rotation_angle_z: angle,
+            duration: DISCLOSURE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
     };
     set(open);
     return {actor, set};
