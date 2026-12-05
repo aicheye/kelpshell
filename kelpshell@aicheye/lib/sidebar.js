@@ -5577,6 +5577,58 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
+// The turning pictures of dev/airpods-turntables.sh: a sheet of this many
+// pictures, this many a row, each turned 2 degrees from the one before.
+const AIRPODS_TURN_FRAMES = 180;
+const AIRPODS_TURN_COLUMNS = 12;
+// ms: one turn, so 20 pictures a second.
+const AIRPODS_TURN_MS = 9000;
+
+/**
+ * The AirPods turning, size logical px square, from the sheet
+ * dev/airpods-turntables.sh rendered next to their picture, or null when
+ * there is none. It turns while it is on the screen. Returns {actor,
+ * destroy}.
+ */
+function airpodsTurn(pods, size) {
+    const still = pods.picture;
+    const file = still && Gio.File.new_for_path(still.get_path().replace(/\.png$/, '-turn.png'));
+    if (!file?.query_exists(null))
+        return null;
+    const s = scaleFactor();
+    const px = size * s;
+    const rows = Math.ceil(AIRPODS_TURN_FRAMES / AIRPODS_TURN_COLUMNS);
+    const actor = new Clutter.Actor({width: px, height: px, clip_to_allocation: true});
+    const sheet = picture({
+        key: `airpods-turn:${file.get_path()}:${px}`, file,
+        width: AIRPODS_TURN_COLUMNS * px, height: rows * px,
+    });
+    actor.add_child(sheet);
+    const show = i => sheet.set_translation(
+        -(i % AIRPODS_TURN_COLUMNS) * px, -Math.floor(i / AIRPODS_TURN_COLUMNS) * px, 0);
+    show(0);
+    const timeline = new Clutter.Timeline({actor, duration: AIRPODS_TURN_MS, repeat_count: -1});
+    let shown = 0;
+    timeline.connect('new-frame', tl => {
+        const i = Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES) % AIRPODS_TURN_FRAMES;
+        if (i !== shown)
+            show(shown = i);
+    });
+    actor.connect('notify::mapped', () => {
+        if (actor.mapped && St.Settings.get().enable_animations)
+            timeline.start();
+        else
+            timeline.pause();
+    });
+    return {
+        actor,
+        destroy: () => {
+            timeline.stop();
+            actor.destroy();
+        },
+    };
+}
+
 // How long a battery takes to fill to its level, ms.
 const AIRPODS_FILL_MS = 600;
 // Buds whose levels are this close show as one battery, as on macOS.
@@ -5784,6 +5836,12 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        // The turning pictures, by AirPods, made as AirPods are known so
+        // that their sheet is read before the card first comes.
+        this._turns = new Map();
+        this._airpods = sidebar.airpods;
+        this._airpodsId = this._airpods?.connect('changed', () => this._makeTurns()) ?? 0;
+        this._makeTurns();
         // Placed again when its height changes: one measured before its
         // first layout can be short, and the card hung below the screen.
         this.actor.connect('notify::height', () => {
@@ -5794,6 +5852,32 @@ class AirPodsPopup {
 
     _place() {
         placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
+    }
+
+    _makeTurns() {
+        for (const pods of this._airpods?.all ?? [])
+            this._turnOf(pods);
+    }
+
+    /** The turning picture of pods, made once its sheet is there; or null. */
+    _turnOf(pods) {
+        let turn = this._turns.get(pods);
+        if (turn === undefined) {
+            turn = airpodsTurn(pods, AIRPODS_PICTURE_POPUP);
+            if (turn)
+                this._turns.set(pods, turn);
+        }
+        return turn ?? null;
+    }
+
+    /** The picture of pods: turning where it can, else still. */
+    _pictureOf(pods) {
+        const turn = this._turnOf(pods);
+        if (turn) {
+            turn.actor.get_parent()?.remove_child(turn.actor);
+            return turn.actor;
+        }
+        return airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
     }
 
     get _enabled() {
@@ -5828,7 +5912,7 @@ class AirPodsPopup {
         const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
-            this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+            this._picture.child = this._pictureOf(pods);
             this._name.text = pods.name;
             this._button.remove_transition('opacity');
             this._button.visible = this._button.reactive = button;
@@ -5891,6 +5975,12 @@ class AirPodsPopup {
 
     destroy() {
         this._hideAfter(0);
+        if (this._airpodsId)
+            this._airpods.disconnect(this._airpodsId);
+        this._picture.child = null;
+        for (const turn of this._turns.values())
+            turn.destroy();
+        this._turns.clear();
         Main.layoutManager.removeChrome(this.actor);
         this.actor.destroy();
     }
