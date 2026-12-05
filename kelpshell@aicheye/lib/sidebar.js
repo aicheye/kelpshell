@@ -5536,7 +5536,7 @@ const AIRPODS_MODES = {
 // A battery at or under this, percent, is drawn red.
 const AIRPODS_LOW = 20;
 // Logical px: the picture in the popup.
-const AIRPODS_PICTURE_POPUP = 120;   // also in .kelp-airpods-popup-picture
+const AIRPODS_PICTURE_POPUP = 64;   // also in .kelp-airpods-popup-picture
 // ms: the button and the line of text fade into each other.
 const AIRPODS_FADE_MS = 180;
 // The popup is shown this long after AirPods connect, ms.
@@ -5577,13 +5577,11 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
-// How long a ring takes to sweep to its level, ms.
+// How long a battery takes to fill to its level, ms.
 const AIRPODS_FILL_MS = 600;
-// Buds whose levels are this close show as one ring, as on iOS.
+// Buds whose levels are this close show as one battery, as on macOS.
 const AIRPODS_PAIR_SPREAD = 10;
-// px: the width of a ring's line.
-const AIRPODS_RING_LINE = 3;
-// Ring colours: green while it charges, red when low.
+// Battery colours: green while it charges, red when low.
 const AIRPODS_CHARGING = [0x2e / 255, 0xc2 / 255, 0x7e / 255];
 const AIRPODS_LOW_COLOR = [0xe0 / 255, 0x1b / 255, 0x24 / 255];
 
@@ -5600,25 +5598,19 @@ function airpodsSymbol(name) {
     return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
 }
 
-// The battery of one part of the AirPods as iOS shows it: a ring that goes
-// round as far as the level, a sign of the part inside, the percent under
-// it. Green while it charges, red when low.
-class AirPodsRing {
+// The battery of one part of the AirPods as macOS shows it: the sign of
+// the part, a small battery filled as far as the level, and the percent.
+// Green while it charges, red when low.
+class AirPodsBattery {
     constructor() {
-        this._area = new St.DrawingArea({style_class: 'kelp-airpods-ring'});
+        this._sign = new St.Icon({style_class: 'kelp-airpods-battery-sign', y_align: Clutter.ActorAlign.CENTER});
+        this._letter = label('', 'kelp-airpods-battery-letter', {y_align: Clutter.ActorAlign.CENTER});
+        this._area = new St.DrawingArea({style_class: 'kelp-airpods-battery', y_align: Clutter.ActorAlign.CENTER});
         this._area.connect('repaint', area => this._paint(area));
-        this._sign = new St.Icon({style_class: 'kelp-airpods-ring-sign'});
-        this._letter = label('', 'kelp-airpods-ring-letter');
-        const stack = new St.Widget({layout_manager: new Clutter.BinLayout()});
-        stack.add_child(this._area);
-        for (const sign of [this._sign, this._letter]) {
-            sign.x_align = sign.y_align = Clutter.ActorAlign.CENTER;
-            stack.add_child(sign);
-        }
-        this._text = label('', 'kelp-airpods-ring-text', {x_align: Clutter.ActorAlign.CENTER});
-        this.actor = new St.BoxLayout({style_class: 'kelp-airpods-ring-box', orientation: VERTICAL});
-        this.actor.add_child(stack);
-        this.actor.add_child(this._text);
+        this._text = label('', 'kelp-airpods-battery-text', {y_align: Clutter.ActorAlign.CENTER});
+        this.actor = new St.BoxLayout({style_class: 'kelp-airpods-battery-box'});
+        for (const child of [this._sign, this._letter, this._area, this._text])
+            this.actor.add_child(child);
         this.fraction = this.from = this.to = 0;
         this._color = null;
     }
@@ -5658,32 +5650,49 @@ class AirPodsRing {
     _paint(area) {
         const cr = area.get_context();
         const [w, h] = area.get_surface_size();
+        const s = scaleFactor();
         const fg = area.get_theme_node().get_foreground_color();
-        const line = AIRPODS_RING_LINE * scaleFactor();
-        const r = Math.min(w, h) / 2 - line / 2;
+        const [red, green, blue] = [fg.red / 255, fg.green / 255, fg.blue / 255];
+        // The body, its outline 1 px inside the area, and the tip right of it.
+        const tip = 2 * s;
+        const line = s;
+        const bodyW = w - tip - line;
+        const radius = 3 * s;
+        const rounded = (x, y, rw, rh, r) => {
+            cr.newSubPath();
+            cr.arc(x + rw - r, y + r, r, -Math.PI / 2, 0);
+            cr.arc(x + rw - r, y + rh - r, r, 0, Math.PI / 2);
+            cr.arc(x + r, y + rh - r, r, Math.PI / 2, Math.PI);
+            cr.arc(x + r, y + r, r, Math.PI, 3 * Math.PI / 2);
+            cr.closePath();
+        };
         cr.setLineWidth(line);
-        cr.setLineCap(1);   // round
-        cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.16);
-        cr.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
+        cr.setSourceRGBA(red, green, blue, 0.4);
+        rounded(line / 2, line / 2, bodyW, h - line, radius);
         cr.stroke();
+        cr.rectangle(bodyW + line, h * 0.32, tip, h * 0.36);
+        cr.fill();
         if (this.fraction > 0.005) {
-            const [red, green, blue] = this._color ?? [fg.red / 255, fg.green / 255, fg.blue / 255];
-            cr.setSourceRGBA(red, green, blue, this._color ? 1 : 0.9);
-            cr.arc(w / 2, h / 2, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * this.fraction);
-            cr.stroke();
+            const inset = 2 * s;
+            const innerW = bodyW - 2 * inset + line;
+            const [r2, g2, b2] = this._color ?? [red, green, blue];
+            cr.setSourceRGBA(r2, g2, b2, 1);
+            rounded(inset, inset, Math.max(2 * s, innerW * this.fraction), h - 2 * inset,
+                Math.max(1, radius - inset / 2));
+            cr.fill();
         }
         cr.$dispose();
     }
 }
 
 /**
- * The rings of the AirPods: one for both buds when their levels are close,
- * else one each, and one for the case; one for AirPods Max.
+ * The batteries of the AirPods: one for both buds when their levels are
+ * close, else one each, and one for the case; one for AirPods Max.
  */
 class AirPodsLevels {
     constructor(styleClass = '') {
-        this._rings = [new AirPodsRing(), new AirPodsRing(), new AirPodsRing()];
-        this.actor = new St.BoxLayout({style_class: `kelp-airpods-levels ${styleClass}`, x_align: Clutter.ActorAlign.CENTER});
+        this._rings = [new AirPodsBattery(), new AirPodsBattery(), new AirPodsBattery()];
+        this.actor = new St.BoxLayout({style_class: `kelp-airpods-levels ${styleClass}`});
         for (const ring of this._rings)
             this.actor.add_child(ring.actor);
         this._timeline = null;
@@ -5698,14 +5707,14 @@ class AirPodsLevels {
             Math.abs(left.level - right.level) <= AIRPODS_PAIR_SPREAD;
         if (pair)
             return [['pair', left.level < right.level ? left : right], ['case', battery.case]];
-        // Unknown both: two empty rings, which fill once known.
+        // Unknown both: two empty batteries, which fill once known.
         const buds = [['left', left], ['right', right]].filter(([, b]) => b || (!left && !right));
         return [...buds, ['case', battery.case]];
     }
 
     /**
      * battery: {left, right, case, headset}, each {level, charging} or
-     * null; kind: 'buds' or 'max'. The rings sweep to their levels over
+     * null; kind: 'buds' or 'max'. The batteries fill to their levels over
      * AIRPODS_FILL_MS, from empty with fromZero.
      */
     set(battery, kind, fromZero = false) {
@@ -5730,9 +5739,9 @@ class AirPodsLevels {
     }
 }
 
-// The card of the AirPods next to the sidebar, as iOS shows one when their
-// case opens: their picture, their name and the battery of each part, whose
-// rings fill as it comes in. It comes when the case of the AirPods opens
+// The card of the AirPods next to the sidebar, laid out as the one macOS
+// shows: their picture at the left, their name and the battery of each part
+// beside it, and a Connect button at the right. It comes when the case of the AirPods opens
 // nearby (from their advertisement), and when they connect. AirPods that
 // connect by themselves get no words on it, as on iOS; AirPods another
 // device uses get a Connect button. It goes after a few seconds, or when
@@ -5744,27 +5753,31 @@ class AirPodsPopup {
         // As large as the picture before it is read: the card does not grow
         // when it comes.
         this._picture = new St.Bin({
-            style_class: 'kelp-airpods-popup-picture', x_align: Clutter.ActorAlign.CENTER,
+            style_class: 'kelp-airpods-popup-picture', y_align: Clutter.ActorAlign.CENTER,
         });
         this._picture.set_pivot_point(0.5, 0.5);
-        this._name = label('', 'kelp-airpods-popup-name', {x_align: Clutter.ActorAlign.CENTER});
+        this._name = label('', 'kelp-airpods-popup-name');
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
         // Whether it is there is set as the card comes, so the card keeps
         // its height: clicked, it fades and keeps its place.
         this._button = new St.Button({
             style_class: 'kelp-airpods-popup-button',
             label: 'Connect',
-            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
             can_focus: true,
         });
         this._button.connect('clicked', () => {
             this._pods?.claim();
             this._fadeButton();
         });
-        const surface = new St.BoxLayout({
-            style_class: 'kelp-card kelp-airpods-popup', orientation: VERTICAL,
+        const text = new St.BoxLayout({
+            style_class: 'kelp-airpods-popup-text', orientation: VERTICAL,
+            x_expand: true, y_align: Clutter.ActorAlign.CENTER,
         });
-        for (const child of [this._picture, this._name, this._levels.actor, this._button])
+        text.add_child(this._name);
+        text.add_child(this._levels.actor);
+        const surface = new St.BoxLayout({style_class: 'kelp-card kelp-airpods-popup'});
+        for (const child of [this._picture, text, this._button])
             surface.add_child(child);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
             reactive: true, visible: false, opacity: 0,
