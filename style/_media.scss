@@ -95,3 +95,27 @@
 .collapsed .kelp-media-controls {
   spacing: 0;
 }
+/* One dot for each player when there is more than one, the shown one lit. */
+.kelp-media-dots {
+  padding-top: $space-2;
+}
+.kelp-media-dot-button {
+  padding: $space-2;
+  border-radius: $radius-pill;
+}
+.kelp-media-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: $radius-pill;
+  background-color: $text-tertiary;
+  transition-duration: 200ms; /* own: the 0.2 s of every show and hide */
+}
+.kelp-media-dot-button:hover .kelp-media-dot {
+  background-color: $text-secondary;
+}
+.kelp-media-dot-button:checked .kelp-media-dot {
+  background-color: $text;
+}
+.collapsed .kelp-media-dot-button {
+  padding: $space-2 $space-1;
+}

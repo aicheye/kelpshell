@@ -31,7 +31,7 @@ Cards on the left edge of the primary monitor take the place of the top bar.
 - **Clock**: time, date and the current week. A click opens the calendar and the notification list.
 - **Workspaces**: one row per workspace with the icons of its windows in order. Click an icon to focus the window, click it again to minimize it. Drag an icon to move the window along its row or to another workspace. Hover for a live thumbnail. A secondary click opens New Window, Minimize, Close and Force Quit; Delete over an icon opens it with Force Quit chosen, and a second Delete ends the app.
 - **Monitors**: one card for each further monitor, used the same way.
-- **Media**: cover, title and controls of the player that is playing.
+- **Media**: cover, title and controls of the player that is playing. With more than one player, dots under the controls show which one, and a click on a dot or a sideways swipe on the card switches.
 - **Notifications**: the latest notifications. Click to open one, middle-click to dismiss it.
 - **Downloads**: the newest files of the downloads folder as a pile.
 - **System**: processor, memory, disk space, disk activity and network. Off by default, `sidebar.system` turns it on.

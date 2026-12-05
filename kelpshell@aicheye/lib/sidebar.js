@@ -2643,6 +2643,9 @@ class MediaDetails {
     }
 }
 
+// px of a sideways swipe on the media card that goes to the next player.
+const MEDIA_SWIPE = 40;
+
 class MediaCard {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -2721,6 +2724,18 @@ class MediaCard {
         inner.add_child(this._head);
         inner.add_child(this._bar);
         inner.add_child(this._controls);
+        // With more than one player, a dot for each under the buttons: the
+        // shown one is lit, and a click on another shows that one. A swipe
+        // to the side on the card goes to the next or the one before.
+        this._dotBox = new St.BoxLayout({style_class: 'kelp-media-dots', x_align: Clutter.ActorAlign.CENTER});
+        this._dots = new Reveal(this._dotBox);
+        this._dots.share = 0;
+        inner.add_child(this._dots);
+        this._chosen = null;
+        this._chosenAt = 0;
+        this._swipe = 0;
+        inner.reactive = true;
+        inner.connect('scroll-event', (_a, event) => this._onScroll(event));
         const surface = new St.Bin({
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(inner, true),
@@ -2853,8 +2868,79 @@ class MediaCard {
         const playing = [...this._since.keys()]
             .sort((a, b) => this._since.get(a) - this._since.get(b));
         const kept = all.includes(this._player) ? this._player : null;
-        this._player = playing[0] ?? kept ?? all[0] ?? null;
+        // A player chosen here stays, until it goes or another one starts
+        // playing after the choice.
+        if (!all.includes(this._chosen) || playing.some(p => this._since.get(p) > this._chosenAt))
+            this._chosen = null;
+        this._player = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
+        this._syncDots();
         this._update();
+    }
+
+    /** Show player p, chosen here: it stays until a player starts after the choice. */
+    _choose(p) {
+        if (p === this._player)
+            return;
+        this._chosen = p;
+        this._chosenAt = GLib.get_monotonic_time();
+        this._pick();
+    }
+
+    /** A swipe to the side of MEDIA_SWIPE px goes to the next player. */
+    _onScroll(event) {
+        const all = this._source.players;
+        if (all.length < 2 || event.get_scroll_direction() !== Clutter.ScrollDirection.SMOOTH)
+            return Clutter.EVENT_PROPAGATE;
+        if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
+            this._swipe = 0;
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const [dx, dy] = event.get_scroll_delta();
+        if (Math.abs(dx) <= Math.abs(dy))
+            return Clutter.EVENT_PROPAGATE;
+        this._swipe += dx;
+        if (Math.abs(this._swipe) >= MEDIA_SWIPE) {
+            const step = Math.sign(this._swipe);
+            // One step per swipe: the rest of it moves nothing.
+            this._swipe = -Infinity * step;
+            const i = all.indexOf(this._player);
+            this._choose(all[(i + step + all.length) % all.length]);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    /** A dot for each player, the shown one lit. */
+    _syncDots() {
+        const all = this._source.players;
+        const dots = this._dotBox.get_children();
+        while (dots.length > all.length)
+            dots.pop().destroy();
+        while (dots.length < all.length) {
+            const dot = new St.Button({
+                style_class: 'kelp-media-dot-button',
+                child: new St.Widget({style_class: 'kelp-media-dot'}),
+                can_focus: true,
+            });
+            dot.connect('clicked', () => this._choose(this._source.players[this._dotBox.get_children().indexOf(dot)]));
+            this._dotBox.add_child(dot);
+            dots.push(dot);
+        }
+        all.forEach((p, i) => {
+            dots[i].accessible_name = p.app?.get_name() ?? '';
+            if (p === this._player)
+                dots[i].add_style_pseudo_class('checked');
+            else
+                dots[i].remove_style_pseudo_class('checked');
+        });
+        const share = all.length > 1 ? 1 : 0;
+        if (this._dots.get_transition('share') ? this._dotsShare === share : this._dots.share === share)
+            return;
+        this._dotsShare = share;
+        this._dots.remove_transition('share');
+        if (!this.actor.mapped)
+            this._dots.share = share;
+        else
+            this._dots.ease_property('share', share, {duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
     }
 
     /** A player's status or track changed. _pick() also draws the card again. */

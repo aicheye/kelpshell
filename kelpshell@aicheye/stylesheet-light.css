@@ -599,6 +599,36 @@
   spacing: 0;
 }
 
+/* One dot for each player when there is more than one, the shown one lit. */
+.kelp-media-dots {
+  padding-top: 4px;
+}
+
+.kelp-media-dot-button {
+  padding: 4px;
+  border-radius: 99px;
+}
+
+.kelp-media-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background-color: rgba(0, 0, 0, 0.42);
+  transition-duration: 200ms; /* own: the 0.2 s of every show and hide */
+}
+
+.kelp-media-dot-button:hover .kelp-media-dot {
+  background-color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-media-dot-button:checked .kelp-media-dot {
+  background-color: #1c1e22;
+}
+
+.collapsed .kelp-media-dot-button {
+  padding: 4px 2px;
+}
+
 /* ---------- media details ---------- */
 /* Next to the collapsed media card while the pointer is on it. The cover has
    square corners, as the picture itself has. */
