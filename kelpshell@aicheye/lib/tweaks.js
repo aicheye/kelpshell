@@ -5,6 +5,7 @@
 // Everything here is undone in disable().
 
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -22,6 +23,16 @@ import {holdTransitions} from './settle.js';
 
 // The shell's time for its own opening animation (STARTUP_ANIMATION_TIME in layout.js).
 const STARTUP_MS = 500;
+// ms: when a log out, restart or power off is confirmed, the screen fades to
+// the background the login screen starts from.
+const ENDING_MS = 300;
+// ms: the screen comes back if the session still runs this long after: an
+// app held the log out, and the dialog asks about it.
+const ENDING_BACK_MS = 8000;
+// What the end session dialog says on the session bus when it is confirmed
+// or cancelled (endSessionDialog.js).
+const END_SESSION_PATH = '/org/gnome/SessionManager/EndSessionDialog';
+const END_SESSION_IFACE = 'org.gnome.SessionManager.EndSessionDialog';
 
 // px between the edges of a tiled window and the edges of a banner over it.
 const BANNER_INSET = 12;
@@ -53,6 +64,8 @@ export class Tweaks {
     }
 
     enable() {
+        this._watchEnding();
+
         // The shell closes these popups only through their top bar buttons,
         // and does nothing while the bar is hidden. The items of quick
         // settings call them (Suspend, Restart, an app's settings, ...): the
@@ -343,6 +356,79 @@ export class Tweaks {
             if (!ui.get_transition('opacity'))
                 this._endSessionOpening();
         }, this);
+    }
+
+    /**
+     * The session's end, as its start in reverse. Once the end session
+     * dialog is confirmed, the session closes the windows and the shell
+     * takes the extensions away and exits; the screen then keeps the
+     * shell's last frame until the login screen is drawn, seconds later.
+     * So the screen fades to the system background first, the one the
+     * login screen and the opening of a session start from, and what goes
+     * after that is not seen.
+     */
+    _watchEnding() {
+        const bus = Gio.DBus.session;
+        const on = (signal, fn) => bus.signal_subscribe(null, END_SESSION_IFACE, signal,
+            END_SESSION_PATH, null, Gio.DBusSignalFlags.NONE, fn);
+        this._endingIds = [
+            ...['ConfirmedLogout', 'ConfirmedShutdown', 'ConfirmedReboot'].map(signal =>
+                on(signal, () => this._fadeOutSession())),
+            on('Canceled', () => this._fadeInSession()),
+        ];
+        this._ending = null;
+        this._endingBackId = 0;
+    }
+
+    _fadeOutSession() {
+        if (this._ending)
+            return;
+        const cover = new Background.SystemBackground();
+        cover.add_constraint(new Clutter.BindConstraint({
+            source: global.stage,
+            coordinate: Clutter.BindCoordinate.ALL,
+        }));
+        cover.opacity = 0;
+        global.stage.add_child(cover);
+        cover.ease({opacity: 255, duration: ENDING_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        this._ending = cover;
+        this._endingBackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
+            this._endingBackId = 0;
+            this._fadeInSession();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _fadeInSession() {
+        if (this._endingBackId)
+            GLib.source_remove(this._endingBackId);
+        this._endingBackId = 0;
+        const cover = this._ending;
+        this._ending = null;
+        cover?.ease({
+            opacity: 0, duration: ENDING_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => cover.destroy(),
+        });
+    }
+
+    _unwatchEnding() {
+        for (const id of this._endingIds ?? [])
+            Gio.DBus.session.signal_unsubscribe(id);
+        this._endingIds = [];
+        if (this._endingBackId)
+            GLib.source_remove(this._endingBackId);
+        this._endingBackId = 0;
+        // Disabled as the shell exits at the end of the session: the cover
+        // stays, so the last frame is the background. It goes by itself if
+        // the shell runs on after all.
+        const cover = this._ending;
+        this._ending = null;
+        if (cover) {
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
+                cover.destroy();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 
     _endSessionOpening() {
@@ -653,6 +739,7 @@ export class Tweaks {
     }
 
     disable() {
+        this._unwatchEnding();
         delete Main.panel.closeQuickSettings;
         delete Main.panel.closeCalendar;
         // Only what enable() got as far as saving is put back.
