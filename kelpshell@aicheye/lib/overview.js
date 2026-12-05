@@ -11,8 +11,8 @@
 // are drawn to their places in its row, one shortly after another and a
 // little past their places before they settle, and the other rows come in
 // from above and below, row after row, growing to their size. The
-// wallpaper stays, a little darker; the rows are cards of the kelpshell
-// material over it. It closes the same way back: the windows of the
+// wallpaper stays, a little darker; each row is a light tint over it with
+// a hairline round it, with no blur, so nothing under the overview shows. It closes the same way back: the windows of the
 // workspace that was picked fly to their real places and sizes, the other
 // rows go back out, and the sidebar slides back in.
 //
@@ -29,10 +29,9 @@
 // what is left of them on the screen is what the clones show.
 //
 // Every motion is a translation, a scale or an opacity: the rows rest at
-// their places, where their material is drawn, and are moved from there.
+// their places, where they are laid out, and are moved from there.
 
 import Clutter from 'gi://Clutter';
-import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -128,13 +127,10 @@ function aroundRow(rect, row, s, dy) {
     };
 }
 
-// The round corners of a window and its outline, as on the strip.
-const WindowCorners = GObject.registerClass(
-class KelpOverviewCorners extends CornerEffect {
-    get _shaded() {
-        return false;
-    }
-});
+// The round corners of a window and its outline, as on the strip, and the
+// darkening under the sidebar (lib/edgefade.js), which fades with the
+// sidebar as it goes and comes back.
+const WindowCorners = CornerEffect;
 
 export class Overview {
     constructor({config, backdrop, tiling}) {
@@ -410,6 +406,7 @@ export class Overview {
             return;
         this._away = away;
         this.sidebar?.overviewAway(away, ms);
+        this._tiling.fade?.fadeTo(away ? 0 : 1, ms);
     }
 
     /** The clone of win over every other. */
@@ -664,8 +661,8 @@ export class Overview {
     _newRow(ws) {
         let actor = this._pool.pop();
         if (!actor) {
-            // Clear over the wallpaper; the fill in it lights the row a
-            // window is held over.
+            // A tint with a hairline (stylesheet); the fill in it lights the
+            // row a window is held over.
             actor = new St.Widget({
                 style_class: 'kelp-overview-row',
                 layout_manager: new Clutter.BinLayout(),
@@ -852,7 +849,7 @@ export class Overview {
     }
 
     /**
-     * The place a row rests at: its material is drawn for it there. It is
+     * The place a row rests at, where it is laid out. It is
      * moved from there by a translation, see _apply().
      */
     _rest(node, rect) {

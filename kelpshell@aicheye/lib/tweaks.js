@@ -22,18 +22,24 @@ import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
 import {holdTransitions} from './settle.js';
 
-// The shell's time for its own opening animation (STARTUP_ANIMATION_TIME in layout.js).
-const STARTUP_MS = 500;
+// The wallpaper, blurred and a little darker, is what a session starts from
+// and ends on, as on macOS, where the login window is the user's wallpaper
+// blurred: radius px before the scale factor, brightness from 0 to 1.
+const BLUR_RADIUS = 40;
+const BLUR_BRIGHTNESS = 0.7;
+// The start of a session: the desktop clears out of the blurred wallpaper
+// over LOGIN_MS; from LOGIN_SIDEBAR_AT ms the sidebar slides in over
+// SIDEBAR_IN_MS, with the darkening under it.
+const LOGIN_MS = 800;
+const LOGIN_SIDEBAR_AT = 300;
 // The end of a session (_peelSession): the sidebar slides out and the
 // windows shrink to PEEL_SCALE and fade over PEEL_MS, leaving the wallpaper;
-// from PEEL_BLACK_AT ms the screen fades to black over ENDING_MS. The start
-// of one is the reverse: the wallpaper comes from black over STARTUP_MS,
-// then the sidebar slides in over SIDEBAR_IN_MS.
-const PEEL_MS = 300;
+// from PEEL_BLUR_AT ms the wallpaper blurs over ENDING_MS.
+const PEEL_MS = 320;
 const PEEL_SCALE = 0.96;
-const PEEL_BLACK_AT = 250;
-const ENDING_MS = 350;
-const SIDEBAR_IN_MS = 300;
+const PEEL_BLUR_AT = 60;
+const ENDING_MS = 500;
+const SIDEBAR_IN_MS = 450;
 // ms: the screen comes back if the session still runs this long after: an
 // app held the log out, and the dialog asks about it.
 const ENDING_BACK_MS = 8000;
@@ -60,13 +66,27 @@ const BANNER_ALIGN = {
     right: Clutter.ActorAlign.END,
 };
 
-/** A black actor over the whole stage. */
-function blackCover() {
-    const cover = new Clutter.Actor({background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255})});
+/**
+ * The wallpaper of every monitor, blurred and darker, over the whole stage,
+ * on black. It is a clone of the shell's backgrounds, so it is drawn while
+ * the group they are in is hidden or clear.
+ */
+function wallpaperCover() {
+    const cover = new Clutter.Actor({
+        background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
+    });
     cover.add_constraint(new Clutter.BindConstraint({
         source: global.stage,
         coordinate: Clutter.BindCoordinate.ALL,
     }));
+    const wallpaper = new Clutter.Clone({source: Main.layoutManager._backgroundGroup});
+    const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    wallpaper.add_effect(new Shell.BlurEffect({
+        radius: BLUR_RADIUS * scale,
+        brightness: BLUR_BRIGHTNESS,
+        mode: Shell.BlurMode.ACTOR,
+    }));
+    cover.add_child(wallpaper);
     return cover;
 }
 
@@ -295,8 +315,9 @@ export class Tweaks {
     }
 
     /**
-     * The start of a session: every monitor fades from black to the
-     * wallpaper, at the same time, and then the sidebar slides in.
+     * The start of a session: every monitor shows the wallpaper blurred,
+     * and the desktop clears out of it, at the same time; the sidebar
+     * slides in as it does.
      *
      * Left alone, the shell starts a session in the overview. That hides the
      * windows and the wallpaper of the primary monitor behind the overview's
@@ -314,22 +335,38 @@ export class Tweaks {
         const layout = Main.layoutManager;
         const ui = layout.uiGroup;
         // Everything the shell draws is in this group. While it is
-        // transparent every monitor shows the black behind it. The shell
-        // removes its own grey when its animation ends, so this black stays
-        // until the fade is over.
+        // transparent every monitor shows the blurred wallpaper behind it,
+        // so the desktop clears out of it as the group comes in. The shell
+        // removes its own grey when its animation ends, so this stays until
+        // the fade is over.
         ui.opacity = 0;
-        const backdrop = blackCover();
+        const backdrop = wallpaperCover();
         global.stage.insert_child_below(backdrop, null);
         this._startupBackdrop = backdrop;
         // The sidebar is made later in the same enable(), before the first
-        // frame: it waits off screen until the wallpaper is in.
+        // frame: it waits off screen, with the darkening under it off, and
+        // slides in once the desktop is mostly clear.
         this._sidebarLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             this._sidebarLater = 0;
             const actor = this.sidebar?.actor;
-            if (actor && this._startupBackdrop) {
-                actor.translation_x = -(actor.x + actor.width);
-                actor.opacity = 0;
-            }
+            if (!actor || !this._startupBackdrop)
+                return GLib.SOURCE_REMOVE;
+            actor.translation_x = -(actor.x + actor.width);
+            actor.opacity = 0;
+            const fade = this.sidebar.tiling?.fade;
+            fade?.fadeTo(0);
+            actor.ease({
+                translation_x: 0,
+                opacity: 255,
+                delay: LOGIN_SIDEBAR_AT,
+                duration: SIDEBAR_IN_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+            this._sidebarInId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LOGIN_SIDEBAR_AT, () => {
+                this._sidebarInId = 0;
+                fade?.fadeTo(1, SIDEBAR_IN_MS);
+                return GLib.SOURCE_REMOVE;
+            });
             return GLib.SOURCE_REMOVE;
         });
 
@@ -362,8 +399,8 @@ export class Tweaks {
             reveal();
             ui.ease({
                 opacity: 255,
-                duration: STARTUP_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                duration: LOGIN_MS,
+                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
                 onStopped: () => this._endSessionOpening(),
             });
             this._stopOverviewOpening();
@@ -388,7 +425,7 @@ export class Tweaks {
      * dialog is confirmed, the session closes the windows and the shell
      * takes the extensions away and exits; the screen then keeps the
      * shell's last frame until the login screen is drawn, seconds later.
-     * So the desktop peels away and the screen is black before the dialog
+     * So the desktop peels away and the wallpaper is blurred before the dialog
      * says it is confirmed, and what goes after that is not seen.
      */
     _watchEnding() {
@@ -397,7 +434,7 @@ export class Tweaks {
             END_SESSION_PATH, null, Gio.DBusSignalFlags.NONE, fn);
         this._endingIds = [
             // An end confirmed some other way than the dialog's buttons
-            // (gnome-session-quit --no-prompt): the screen goes black at once.
+            // (gnome-session-quit --no-prompt): the blurred wallpaper at once.
             ...['ConfirmedLogout', 'ConfirmedShutdown', 'ConfirmedReboot'].map(signal =>
                 on(signal, () => this._peelSession(0))),
             on('Canceled', () => this._unpeelSession()),
@@ -415,22 +452,22 @@ export class Tweaks {
         proto._confirm = async function (signal) {
             this._stopTimer();
             this._fadeOutDialog();
-            await tweaks._peelSession(PEEL_BLACK_AT + ENDING_MS);
+            await tweaks._peelSession(PEEL_BLUR_AT + ENDING_MS);
             return confirm.call(this, signal);
         };
     }
 
     /**
      * The session's end: the sidebar slides out, the windows shrink and
-     * fade, then the screen fades to black. Resolves after ms, when it is
-     * black. The black stays, over anything added to the stage after it,
+     * fade, and the wallpaper blurs. Resolves after ms, when it is
+     * blurred. The blurred wallpaper stays, over anything added to the stage after it,
      * until the shell exits, or comes back after ENDING_BACK_MS if the
      * session runs on.
      */
     _peelSession(ms) {
         if (!this._ending) {
             const animate = ms > 0 && St.Settings.get().enable_animations;
-            const mode = Clutter.AnimationMode.EASE_IN_CUBIC;
+            const mode = Clutter.AnimationMode.EASE_IN_OUT_QUAD;
             const peeled = [];
             const sidebar = this.sidebar?.actor;
             if (sidebar) {
@@ -470,12 +507,15 @@ export class Tweaks {
                     mode,
                 });
             }
-            const cover = blackCover();
+            this.sidebar?.tiling?.fade?.fadeTo(0, animate ? PEEL_MS : 0);
+            // The blurred wallpaper comes over what is left: the wallpaper
+            // blurs as the windows go.
+            const cover = wallpaperCover();
             cover.opacity = 0;
             global.stage.add_child(cover);
             cover.ease({
                 opacity: 255,
-                delay: animate ? PEEL_BLACK_AT : 0,
+                delay: animate ? PEEL_BLUR_AT : 0,
                 duration: animate ? ENDING_MS : 0,
                 mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
             });
@@ -517,6 +557,7 @@ export class Tweaks {
         const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
         for (const {actor, back} of ending.peeled)
             actor.ease({...back, duration: PEEL_MS, mode});
+        this.sidebar?.tiling?.fade?.fadeTo(1, PEEL_MS);
         ending.cover.ease({
             opacity: 0, duration: ENDING_MS, mode,
             onStopped: () => ending.cover.destroy(),
@@ -533,8 +574,8 @@ export class Tweaks {
         if (this._endingBackId)
             GLib.source_remove(this._endingBackId);
         this._endingBackId = 0;
-        // Disabled as the shell exits at the end of the session: the black
-        // stays, so the last frame is black. It goes by itself if the shell
+        // Disabled as the shell exits at the end of the session: the
+        // blurred wallpaper stays, so it is the last frame. It goes by itself if the shell
         // runs on after all.
         const ending = this._ending;
         this._ending = null;
@@ -553,14 +594,17 @@ export class Tweaks {
         if (this._sidebarLater)
             global.compositor.get_laters().remove(this._sidebarLater);
         this._sidebarLater = 0;
+        // Where the sidebar was not on its way in yet.
         const actor = this.sidebar?.actor;
-        if (actor && (actor.translation_x || actor.opacity < 255)) {
+        if (actor && !actor.get_transition('translation-x') &&
+            (actor.translation_x || actor.opacity < 255)) {
             actor.ease({
                 translation_x: 0,
                 opacity: 255,
                 duration: SIDEBAR_IN_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
+            this.sidebar.tiling?.fade?.fadeTo(1, SIDEBAR_IN_MS);
         }
     }
 
@@ -866,6 +910,9 @@ export class Tweaks {
     }
 
     disable() {
+        if (this._sidebarInId)
+            GLib.source_remove(this._sidebarInId);
+        this._sidebarInId = 0;
         this._unwatchEnding();
         delete Main.panel.closeQuickSettings;
         delete Main.panel.closeCalendar;
