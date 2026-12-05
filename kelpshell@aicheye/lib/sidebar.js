@@ -2627,6 +2627,7 @@ class MediaCard {
         this._cover = new St.Bin({style_class: 'kelp-media-cover'});
         this._title = label('', 'kelp-media-title');
         this._artist = label('', 'kelp-media-artist');
+        this._album = label('', 'kelp-media-album');
         this._text = new St.BoxLayout({
             orientation: VERTICAL,
             x_expand: true,
@@ -2634,6 +2635,7 @@ class MediaCard {
         });
         this._text.add_child(this._title);
         this._text.add_child(this._artist);
+        this._text.add_child(this._album);
         const head = new St.BoxLayout({style_class: 'kelp-media-head', x_expand: true});
         head.add_child(this._cover);
         head.add_child(this._text);
@@ -2671,7 +2673,17 @@ class MediaCard {
             style_class: 'kelp-media-progress',
             x_expand: true,
         });
-        this._bar = new Reveal(this._progress);
+        // Expanded, the time played and the length of the track are under
+        // the bar, as in the details beside the collapsed card.
+        this._elapsed = label('', 'kelp-media-time');
+        this._length = label('', 'kelp-media-time', {x_expand: true, x_align: Clutter.ActorAlign.END});
+        this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
+        this._times.add_child(this._elapsed);
+        this._times.add_child(this._length);
+        const barBox = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        barBox.add_child(this._progress);
+        barBox.add_child(this._times);
+        this._bar = new Reveal(barBox);
         this._bar.share = 0;
         this._barOpen = false;
         this._barCloseId = 0;
@@ -2724,6 +2736,7 @@ class MediaCard {
     setCollapsed(collapsed) {
         this._collapsed = collapsed;
         this._text.visible = !collapsed;
+        this._times.visible = !collapsed;
         this._controls.orientation = collapsed ? VERTICAL : Clutter.Orientation.HORIZONTAL;
         const align = collapsed ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
         this._head.x_align = align;
@@ -2897,8 +2910,11 @@ class MediaCard {
                 if (!this._source || this._player !== p || this._trackLength(p) !== length)
                     return;
                 this._wantBar(Number.isFinite(position));
-                if (Number.isFinite(position))
+                if (Number.isFinite(position)) {
                     this._progress.fraction = Math.max(0, Math.min(1, position / length));
+                    this._elapsed.text = clockTime(Math.min(position, length));
+                    this._length.text = clockTime(length);
+                }
                 this._details.setPosition(position, length);
             });
     }
@@ -2948,6 +2964,8 @@ class MediaCard {
         this._title.text = p.trackTitle || p.app?.get_name() || 'Media';
         this._artist.text = p.trackArtists?.join(', ') ?? '';
         this._artist.visible = this._artist.text !== '';
+        this._album.text = this._trackAlbum(p);
+        this._album.visible = this._album.text !== '';
         this._play.child.icon_name = p.status === 'Playing'
             ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
         this._prev.reactive = p.canGoPrevious;

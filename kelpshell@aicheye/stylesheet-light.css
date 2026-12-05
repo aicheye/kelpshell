@@ -526,8 +526,20 @@
   font-weight: 600;
 }
 
-.kelp-media-artist {
+.kelp-media-artist,
+.kelp-media-album {
   font-size: 12px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+/* Under the bar, its ends level with the bar's. */
+.kelp-media-times {
+  padding: 0 4px;
+}
+
+.kelp-media-time {
+  font-size: 10px;
+  font-feature-settings: "tnum";
   color: rgba(0, 0, 0, 0.62);
 }
 

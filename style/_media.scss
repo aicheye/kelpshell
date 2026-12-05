@@ -36,8 +36,18 @@
   font-size: $text-body;
   font-weight: 600;
 }
-.kelp-media-artist {
+.kelp-media-artist,
+.kelp-media-album {
   font-size: $text-small;
+  color: $text-secondary;
+}
+/* Under the bar, its ends level with the bar's. */
+.kelp-media-times {
+  padding: 0 $space-2;
+}
+.kelp-media-time {
+  font-size: $text-micro;
+  font-feature-settings: "tnum";
   color: $text-secondary;
 }
 /* The bar starts at the left edge of the cover and ends at the right edge
