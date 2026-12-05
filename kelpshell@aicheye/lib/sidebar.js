@@ -5550,6 +5550,12 @@ const AIRPODS_POPUP_MS = 4000;
 const AIRPODS_NEARBY_MS = 12000;
 // ms: AirPods connected this recently are taken for connecting.
 const AIRPODS_CONNECTING_MS = 2000;
+// ms: AirPods that connect this soon after their opened case was shown get
+// no card of their own: the case's card, with the case battery, is the one.
+const AIRPODS_OPENED_MS = 60000;
+// ms: the card slides out of the edge of the cards, and back in.
+const AIRPODS_SLIDE_OUT_MS = 260;
+const AIRPODS_SLIDE_IN_MS = 200;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5582,18 +5588,18 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
-// The turning pictures of dev/airpods-turntables.sh: a sheet of this many
-// pictures, this many a row, each turned 2 degrees from the one before.
-const AIRPODS_TURN_FRAMES = 180;
-const AIRPODS_TURN_COLUMNS = 12;
-// ms: one turn, so 20 pictures a second.
-const AIRPODS_TURN_MS = 9000;
+// The arrival of the AirPods from dev/airpods-turntables.sh, as the iOS
+// card plays it: a sheet of this many pictures, this many a row, played
+// once at 60 a second.
+const AIRPODS_TURN_FRAMES = 100;
+const AIRPODS_TURN_COLUMNS = 10;
+const AIRPODS_TURN_FPS = 60;
 
 /**
- * The AirPods turning, size logical px square, from the sheet
+ * The arrival of the AirPods, size logical px square, from the sheet
  * dev/airpods-turntables.sh rendered next to their picture, or null when
- * there is none. It turns while it is on the screen. Returns {actor,
- * destroy}.
+ * there is none. play() starts it from the first picture; it then holds the
+ * last. Returns {actor, play, destroy}.
  */
 function airpodsTurn(pods, size) {
     const still = pods.picture;
@@ -5609,24 +5615,26 @@ function airpodsTurn(pods, size) {
         width: AIRPODS_TURN_COLUMNS * px, height: rows * px,
     });
     actor.add_child(sheet);
+    const last = AIRPODS_TURN_FRAMES - 1;
     const show = i => sheet.set_translation(
         -(i % AIRPODS_TURN_COLUMNS) * px, -Math.floor(i / AIRPODS_TURN_COLUMNS) * px, 0);
-    show(0);
-    const timeline = new Clutter.Timeline({actor, duration: AIRPODS_TURN_MS, repeat_count: -1});
-    let shown = 0;
-    timeline.connect('new-frame', tl => {
-        const i = Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES) % AIRPODS_TURN_FRAMES;
-        if (i !== shown)
-            show(shown = i);
+    show(last);
+    const timeline = new Clutter.Timeline({
+        actor, duration: Math.round(AIRPODS_TURN_FRAMES * 1000 / AIRPODS_TURN_FPS),
     });
-    actor.connect('notify::mapped', () => {
-        if (actor.mapped && St.Settings.get().enable_animations)
-            timeline.start();
-        else
-            timeline.pause();
-    });
+    timeline.connect('new-frame', tl => show(Math.min(last, Math.floor(tl.get_progress() * AIRPODS_TURN_FRAMES))));
+    timeline.connect('completed', () => show(last));
     return {
         actor,
+        play: () => {
+            timeline.stop();
+            if (!St.Settings.get().enable_animations) {
+                show(last);
+                return;
+            }
+            show(0);
+            timeline.start();
+        },
         destroy: () => {
             timeline.stop();
             actor.destroy();
@@ -5841,9 +5849,13 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
-        // The turning pictures, by AirPods, made as AirPods are known so
-        // that their sheet is read before the card first comes.
+        this._leaving = false;
+        // The arrivals, by AirPods, made as AirPods are known so that their
+        // sheet is read before the card first comes.
         this._turns = new Map();
+        // When the card last came for an opened case, µs of the monotonic
+        // clock, by AirPods.
+        this._openedAt = new Map();
         this._airpods = sidebar.airpods;
         this._airpodsId = this._airpods?.connect('changed', () => this._makeTurns()) ?? 0;
         this._makeTurns();
@@ -5852,6 +5864,75 @@ class AirPodsPopup {
         this.actor.connect('notify::height', () => {
             if (this.actor.visible)
                 this._place();
+        });
+        // While it slides, nothing of it shows left of the cards' edge.
+        this.actor.connect('notify::translation-x', () => this._clipToEdge());
+    }
+
+    /** Cut the card at the cards' right edge while it is moved left of its place. */
+    _clipToEdge() {
+        const actor = this.actor;
+        if (actor.translation_x >= 0) {
+            actor.remove_clip();
+            return;
+        }
+        const big = 100000;
+        const edge = this._sidebar.rightEdge - actor.x - actor.translation_x;
+        actor.set_clip(edge, -big, 2 * big, 2 * big);
+    }
+
+    /** px the card moves: from its place to behind the cards' edge. */
+    _slideDistance() {
+        return Math.max(0, this.actor.x - this._sidebar.rightEdge) + this.actor.width;
+    }
+
+    /** The card slides out of the cards' edge, from where it is. */
+    _slideOut() {
+        const actor = this.actor;
+        const hidden = !actor.visible || actor.opacity === 0;
+        this._leaving = false;
+        actor.remove_all_transitions();
+        actor.show();
+        actor.opacity = 255;
+        if (!St.Settings.get().enable_animations) {
+            actor.translation_x = 0;
+            return;
+        }
+        if (hidden)
+            actor.translation_x = -this._slideDistance();
+        // Once what is in it has been drawn, see settle.js.
+        easeSettled(actor, {
+            translation_x: 0,
+            duration: AIRPODS_SLIDE_OUT_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    /** The card slides back into the cards' edge and is hidden. */
+    _slideIn() {
+        const actor = this.actor;
+        if (!actor.visible)
+            return;
+        actor.remove_all_transitions();
+        this._leaving = true;
+        const done = () => {
+            this._leaving = false;
+            actor.hide();
+            actor.opacity = 0;
+            actor.translation_x = 0;
+        };
+        if (!St.Settings.get().enable_animations) {
+            done();
+            return;
+        }
+        actor.ease({
+            translation_x: -this._slideDistance(),
+            duration: AIRPODS_SLIDE_IN_MS,
+            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            onStopped: finished => {
+                if (finished)
+                    done();
+            },
         });
     }
 
@@ -5864,7 +5945,7 @@ class AirPodsPopup {
             this._turnOf(pods);
     }
 
-    /** The turning picture of pods, made once its sheet is there; or null. */
+    /** The arrival of pods, made once its sheet is there; or null. */
     _turnOf(pods) {
         let turn = this._turns.get(pods);
         if (turn === undefined) {
@@ -5875,14 +5956,17 @@ class AirPodsPopup {
         return turn ?? null;
     }
 
-    /** The picture of pods: turning where it can, else still. */
-    _pictureOf(pods) {
+    /** Put the picture of pods in the card: its arrival, played, where it can, else still. */
+    _setPicture(pods) {
         const turn = this._turnOf(pods);
-        if (turn) {
-            turn.actor.get_parent()?.remove_child(turn.actor);
-            return turn.actor;
+        if (!turn) {
+            this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+            return;
         }
-        return airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+        turn.actor.get_parent()?.remove_child(turn.actor);
+        this._picture.child = turn.actor;
+        // On the stage first: a timeline of an actor that is not does not start.
+        turn.play();
     }
 
     get _enabled() {
@@ -5914,10 +5998,10 @@ class AirPodsPopup {
 
     /** button: a card that comes now has the Connect button. */
     _show(pods, battery, button = false) {
-        const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
+        const fresh = !this.actor.visible || this.actor.opacity === 0 || this._leaving || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
-            this._picture.child = this._pictureOf(pods);
+            this._setPicture(pods);
             this._name.text = pods.name;
             this._button.remove_transition('opacity');
             this._button.visible = this._button.reactive = button;
@@ -5929,7 +6013,7 @@ class AirPodsPopup {
         this._place();
         if (!fresh)
             return;
-        showBeside(this.actor);
+        this._slideOut();
         // The picture comes in a little after the card, growing a little.
         if (St.Settings.get().enable_animations) {
             this._picture.remove_all_transitions();
@@ -5949,13 +6033,16 @@ class AirPodsPopup {
     /** The case of the AirPods opened nearby. */
     opened(pods) {
         const advert = pods.freshAdvert;
-        if (!this._enabled || !advert || pods.open)
+        // Connected AirPods only when both buds are in the case: put back,
+        // they stay connected a moment before they disconnect.
+        if (!this._enabled || !advert || (pods.open && !advert.bothInCase))
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
-        // Free, or idle with another device while this computer is in use,
-        // they connect by themselves (lib/airpods.js); else a click takes them.
+        // They connect by themselves once a bud is out of the case
+        // (lib/airpods.js); until then a click takes them.
         const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
         this._show(pods, battery, !connecting);
+        this._openedAt.set(pods, GLib.get_monotonic_time());
         this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
 
@@ -5969,13 +6056,25 @@ class AirPodsPopup {
     arrived(pods) {
         if (!this._enabled)
             return;
+        const opened = GLib.get_monotonic_time() - (this._openedAt.get(pods) ?? 0) < AIRPODS_OPENED_MS * 1000;
+        this._openedAt.delete(pods);
+        if (opened) {
+            // The case's card is still up: it loses its Connect button and
+            // goes as a connection's card does.
+            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !this._leaving) {
+                if (this._button.reactive)
+                    this._fadeButton();
+                this._hideAfter(AIRPODS_POPUP_MS);
+            }
+            return;
+        }
         this._show(pods, pods.battery);
         this._hideAfter(AIRPODS_POPUP_MS);
     }
 
     hide() {
         this._hideAfter(0);
-        hideBeside(this.actor);
+        this._slideIn();
     }
 
     destroy() {

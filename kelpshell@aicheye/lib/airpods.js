@@ -54,9 +54,11 @@
 // no AirPods are connected, an LE discovery runs. The advertisement's
 // random address is checked with the AirPods' IRK and its battery decrypted
 // with their ENC key, both of which they give over the control channel
-// (opcode 0x30) and which are kept in the state folder. Open nearby and
-// connected to no other device, the AirPods are connected at once; in use
-// by another device, the card that shows them offers to connect.
+// (opcode 0x30) and which are kept in the state folder. An opened case
+// shows the AirPods in a card, which offers to connect them; they connect
+// by themselves once a bud is out of the case (AirPods Max: once worn) and
+// no other device plays from them, so the chime of a connection plays as
+// the bud goes in the ear.
 //
 // What else is done, as macOS does it:
 //
@@ -169,8 +171,8 @@ export const OFF = 0x02;
 const IN_EAR = 0x00;
 const IN_CASE = 0x02;
 // Both buds in the case this long, ms, and this computer lets them go, as a
-// Mac does.
-const CASE_DISCONNECT_MS = 3000;
+// Mac does. At once when the lid closes on them.
+const CASE_DISCONNECT_MS = 1000;
 
 // Battery parts, as the AirPods number them.
 const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
@@ -922,15 +924,27 @@ class Pods {
             return;
         this._caseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CASE_DISCONNECT_MS, () => {
             this._caseId = 0;
-            log(`${this.name}: both in the case: disconnecting`);
-            this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
-                try {
-                    proxy.call_finish(result);
-                } catch (e) {
-                    console.warn(`kelpshell: disconnecting ${this.name}: ${e.message}`);
-                }
-            });
+            this.disconnectInCase('both in the case');
             return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /** Let AirPods whose buds are both in the case go; why: for the log. */
+    disconnectInCase(why) {
+        if (this._caseId)
+            GLib.source_remove(this._caseId);
+        this._caseId = 0;
+        if (!this.connected)
+            return;
+        // Taken out again, they connect at once, not ADVERT_CONNECT_MS later.
+        this._connectedAt = 0;
+        log(`${this.name}: ${why}: disconnecting`);
+        this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
+            try {
+                proxy.call_finish(result);
+            } catch (e) {
+                console.warn(`kelpshell: disconnecting ${this.name}: ${e.message}`);
+            }
         });
     }
 
@@ -1726,8 +1740,12 @@ export class AirPods {
                     `${keys?.irk ? '' : ' (no keys)'}${change ? `: ${change}` : ''}`);
             }
             if (pods.open) {
-                if (change === 'closed')
+                // Opened again while both buds are back in the case and
+                // still connected: the card of an opened case as well.
+                if (change === 'closed' || (change === 'opened' && advert.bothInCase))
                     this._emit(change, pods);
+                if (change === 'closed' && advert.bothInCase)
+                    pods.disconnectInCase('lid closed on both buds');
                 return;
             }
             // Connecting first: the card says whether they connect.
@@ -1739,9 +1757,11 @@ export class AirPods {
     }
 
     /**
-     * Connect AirPods that their advertisement says are free: open or worn,
-     * and with no other device. Not those another device uses, or audio
-     * would jump away from it (EarPort's autoconnect_allowed()).
+     * Connect AirPods that their advertisement says are free: a bud out of
+     * the open case, or worn, and with no other device. Not those another
+     * device uses, or audio would jump away from it (EarPort's
+     * autoconnect_allowed()). Not when only the case is open: connected in
+     * the case, they take the sound before they are in an ear.
      */
     _maybeConnect(pods, trigger) {
         const a = pods.freshAdvert;
@@ -1751,21 +1771,17 @@ export class AirPods {
         const free = state === HOST_STATE_NONE;
         const idle = state === HOST_STATE_IDLE;
         const worn = a.inEar && !a.bothInCase;
+        const out = pods.kind === 'buds' && a.lidOpen && !a.bothInCase;
         const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
         // Idle with another device while this computer is in use: as a Mac
-        // in use, it takes them when the case opens or they are put in.
+        // in use, it takes them when they are taken out or put in.
         // Not for a while after another device took them from here: they
         // went back and forth.
         const takenLately = GLib.get_monotonic_time() - pods.movedAt < RECLAIM_AFTER_MS * 1000;
-        // Other AirPods are worn here: an opened case only shows the card,
-        // these connect once they are put in. Connecting them broke the
-        // sound to the worn ones.
-        const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
-        if (otherWorn && !worn)
+        if (!worn && !out)
             return;
-        if ((free && (trigger === 'lid' || worn)) ||
-            (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
-            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
+        if (free || (idle && inUse && !takenLately)) {
+            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${worn ? 'worn' : 'out of the case'}, connecting`);
             pods.connect();
         // Idle with another device: only for playback started here.
         } else if (trigger === 'playback' && a.inEar && (free || idle)) {
