@@ -1726,7 +1726,9 @@ export class AirPods {
                     `${keys?.irk ? '' : ' (no keys)'}${change ? `: ${change}` : ''}`);
             }
             if (pods.open) {
-                if (change === 'closed')
+                // Opened again while both buds are back in the case and
+                // still connected: the card of an opened case as well.
+                if (change === 'closed' || (change === 'opened' && advert.bothInCase))
                     this._emit(change, pods);
                 return;
             }

@@ -81,6 +81,10 @@ for f in range(frames):
     pivot.keyframe_insert('rotation_euler', index=2, frame=f)
 
 if kind == 'pro':
+    # The lid and the buds are fitted and moved in the model's own axes:
+    # turned, the X axis the lid closes about is not along its hinge.
+    pivot.rotation_euler = (0, 0, 0)
+    bpy.context.view_layer.update()
     # The lid: the empty that holds every mesh above the back of the case.
     def holder(name):
         return bpy.data.objects.get(name)

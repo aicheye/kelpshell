@@ -5553,6 +5553,9 @@ const AIRPODS_CONNECTING_MS = 2000;
 // ms: AirPods that connect this soon after their opened case was shown get
 // no card of their own: the case's card, with the case battery, is the one.
 const AIRPODS_OPENED_MS = 60000;
+// ms: the card slides out of the edge of the cards, and back in.
+const AIRPODS_SLIDE_OUT_MS = 260;
+const AIRPODS_SLIDE_IN_MS = 200;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5846,6 +5849,7 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        this._leaving = false;
         // The arrivals, by AirPods, made as AirPods are known so that their
         // sheet is read before the card first comes.
         this._turns = new Map();
@@ -5860,6 +5864,75 @@ class AirPodsPopup {
         this.actor.connect('notify::height', () => {
             if (this.actor.visible)
                 this._place();
+        });
+        // While it slides, nothing of it shows left of the cards' edge.
+        this.actor.connect('notify::translation-x', () => this._clipToEdge());
+    }
+
+    /** Cut the card at the cards' right edge while it is moved left of its place. */
+    _clipToEdge() {
+        const actor = this.actor;
+        if (actor.translation_x >= 0) {
+            actor.remove_clip();
+            return;
+        }
+        const big = 100000;
+        const edge = this._sidebar.rightEdge - actor.x - actor.translation_x;
+        actor.set_clip(edge, -big, 2 * big, 2 * big);
+    }
+
+    /** px the card moves: from its place to behind the cards' edge. */
+    _slideDistance() {
+        return Math.max(0, this.actor.x - this._sidebar.rightEdge) + this.actor.width;
+    }
+
+    /** The card slides out of the cards' edge, from where it is. */
+    _slideOut() {
+        const actor = this.actor;
+        const hidden = !actor.visible || actor.opacity === 0;
+        this._leaving = false;
+        actor.remove_all_transitions();
+        actor.show();
+        actor.opacity = 255;
+        if (!St.Settings.get().enable_animations) {
+            actor.translation_x = 0;
+            return;
+        }
+        if (hidden)
+            actor.translation_x = -this._slideDistance();
+        // Once what is in it has been drawn, see settle.js.
+        easeSettled(actor, {
+            translation_x: 0,
+            duration: AIRPODS_SLIDE_OUT_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    /** The card slides back into the cards' edge and is hidden. */
+    _slideIn() {
+        const actor = this.actor;
+        if (!actor.visible)
+            return;
+        actor.remove_all_transitions();
+        this._leaving = true;
+        const done = () => {
+            this._leaving = false;
+            actor.hide();
+            actor.opacity = 0;
+            actor.translation_x = 0;
+        };
+        if (!St.Settings.get().enable_animations) {
+            done();
+            return;
+        }
+        actor.ease({
+            translation_x: -this._slideDistance(),
+            duration: AIRPODS_SLIDE_IN_MS,
+            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            onStopped: finished => {
+                if (finished)
+                    done();
+            },
         });
     }
 
@@ -5923,7 +5996,7 @@ class AirPodsPopup {
 
     /** button: a card that comes now has the Connect button. */
     _show(pods, battery, button = false) {
-        const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
+        const fresh = !this.actor.visible || this.actor.opacity === 0 || this._leaving || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
             this._picture.child = this._pictureOf(pods);
@@ -5938,7 +6011,7 @@ class AirPodsPopup {
         this._place();
         if (!fresh)
             return;
-        showBeside(this.actor);
+        this._slideOut();
         // The picture comes in a little after the card, growing a little.
         if (St.Settings.get().enable_animations) {
             this._picture.remove_all_transitions();
@@ -5958,7 +6031,9 @@ class AirPodsPopup {
     /** The case of the AirPods opened nearby. */
     opened(pods) {
         const advert = pods.freshAdvert;
-        if (!this._enabled || !advert || pods.open)
+        // Connected AirPods only when both buds are in the case: put back,
+        // they stay connected a moment before they disconnect.
+        if (!this._enabled || !advert || (pods.open && !advert.bothInCase))
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
         // They connect by themselves once they are worn (lib/airpods.js);
@@ -5984,7 +6059,7 @@ class AirPodsPopup {
         if (opened) {
             // The case's card is still up: it loses its Connect button and
             // goes as a connection's card does.
-            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0) {
+            if (this._pods === pods && this.actor.visible && this.actor.opacity > 0 && !this._leaving) {
                 if (this._button.reactive)
                     this._fadeButton();
                 this._hideAfter(AIRPODS_POPUP_MS);
@@ -5997,7 +6072,7 @@ class AirPodsPopup {
 
     hide() {
         this._hideAfter(0);
-        hideBeside(this.actor);
+        this._slideIn();
     }
 
     destroy() {
