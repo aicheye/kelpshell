@@ -4292,7 +4292,9 @@ class ControlsCard {
  * (audio-card-analog), which tells them from speakers that are a device of
  * their own.
  */
-function outputKindIcon(device, stream) {
+function outputKindIcon(device, stream, pods = null) {
+    if (pods)
+        return airpodsIcon(pods);
     const name = device?.icon_name ?? '';
     const factor = stream?.form_factor ?? '';
     const port = stream && stream.get_ports().length > 0
@@ -4309,6 +4311,36 @@ function outputKindIcon(device, stream) {
     if (name.startsWith('audio-speakers') && (!own.startsWith('audio-card') || own.includes('usb')))
         return 'audio-speakers-symbolic';
     return null;
+}
+
+/** The AirPods among airpods' connected ones that a device or its stream stands for, or null. */
+function airpodsOf(airpods, device, stream) {
+    if (!airpods || !device)
+        return null;
+    const name = (stream?.get_name() ?? '').toUpperCase();
+    const description = device.get_description();
+    return airpods.connected.find(pods => {
+        const address = pods.address.replace(/:/g, '_');
+        return (address && name.includes(address)) || description === pods.name;
+    }) ?? null;
+}
+
+/** An icon of AirPods: a pair of buds, or headphones for AirPods Max. */
+function airpodsIcon(pods) {
+    if (pods.kind === 'max')
+        return Gio.ThemedIcon.new('audio-headphones-symbolic');
+    const uri = GLib.Uri.resolve_relative(import.meta.url,
+        '../data/icons/kelp-airpods-symbolic.svg', GLib.UriFlags.NONE);
+    return Gio.FileIcon.new(Gio.File.new_for_uri(uri));
+}
+
+/**
+ * Whether an output is the hands-free profile of a Bluetooth headset: the
+ * sound of a call, in mono. Not a choice of its own here: a call takes it
+ * by itself.
+ */
+function isHandsFree(device) {
+    return /-hf-|headset-head-unit/.test(device.get_port() ?? '');
 }
 
 /** The icon of a device in the output menu: its kind, also for the machine's own speakers. */
@@ -4619,12 +4651,7 @@ class OutputMenu extends SideMenu {
 
     /** The AirPods whose control channel is open that are this device, or null. */
     _podsOf(device, stream) {
-        const name = (stream?.get_name() ?? '').toUpperCase();
-        const description = device.get_description();
-        return this._airpods?.connected.find(pods => {
-            const address = pods.address.replace(/:/g, '_');
-            return (address && name.includes(address)) || description === pods.name;
-        }) ?? null;
+        return airpodsOf(this._airpods, device, stream);
     }
 
     /** The modes of the AirPods in a row, the one in use marked, and a row for their settings. */
@@ -4706,7 +4733,7 @@ class OutputMenu extends SideMenu {
         const ids = [...this._ids].sort((a, b) => a - b);
         for (const id of ids) {
             const device = control.lookup_output_id(id);
-            if (!device)
+            if (!device || isHandsFree(device))
                 continue;
             const stream = control.get_stream_from_device(device);
             const pods = this._podsOf(device, stream);
@@ -4720,7 +4747,10 @@ class OutputMenu extends SideMenu {
             // the box of a row does not take the width of the button, and
             // the row is drawn in its middle.
             const row = new St.BoxLayout({style_class: 'kelp-side-row-box', x_expand: true});
-            row.add_child(new St.Icon({gicon: outputGicon(device), style_class: 'kelp-icon'}));
+            row.add_child(new St.Icon({
+                gicon: pods ? airpodsIcon(pods) : outputGicon(device),
+                style_class: 'kelp-icon',
+            }));
             // One of the two labels takes the room that is left, so the
             // mark of every row is at the right end.
             const title = new St.Label({
@@ -5376,6 +5406,7 @@ class VolumeRow {
             button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.SECONDARY,
         });
         this._menu = new OutputMenu(sidebar, this._control);
+        this._airpods = sidebar.airpods;
         this.rehearse = () => this._menu.rehearse(this._mute);
         this._mute.connect('clicked', (_b, button) => {
             if (button !== 1)
@@ -5437,10 +5468,11 @@ class VolumeRow {
         this._slider.value = level;
         this._setting = false;
         const names = ['muted', 'low', 'medium', 'high'];
+        const device = this._control.lookup_device_from_stream(stream);
         const kind = level > 0
-            ? outputKindIcon(this._control.lookup_device_from_stream(stream), stream) : null;
-        this._icon.icon_name = kind ??
-            `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
+            ? outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream)) : null;
+        const icon = kind ?? `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
+        this._icon.gicon = typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon;
     }
 
     _onSlider() {

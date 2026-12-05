@@ -44,6 +44,11 @@
 // that sink is there: without a running EasyEffects the same command would
 // start one. A preset that is due then is loaded when the sink appears.
 //
+// A plug in the headphone jack that can be headphones or a headset makes
+// gnome-settings-daemon ask which (org.gnome.Shell.AudioDeviceSelection).
+// The answer is headphones, without the dialog: the machine's own
+// microphone stays the input.
+//
 // This runs for as long as the extension is enabled, in the session and on
 // the lock screen: a speaker can go away while the screen is locked.
 
@@ -51,6 +56,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gvc from 'gi://Gvc';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {DEFAULTS} from './config.js';
@@ -93,9 +99,36 @@ export class Outputs {
             'stream-added', () => this._sync(),
             this);
         this._sync();
+        this._answerJack();
+    }
+
+    /** Answer the jack's question with headphones, see the top of this file. */
+    _answerJack() {
+        const service = Main.shellAudioSelectionDBusService;
+        if (!service)
+            return;
+        this._jackService = service;
+        // Gio.DBusExportedObject calls the method of the object by name, so
+        // one set on the object is used.
+        service.OpenAsync = (params, invocation) => {
+            const [devices] = params;
+            if (!devices.includes('headphones')) {
+                Object.getPrototypeOf(service).OpenAsync.call(service, params, invocation);
+                return;
+            }
+            const sender = invocation.get_sender();
+            invocation.return_value(null);
+            Gio.DBus.session.emit_signal(sender, '/org/gnome/Shell/AudioDeviceSelection',
+                'org.gnome.Shell.AudioDeviceSelection', 'DeviceSelected',
+                new GLib.Variant('(s)', ['headphones']));
+        };
     }
 
     disable() {
+        if (this._jackService) {
+            delete this._jackService.OpenAsync;
+            this._jackService = null;
+        }
         this._control?.disconnectObject(this);
         this._stream?.disconnectObject(this);
         this._control = this._stream = null;

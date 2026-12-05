@@ -219,7 +219,7 @@ const CONNECT_TRIES = 3;
 const KEYS_DELAY_MS = 2000;
 
 // Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
-const HANDOFF_KEEP_MS = 3000;
+const HANDOFF_KEEP_MS = 300;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
 const HANDOFF_RESUME_WINDOW_MS = 20000;
@@ -503,6 +503,21 @@ class Handoff {
         }
     }
 
+    /**
+     * The sound to the AirPods stopped while players here played, and the
+     * AirPods said nothing of another device: one took them all the same.
+     */
+    transportLost() {
+        if (this._paused || this._source === 'other')
+            return;
+        log('the sound to the AirPods stopped while playing: another device took them');
+        this.taken = true;
+        this._takenAt = GLib.get_monotonic_time();
+        this._call = false;
+        this._paused = true;
+        this._cb.pause(() => this._cb.kept(true));
+    }
+
     /** The user wants them here: what was paused plays, the sound comes back. */
     useHere() {
         this._cancel('resume');
@@ -733,7 +748,7 @@ class Pods {
         this.model = MODELS.find(m => m.products.includes(this.product)) ?? null;
 
         this._handoff = new Handoff({
-            pause: () => manager.pauseFor('handoff'),
+            pause: then => manager.pauseFor('handoff', then),
             resume: () => manager.resumeFor('handoff'),
             restart: how => manager.restartAudio(this, how),
             kept: wasHere => manager.moved(this, wasHere),
@@ -830,6 +845,12 @@ class Pods {
     }
 
     /** The name of the other device the AirPods are with, or null. */
+    /** BlueZ's audio stream to the AirPods stopped or went away. */
+    transportLost() {
+        if (this.open && this._manager.switching && this._manager.playsTo(this))
+            this._handoff.transportLost();
+    }
+
     get otherDevice() {
         const other = this._tipi.other;
         return other ? this._manager.deviceName(other) : null;
@@ -908,6 +929,7 @@ class Pods {
         this._input = new GioUnix.InputStream({fd, close_fd: true});
         this._output = new GioUnix.OutputStream({fd, close_fd: false});
         this.open = true;
+        this._logged = new Set();
         log(`${this.name}: channel open`);
         this._send(HANDSHAKE);
         this._send(FEATURES);
@@ -1048,6 +1070,11 @@ class Pods {
             this._receiveKeys(b);
             return;
         default:
+            // Once a connection for each kind, so the journal shows them.
+            if (!this._logged.has(b[4])) {
+                this._logged.add(b[4]);
+                log(`${this.name}: message ${hex(b)}`);
+            }
             return;
         }
         this._manager.changed(this);
@@ -1104,8 +1131,10 @@ class Pods {
 
     /** 04 00 04 00 0E 00 [address, least significant byte first] [type]. */
     _receiveSource(b) {
-        if (b.length < 13 || b[12] > 0x02)
+        if (b.length < 13 || b[12] > 0x02) {
+            log(`${this.name}: source message not understood: ${hex(b)}`);
             return;
+        }
         const type = b[12];
         let source = 'none';
         if (type !== 0x00) {
@@ -1123,8 +1152,10 @@ class Pods {
 
     /** 04 00 04 00 2E 00 01 [state] [count] ([address] [status] [flags])... */
     _receiveHosts(b) {
-        if (b.length < 9)
+        if (b.length < 9) {
+            log(`${this.name}: hosts message not understood: ${hex(b)}`);
             return;
+        }
         const hosts = [];
         for (let i = 0; i < b[8] && 9 + i * 8 + 8 <= b.length; i++) {
             const at = 9 + i * 8;
@@ -1314,7 +1345,11 @@ export class AirPods {
                 }
                 this._objects.connectObject(
                     'object-added', (_m, object) => this._add(object),
-                    'object-removed', (_m, object) => this._remove(object.get_object_path()),
+                    'object-removed', (_m, object) => {
+                        if (object.get_interface('org.bluez.MediaTransport1'))
+                            this._podsAt(object.get_object_path())?.transportLost();
+                        this._remove(object.get_object_path());
+                    },
                     'interface-proxy-properties-changed', (_m, _o, proxy, changed) =>
                         this._propertiesChanged(proxy, changed),
                     this);
@@ -1476,7 +1511,28 @@ export class AirPods {
         this.changed(pods);
     }
 
+    /** The AirPods whose BlueZ object holds path, or null. */
+    _podsAt(path) {
+        for (const [devicePath, pods] of this._pods) {
+            if (path.startsWith(`${devicePath}/`))
+                return pods;
+        }
+        return null;
+    }
+
+    /** Whether the sound goes to the AirPods: they are the default output. */
+    playsTo(pods) {
+        const sink = this._sinkOf(pods);
+        return !!sink && Volume.getMixerControl().get_default_sink() === sink;
+    }
+
     _propertiesChanged(proxy, changed) {
+        if (proxy.get_interface_name() === 'org.bluez.MediaTransport1') {
+            const state = changed.deepUnpack().State?.deepUnpack();
+            if (state && state !== 'active')
+                this._podsAt(proxy.get_object_path())?.transportLost();
+            return;
+        }
         if (proxy.get_interface_name() !== 'org.bluez.Device1')
             return;
         const names = Object.keys(changed.deepUnpack());
@@ -1685,6 +1741,7 @@ export class AirPods {
 
     earsChanged(pods, before) {
         const now = pods.inEar;
+        log(`${pods.name}: ears ${hex(pods.ears)}, worn ${before} -> ${now}`);
         if (now === null || before === null || now === before)
             return;
         const c = this.values;
@@ -1768,8 +1825,10 @@ export class AirPods {
     }
 
     /** Pause the players that play, remembered under reason. */
-    pauseFor(reason) {
+    pauseFor(reason, then = null) {
         const paused = this._paused[reason];
+        // Called once, for the first player paused.
+        const first = {then};
         this._players(names => {
             for (const name of names) {
                 Gio.DBus.session.call(name, '/org/mpris/MediaPlayer2',
@@ -1786,6 +1845,8 @@ export class AirPods {
                             return;
                         paused.add(name);
                         this._playerCall(name, 'Pause');
+                        first.then?.();
+                        first.then = null;
                     });
             }
         });
