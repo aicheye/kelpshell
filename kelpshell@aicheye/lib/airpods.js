@@ -325,6 +325,10 @@ const HANDOFF_KEEP_MS = 150;
 const HANDOFF_LOST_MS = 1500;
 // AVRCP's absolute volume, as BlueZ gives it on MediaTransport1.
 const TRANSPORT_VOLUME_MAX = 127;
+// After AirPods that another device had play from here again, see
+// AirPods.resendVolume: after the volume kept here is set again
+// (HANDOFF_SETTLE_MS).
+const VOLUME_RESEND_MS = 2000;
 // AirPods that are not worn give the sound back this long after their
 // channel opened (AirPods._defaultSinkChanged).
 const OUTPUT_GIVE_BACK_MS = 15000;
@@ -1372,6 +1376,13 @@ class Pods {
         }
         if (source !== this.source)
             log(`${this.name}: playing from ${source}${type === 0x01 ? ' (call)' : ''}`);
+        // Another device had them since they last played from here.
+        if (source === 'other') {
+            this._wasOther = true;
+        } else if (source === 'computer' && this._wasOther) {
+            this._wasOther = false;
+            this._manager.resendVolume(this);
+        }
         this.source = source;
         if (!this._manager.switching)
             return;
@@ -1670,6 +1681,9 @@ export class AirPods {
     }
 
     disable() {
+        for (const id of this._resend?.values() ?? [])
+            GLib.source_remove(id);
+        this._resend?.clear();
         if (!this._cancellable)
             return;
         this._cancellable.cancel();
@@ -2221,6 +2235,45 @@ export class AirPods {
     }
 
     // Output
+
+    /**
+     * Tell the AirPods the volume shown here, VOLUME_RESEND_MS after they
+     * play from here again. The other device set theirs while it had
+     * them and did not tell this computer, so the slider showed one level
+     * and they played at another. Sent to the transport, as BlueZ sends
+     * it on: the output of PipeWire may already have that level, and then
+     * setting it there sends nothing.
+     */
+    resendVolume(pods) {
+        this._resend ??= new Map();
+        const old = this._resend.get(pods);
+        if (old)
+            GLib.source_remove(old);
+        this._resend.set(pods, GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_RESEND_MS, () => {
+            this._resend.delete(pods);
+            const sink = this._sinkOf(pods);
+            const transport = this._objects?.get_objects().find(object =>
+                object.get_object_path().startsWith(`${pods.path}/`) &&
+                object.get_interface('org.bluez.MediaTransport1'));
+            if (!sink || !transport || sink.is_muted)
+                return GLib.SOURCE_REMOVE;
+            const max = Volume.getMixerControl().get_vol_max_norm();
+            const level = Math.round(Math.min(1, sink.volume / max) * TRANSPORT_VOLUME_MAX);
+            log(`${pods.name}: sending the volume here again (${level}/${TRANSPORT_VOLUME_MAX})`);
+            Gio.DBus.system.call('org.bluez', transport.get_object_path(),
+                'org.freedesktop.DBus.Properties', 'Set',
+                new GLib.Variant('(ssv)', ['org.bluez.MediaTransport1', 'Volume',
+                    new GLib.Variant('q', level)]),
+                null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                    try {
+                        bus.call_finish(result);
+                    } catch (e) {
+                        log(`${pods.name}: the volume could not be sent: ${e.message}`);
+                    }
+                });
+            return GLib.SOURCE_REMOVE;
+        }));
+    }
 
     _sinkOf(pods) {
         const control = Volume.getMixerControl();
