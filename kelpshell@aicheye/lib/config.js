@@ -183,8 +183,8 @@ export const DEFAULTS = {
         'move-to-workspace-7': ['<Super><Control>7'],
         'move-to-workspace-8': ['<Super><Control>8'],
         'move-to-workspace-9': ['<Super><Control>9'],
-        'launcher': ['<Super>space'],
-        'overview': ['<Super>o'],
+        'launcher': [],      // tapping Super alone opens it
+        'overview': ['<Super>space', '<Super>o'],
         'clipboard': ['<Super>v'],
         'emoji': ['<Super>period'],
         'terminal': ['<Super>Return'],
