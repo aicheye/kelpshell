@@ -1312,13 +1312,26 @@
 }
 
 /* ---------- panels: Today (lib/today.js) ---------- */
-.kelp-month-head {
-  padding: 0 0 4px 12px;
+/* The head of a section (sectionHead() in lib/ui.js): one height whether
+   it has buttons or not, $space-3 over what it heads and $space-5 under
+   the section before it, so a head is nearer its own rows. The title
+   starts where the text of the rows starts, and the right padding with
+   the button's own puts the end of a button's text or glyph as far in as
+   the rows' content. */
+.kelp-section-head {
+  min-height: 26px;
+  padding: 0 6px 6px 12px;
+  spacing: 2px;
 }
 
-.kelp-month-name {
-  font-size: 13px;
+.kelp-section-title {
+  font-size: 12px;
   font-weight: 700;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-section-title-strong {
+  font-size: 13px;
   color: #1c1e22;
 }
 
@@ -1406,7 +1419,7 @@
 
 /* The button at the end of a heading, as Clear All over the notifications. */
 .kelp-heading-button {
-  padding: 2px 12px;
+  padding: 4px 6px;
   border-radius: 99px;
   font-size: 12px;
   font-weight: 700;
@@ -2426,7 +2439,7 @@
 /* The card in Today: a row of the panel, so its corners are the panel's
    less its padding. */
 .kelp-note {
-  padding: 8px;
+  padding: 12px;
   border-radius: 7px;
   background-color: rgba(0, 0, 0, 0.05);
   transition-duration: 80ms;

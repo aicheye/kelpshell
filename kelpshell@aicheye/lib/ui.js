@@ -103,6 +103,28 @@ export function menuHeading(text) {
     return new St.Label({text, style_class: 'kelp-row-heading', x_expand: true});
 }
 
+/**
+ * The head of a section of a panel: its title at the left, lined up with
+ * the text of the rows under it, and buttons at the right (add them with
+ * add_child), all centred on one line of one height. strong: the title in
+ * the colour and size of text, as the month's name.
+ */
+export function sectionHead(title, {strong = false} = {}) {
+    const head = new St.BoxLayout({style_class: 'kelp-section-head', x_expand: true});
+    head.add_child(new St.Label({
+        text: title,
+        style_class: strong ? 'kelp-section-title kelp-section-title-strong' : 'kelp-section-title',
+        x_expand: true,
+        y_align: CENTER,
+    }));
+    return head;
+}
+
+/** A text button in a section head, as Clear All. */
+export function sectionButton(text) {
+    return new St.Button({label: text, style_class: 'kelp-heading-button', can_focus: true, y_align: CENTER});
+}
+
 /** A line between two groups of rows. */
 export function menuSeparator() {
     return new St.Widget({style_class: 'kelp-row-separator', x_expand: true});

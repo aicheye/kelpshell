@@ -22,7 +22,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {SideMenu} from './menu.js';
-import {menuHeading, menuRow, menuSeparator, panelGroup} from './ui.js';
+import {menuRow, menuSeparator, panelGroup, sectionButton, sectionHead} from './ui.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -216,13 +216,13 @@ export class Today extends SideMenu {
     /** The month: its name with ‹ and ›, the days of the week, six weeks. */
     _monthGroup() {
         const group = panelGroup('kelp-month');
-        const head = new St.BoxLayout({style_class: 'kelp-month-head', x_expand: true});
         const name = GLib.DateTime.new_local(this._month.getFullYear(), this._month.getMonth() + 1, 1, 0, 0, 0)
             .format(this._month.getFullYear() === new Date().getFullYear() ? '%B' : '%B %Y');
-        head.add_child(label(name, 'kelp-month-name', {x_expand: true, y_align: Clutter.ActorAlign.CENTER}));
+        const head = sectionHead(name, {strong: true});
         const step = (iconName, months, accessibleName) => {
             const button = new St.Button({
                 style_class: 'kelp-month-step',
+                y_align: Clutter.ActorAlign.CENTER,
                 child: new St.Icon({icon_name: iconName, style_class: 'kelp-month-step-glyph'}),
                 accessible_name: accessibleName,
                 can_focus: true,
@@ -239,10 +239,7 @@ export class Today extends SideMenu {
         // Back to today, while another day or month is shown.
         const now = startOfDay(new Date());
         if (!sameDay(this._day, now) || !sameMonth(this._month, now)) {
-            const back = new St.Button({
-                label: 'Today', style_class: 'kelp-heading-button', can_focus: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
+            const back = sectionButton('Today');
             this._rows.push(this._row({
                 actor: back,
                 run: () => {
@@ -307,7 +304,7 @@ export class Today extends SideMenu {
         const today = sameDay(day, new Date());
         const title = today ? 'Today'
             : GLib.DateTime.new_local(day.getFullYear(), day.getMonth() + 1, day.getDate(), 0, 0, 0).format('%A, %B %-d');
-        group.add_child(menuHeading(title));
+        group.add_child(sectionHead(title));
         const end = new Date(day.getTime() + DAY_MS);
         const list = (this._events?.getEvents(day, end) ?? [])
             .filter(e => e.end > day && e.date < end)
@@ -490,9 +487,8 @@ export class Today extends SideMenu {
         if (apps.length === 0)
             return null;
         const group = panelGroup('kelp-panel-list kelp-notes');
-        const head = new St.BoxLayout({x_expand: true});
-        head.add_child(menuHeading('Notifications'));
-        const clear = new St.Button({label: 'Clear All', style_class: 'kelp-heading-button', can_focus: true});
+        const head = sectionHead('Notifications');
+        const clear = sectionButton('Clear All');
         this._rows.push(this._row({
             actor: clear,
             run: () => {

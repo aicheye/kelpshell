@@ -190,12 +190,24 @@
 
 /* ---------- panels: Today (lib/today.js) ---------- */
 
-.kelp-month-head {
-  padding: 0 0 $space-2 $row-padding-x;
+/* The head of a section (sectionHead() in lib/ui.js): one height whether
+   it has buttons or not, $space-3 over what it heads and $space-5 under
+   the section before it, so a head is nearer its own rows. The title
+   starts where the text of the rows starts, and the right padding with
+   the button's own puts the end of a button's text or glyph as far in as
+   the rows' content. */
+.kelp-section-head {
+  min-height: $section-head;
+  padding: 0 $space-3 $space-3 $row-padding-x;
+  spacing: $space-1;
 }
-.kelp-month-name {
-  font-size: $text-body;
+.kelp-section-title {
+  font-size: $text-small;
   font-weight: $weight-bold;
+  color: $text-secondary;
+}
+.kelp-section-title-strong {
+  font-size: $text-body;
   color: $text;
 }
 .kelp-month-step {
@@ -267,7 +279,7 @@
 }
 /* The button at the end of a heading, as Clear All over the notifications. */
 .kelp-heading-button {
-  padding: $space-1 $row-padding-x;
+  padding: $space-2 $space-3;
   border-radius: $radius-pill;
   font-size: $text-small;
   font-weight: $weight-bold;
