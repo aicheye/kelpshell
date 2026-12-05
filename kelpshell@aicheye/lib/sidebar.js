@@ -7128,6 +7128,38 @@ export class Sidebar {
         this.tiling.animator?.remove(this._peekItem);
     }
 
+    /**
+     * The workspace overview (lib/overview.js) opens: away, the cards
+     * slide off the left edge as they do for a fullscreen window and fade
+     * out, over ms. Not away, they slide back and fade in. With no ms they
+     * are there at once.
+     *
+     * Over a fullscreen window the place of the cards is the fullscreen
+     * slide's and the peek's, so there they only fade. The strut keeps its
+     * width: the windows do not move for the overview.
+     */
+    overviewAway(away, ms = 0) {
+        const actor = this.actor;
+        if (!actor)
+            return;
+        const slide = this._covered !== true;
+        const shift = -(this._margin() + this._cardWidth());
+        const opacity = away ? 0 : 255;
+        actor.remove_transition('opacity');
+        if (slide)
+            actor.remove_transition('translation-x');
+        if (ms <= 0 || !St.Settings.get().enable_animations) {
+            actor.opacity = opacity;
+            if (slide)
+                actor.translation_x = away ? shift : 0;
+            return;
+        }
+        const props = {opacity, duration: ms, mode: Clutter.AnimationMode.EASE_OUT_CUBIC};
+        if (slide)
+            props.translation_x = away ? shift : 0;
+        actor.ease(props);
+    }
+
     _applyCollapsed() {
         if (this.collapsed)
             this.actor.add_style_class_name('collapsed');

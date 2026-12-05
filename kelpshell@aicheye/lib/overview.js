@@ -6,10 +6,15 @@
 // The row of the active workspace is lit, and an empty workspace is an
 // empty row.
 //
-// It opens out of the screen as it is: the windows of the active workspace
-// move and shrink from where they are drawn to their places in its row,
-// while the wallpaper blurs and darkens behind them and the other rows fade
-// in. It closes the same way back, into the workspace that was picked.
+// It opens out of the screen as it is: the sidebar slides off the left
+// edge and fades, the windows of the active workspace fly from where they
+// are drawn to their places in its row, one shortly after another and a
+// little past their places before they settle, and the other rows come in
+// from above and below, row after row, growing to their size. The
+// wallpaper stays, a little darker; the rows are cards of the kelpshell
+// material over it. It closes the same way back: the windows of the
+// workspace that was picked fly to their real places and sizes, the other
+// rows go back out, and the sidebar slides back in.
 //
 // A click on a window focuses it, on its workspace, with its column in
 // view. A click on a row elsewhere goes to that workspace, a click outside
@@ -22,9 +27,13 @@
 // monitor are covered by a picture of the wallpaper while it is open (the
 // shell's own workspace slide is drawn in the same place, under it), so
 // what is left of them on the screen is what the clones show.
+//
+// Every motion is a translation, a scale or an opacity: the rows rest at
+// their places, where their material is drawn, and are moved from there.
 
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -45,17 +54,40 @@ const ROW_PAD = 12;            // between the edge of a row and its windows
 const GUTTER = 40;             // at both sides of a row: the workspace number is in the left one
 const MIN_ROW = 140;           // the lowest a row gets; more rows than fit scroll
 const MAX_SCALE = 0.42;        // the largest a strip is drawn, of its real size
-const SLIDE = 16;              // a row comes in from this far above or below its place
+const SLIDE = 48;              // a row comes in from this far above or below its place
+const ROW_FROM = 0.96;         // the scale a row comes in from and goes out to
 const DRAG_THRESHOLD = 8;      // the pointer moves this far with the button down for a drag
 
 // ms, before the slow-down of the animation settings.
-const ZOOM_MS = 250;           // the opening and the closing
+const FLY_MS = 420;            // the opening: a window of the active workspace to its place
+const FLY_STAGGER_MS = 22;     // from one of those windows to the next, the nearest the middle first
+const ROW_MS = 400;            // the opening: a row in
+const ROW_STAGGER_MS = 45;     // from one row to the next, out from the active one
+const STAGGER_MOST = 4;        // steps of a stagger, at most
+const BACK_MS = 360;           // the closing: a window to its real place and size
+const LEAVE_MS = 240;          // the closing: the other rows and windows out
+const DIM_MS = 300;            // the darkening of the wallpaper, in and out
+const FLOAT_MS = 200;          // a window on no strip fades where it is
+const SIDEBAR_MS = 320;        // the sidebar out and back
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const SCROLL_MS = 120;
 const SCROLL_STEP = 0.5;       // of a row: one step of the wheel
 
-const MODE = Clutter.AnimationMode.EASE_OUT_CUBIC;
+// How far a window flies past its place: the c1 of an ease-out-back
+// curve. 0.7 goes 1.8 % past.
+const OVERSHOOT = 0.7;
+
+// The curves, from progress 0..1 to the share of the way.
+const EASE = {
+    cubic: t => 1 - (1 - t) ** 3,
+    quint: t => 1 - (1 - t) ** 5,
+    expo: t => t >= 1 ? 1 : 1 - 2 ** (-10 * t),
+    back: t => {
+        const u = t - 1;
+        return 1 + (OVERSHOOT + 1) * u ** 3 + OVERSHOOT * u ** 2;
+    },
+};
 const WINDOW_TYPES = new Set([
     Meta.WindowType.NORMAL, Meta.WindowType.DIALOG,
     Meta.WindowType.MODAL_DIALOG, Meta.WindowType.UTILITY,
@@ -78,6 +110,24 @@ function slideOf(index, from) {
     return Math.sign(index - from) * SLIDE * scaleFactor();
 }
 
+/** Steps of a stagger for something n places from where it starts. */
+function steps(n) {
+    return Math.min(STAGGER_MOST, Math.abs(n));
+}
+
+/**
+ * rect as it is drawn while its row, at row, is at scale s around its
+ * middle and dy px off its place, clear.
+ */
+function aroundRow(rect, row, s, dy) {
+    const cx = row.x + row.w / 2;
+    const cy = row.y + row.h / 2;
+    return {
+        x: cx + (rect.x - cx) * s, y: cy + (rect.y - cy) * s + dy,
+        w: rect.w * s, h: rect.h * s, o: 0,
+    };
+}
+
 // The round corners of a window and its outline, as on the strip.
 const WindowCorners = GObject.registerClass(
 class KelpOverviewCorners extends CornerEffect {
@@ -96,6 +146,8 @@ export class Overview {
         this._thumbs = new Map();    // Meta.Window -> node
         this._rows = new Map();      // workspace -> node
         this._pool = [];             // row widgets that are not used now
+        this.sidebar = null;         // lib/sidebar.js, set by extension.js
+        this._away = false;          // the sidebar is sent away for the overview
     }
 
     enable() {
@@ -104,21 +156,14 @@ export class Overview {
             clip_to_allocation: true,
             visible: false,
         });
-        // The wallpaper, the blurred wallpaper of the cards over it, and
-        // the shade: opaque together, so the sidebar fades out under it.
-        this._veil = new Clutter.Actor();
-        this._wallpaper = new Clutter.Clone({source: Main.layoutManager._backgroundGroup});
-        this._material = new St.Widget();
-        this._shade = new St.Widget({style_class: 'kelp-overview-shade'});
-        this._veil.add_child(this._wallpaper);
-        this._veil.add_child(this._material);
-        this._veil.add_child(this._shade);
+        // A light darkening of the wallpaper, which stays in view: the
+        // picture of it that covers the windows (_cover) is under it.
+        this._veil = new St.Widget({style_class: 'kelp-overview-shade'});
         this._rowLayer = new Clutter.Actor();
         this._windowLayer = new Clutter.Actor();
         this._overlay.add_child(this._veil);
         this._overlay.add_child(this._rowLayer);
         this._overlay.add_child(this._windowLayer);
-        this._backdrop.attach(this._material);
 
         this._overlay.connect('button-press-event', (_a, event) => this._onPress(event));
         this._overlay.connect('motion-event', (_a, event) => this._onMotion(event));
@@ -141,17 +186,16 @@ export class Overview {
         if (this._syncId)
             global.compositor.get_laters().remove(this._syncId);
         this._syncId = 0;
-        this._backdrop.detach(this._material);
         Main.layoutManager.removeChrome(this._overlay);
         this._overlay.destroy();
-        this._overlay = this._veil = this._wallpaper = this._material = this._shade = null;
+        this._overlay = this._veil = null;
+        this.sidebar = null;
         this._rowLayer = this._windowLayer = null;
         this._rows.clear();
         this._pool = [];
     }
 
     toggle() {
-        console.log(`kelpshell: overview: toggle, open ${this.isOpen}`);
         if (this.isOpen)
             this.close();
         else if (Main.actionMode === Shell.ActionMode.NORMAL)
@@ -185,9 +229,7 @@ export class Overview {
         this._monitorRect = monitor;
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
-        this._wallpaper.set_position(-monitor.x, -monitor.y);
-        this._material.set_size(monitor.width, monitor.height);
-        this._shade.set_size(monitor.width, monitor.height);
+        this._veil.set_size(monitor.width, monitor.height);
     }
 
     // ---- opening and closing ----
@@ -224,24 +266,51 @@ export class Overview {
         this._syncThumbs(layout);
         this._floats = this._floatingThumbs(active);
 
-        // Where each part starts: the windows of the active workspace where
-        // they are drawn, the other rows a little off their places and
-        // clear, the floating windows where they are.
+        // Where each part starts, and when and how it goes: the windows of
+        // the active workspace where they are drawn, the nearest the middle
+        // of the monitor first; the rows a little smaller and clear, those
+        // of other workspaces off their places above or below, one after
+        // another out from the active one, with their windows; the windows
+        // on no strip where they are, to fade there.
         const activeIndex = active.index();
+        const indexOf = ws => ws?.index() ?? activeIndex;
+        const rowStart = ws => {
+            const to = this._rows.get(ws)?.to;
+            return to && {to, dy: slideOf(indexOf(ws), activeIndex)};
+        };
+        const rowTiming = ws => ({
+            delay: steps(indexOf(ws) - activeIndex) * ROW_STAGGER_MS,
+            ms: ROW_MS, ease: EASE.expo,
+        });
+        const flying = [];
         for (const node of this._nodes) {
             const to = node.to;
             if (node.kind === 'veil') {
                 node.now = {...to, o: 0};
+                node.timing = {ms: DIM_MS};
             } else if (node.kind === 'thumb' && node.ws === active) {
                 node.now = this._drawnRect(node.win, to.o) ?? {...to, o: 0};
+                flying.push(node);
             } else if (node.kind === 'float') {
                 node.now = {...node.now};
+                node.timing = {ms: FLOAT_MS};
+            } else if (node.kind === 'row') {
+                const dy = slideOf(indexOf(node.ws), activeIndex);
+                node.now = {...to, y: to.y + dy, s: ROW_FROM, o: 0};
+                node.timing = rowTiming(node.ws);
             } else {
-                const dy = slideOf(node.ws?.index() ?? activeIndex, activeIndex);
-                node.now = {...to, y: to.y + dy, o: 0};
+                const row = rowStart(node.ws);
+                node.now = row ? aroundRow(to, row.to, ROW_FROM, row.dy) : {...to, o: 0};
+                node.timing = rowTiming(node.ws);
             }
             this._apply(node, node.now);
         }
+        const m = this._monitorRect;
+        const off = r => Math.hypot(r.x + r.w / 2 - m.width / 2, r.y + r.h / 2 - m.height / 2);
+        flying.sort((a, b) => off(a.now) - off(b.now));
+        flying.forEach((node, i) => {
+            node.timing = {delay: steps(i) * FLY_STAGGER_MS, ms: FLY_MS, ease: EASE.back};
+        });
         this._raiseActive(active);
 
         this._overlay.reactive = true;
@@ -249,8 +318,10 @@ export class Overview {
         this._overlay.grab_key_focus();
         // Once the first frame, which looks as the screen did, is drawn.
         afterSettle(this._overlay, () => {
-            if (this.isOpen)
-                this._animate(ZOOM_MS);
+            if (!this.isOpen)
+                return;
+            this._sidebarAway(true, SIDEBAR_MS);
+            this._animate(FLY_MS);
         });
     }
 
@@ -283,31 +354,66 @@ export class Overview {
             this._finishClose();
             return;
         }
-        // The windows of that workspace go to where they are drawn,
-        // followed for as long as they move there. The rest fades.
+        // The windows of that workspace fly to where they are drawn,
+        // followed for as long as they move there, the one that was picked
+        // first. The other rows go back out above and below, smaller, with
+        // their windows, and the sidebar slides back in.
         const targetIndex = target.index();
         if (target !== this._openedOn) {
             for (const node of this._floats)
                 node.to = {...node.now, o: 0};
             this._floats = this._floatingThumbs(target, true);
         }
+        const leave = {ms: LEAVE_MS, ease: EASE.cubic};
         for (const node of this._nodes) {
             const now = node.now;
             if (node.kind === 'veil') {
                 node.to = {...now, o: 0};
+                node.timing = {ms: DIM_MS};
             } else if (node.kind === 'float') {
                 if (node.ws === target)
                     node.to = {...now, o: 255};
+                // Once the windows are nearly at their places.
+                node.timing = node.ws === target
+                    ? {delay: BACK_MS - FLOAT_MS, ms: FLOAT_MS} : {ms: FLOAT_MS};
             } else if (node.kind === 'thumb' && node.ws === target) {
                 const shown = node.win;
                 node.to = () => this._drawnRect(shown, 255) ?? {...now, o: 0};
-            } else {
+                node.timing = {
+                    delay: shown === win ? 0 : FLY_STAGGER_MS,
+                    ms: BACK_MS, ease: EASE.quint,
+                };
+            } else if (node.kind === 'row') {
                 const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
-                node.to = {...now, y: now.y + dy, o: 0};
+                node.to = {...now, y: now.y + dy, s: ROW_FROM, o: 0};
+                node.timing = leave;
+            } else {
+                const row = this._rows.get(node.ws)?.now;
+                const dy = slideOf(node.ws?.index() ?? targetIndex, targetIndex);
+                node.to = row ? aroundRow(now, row, ROW_FROM, dy) : {...now, o: 0};
+                node.timing = leave;
             }
         }
         this._raiseActive(target);
-        this._closing = this._animate(ZOOM_MS, () => this._finishClose());
+        if (win)
+            this._raiseWindow(win);
+        this._sidebarAway(false, SIDEBAR_MS);
+        this._closing = this._animate(BACK_MS, () => this._finishClose());
+    }
+
+    /** Send the sidebar away for the overview, or bring it back, over ms. */
+    _sidebarAway(away, ms) {
+        if (away === this._away)
+            return;
+        this._away = away;
+        this.sidebar?.overviewAway(away, ms);
+    }
+
+    /** The clone of win over every other. */
+    _raiseWindow(win) {
+        const node = this._thumbs.get(win);
+        if (node)
+            this._windowLayer.set_child_above_sibling(node.actor, null);
     }
 
     _finishClose() {
@@ -323,8 +429,11 @@ export class Overview {
                 this._drop(node);
         }
         this._floats = [];
-        if (!this.isOpen)
+        if (!this.isOpen) {
             this._overlay.hide();
+            // At once if it was not on its way back.
+            this._sidebarAway(false, 0);
+        }
     }
 
     /**
@@ -517,8 +626,9 @@ export class Overview {
             if (!node) {
                 node = this._newRow(row.ws);
                 node.now = {...row.rect, o: 0};
-                this._apply(node, node.now);
             }
+            this._rest(node, row.rect);
+            this._apply(node, node.now);
             node.label.text = `${i + 1}`;
             if (row.ws === active)
                 node.actor.add_style_pseudo_class('checked');
@@ -539,11 +649,20 @@ export class Overview {
     _newRow(ws) {
         let actor = this._pool.pop();
         if (!actor) {
+            // A card of the material; the fill in it lights the active row
+            // and the one a window is held over.
             actor = new St.Widget({
                 style_class: 'kelp-overview-row',
                 layout_manager: new Clutter.BinLayout(),
                 reactive: true,
+                pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
             });
+            actor.add_child(new St.Widget({
+                style_class: 'kelp-overview-fill',
+                x_expand: true,
+                y_expand: true,
+            }));
+            this._backdrop.attach(actor);
             actor._label = new St.Label({
                 style_class: 'kelp-overview-number',
                 x_expand: true,
@@ -701,6 +820,23 @@ export class Overview {
             this._windowLayer.set_child_above_sibling(this._drag.node.actor, null);
     }
 
+    /**
+     * The place a row rests at: its material is drawn for it there. It is
+     * moved from there by a translation, see _apply().
+     */
+    _rest(node, rect) {
+        const x = Math.round(rect.x);
+        const y = Math.round(rect.y);
+        if (node.rest?.x !== x || node.rest?.y !== y)
+            node.actor.set_position(x, y);
+        node.rest = {x, y};
+    }
+
+    /**
+     * A part drawn at rect r: {x, y, w, h, o} and for a row s, its scale
+     * around its middle. Only the size of a row is laid out, and only
+     * when the number of rows changes.
+     */
     _apply(node, r) {
         const actor = node.actor;
         if (!actor)
@@ -709,11 +845,18 @@ export class Overview {
         actor.opacity = clamp(Math.round(r.o), 0, 255);
         if (node.kind === 'veil')
             return;
-        actor.set_position(Math.round(r.x), Math.round(r.y));
         if (node.kind === 'row') {
-            actor.set_size(Math.max(0, Math.round(r.w)), Math.max(0, Math.round(r.h)));
+            const w = Math.max(0, Math.round(r.w));
+            const h = Math.max(0, Math.round(r.h));
+            if (actor.width !== w || actor.height !== h)
+                actor.set_size(w, h);
+            const rest = node.rest ?? {x: 0, y: 0};
+            actor.set_translation(Math.round(r.x) - rest.x, Math.round(r.y) - rest.y, 0);
+            const s = r.s ?? 1;
+            actor.set_scale(s, s);
             return;
         }
+        actor.set_translation(Math.round(r.x), Math.round(r.y), 0);
         actor.set_scale(r.w / node.fw, r.h / node.fh);
     }
 
@@ -721,44 +864,58 @@ export class Overview {
 
     /**
      * Every part from where it is now to its .to (a rect, or a function
-     * that gives one at each frame) over ms. Returns the timeline.
+     * that gives one at each frame). A part's .timing, {delay, ms, ease},
+     * says when it starts, how long it takes and on which curve; without
+     * one it starts at once and takes ms on EASE.cubic. Returns the
+     * timeline.
      */
     _animate(ms, done = null) {
         this._timeline?.stop();
         this._timeline = null;
-        const duration = adjustAnimationTime(ms);
         const nodes = [...this._nodes];
-        for (const node of nodes)
+        let total = 0;
+        for (const node of nodes) {
             node.from = {...node.now};
+            const timing = node.timing ?? {};
+            node.timing = null;
+            node.run = {
+                delay: adjustAnimationTime(timing.delay ?? 0),
+                ms: adjustAnimationTime(timing.ms ?? ms),
+                ease: timing.ease ?? EASE.cubic,
+            };
+            total = Math.max(total, node.run.delay + node.run.ms);
+        }
         const resolve = node => typeof node.to === 'function' ? node.to() : node.to;
-        const step = t => {
+        const step = elapsed => {
             for (const node of nodes) {
                 if (!this._nodes.has(node) || !node.to)
                     continue;
                 const to = resolve(node);
+                const {delay, ms: length, ease} = node.run;
+                const t = length > 0 ? clamp((elapsed - delay) / length, 0, 1) : 1;
+                const e = ease(t);
                 const f = node.from;
                 this._apply(node, {
-                    x: lerp(f.x, to.x, t), y: lerp(f.y, to.y, t),
-                    w: lerp(f.w, to.w, t), h: lerp(f.h, to.h, t),
-                    o: lerp(f.o, to.o, t),
+                    x: lerp(f.x, to.x, e), y: lerp(f.y, to.y, e),
+                    w: lerp(f.w, to.w, e), h: lerp(f.h, to.h, e),
+                    o: lerp(f.o, to.o, e), s: lerp(f.s ?? 1, to.s ?? 1, e),
                 });
             }
         };
         const end = () => {
-            step(1);
+            step(Infinity);
             for (const node of nodes) {
                 if (node.gone && this._nodes.has(node))
                     this._drop(node);
             }
             done?.();
         };
-        if (duration <= 0) {
+        if (total <= 0) {
             end();
             return null;
         }
-        const timeline = new Clutter.Timeline({actor: this._overlay, duration});
-        timeline.set_progress_mode(MODE);
-        timeline.connect('new-frame', () => step(timeline.get_progress()));
+        const timeline = new Clutter.Timeline({actor: this._overlay, duration: Math.ceil(total)});
+        timeline.connect('new-frame', () => step(timeline.get_elapsed_time()));
         timeline.connect('completed', () => {
             if (this._timeline === timeline)
                 this._timeline = null;

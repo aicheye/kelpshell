@@ -2120,23 +2120,30 @@
 }
 
 /* ---------- workspace overview ---------- */
-/* Over the material of the whole monitor (lib/overview.js), a little
-   darker, so that the rows and the windows stand out from the wallpaper. */
+/* Over the wallpaper of the whole monitor (lib/overview.js), a little
+   darker, so that the rows and the windows stand out from it. */
 .kelp-overview-shade {
-  background-color: rgba(0, 0, 0, 0.06);
-}
-
-/* A workspace: its strip of windows on a fill, lit for the active one. */
-.kelp-overview-row {
-  border-radius: 20px;
-  background-color: rgba(0, 0, 0, 0.05);
-}
-
-.kelp-overview-row:checked {
   background-color: rgba(0, 0, 0, 0.1);
 }
 
-.kelp-overview-row:drop {
+/* A workspace: a card of the material (lib/backdrop.js) with its strip of
+   windows in it. */
+.kelp-overview-row {
+  border-radius: 20px;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+/* The fill in the card: lit for the active workspace and for the one a
+   window is held over. */
+.kelp-overview-fill {
+  border-radius: 19px;
+}
+
+.kelp-overview-row:checked .kelp-overview-fill {
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.kelp-overview-row:drop .kelp-overview-fill {
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
 

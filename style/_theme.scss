@@ -141,6 +141,10 @@ $tile-icon: $row-height;
 $tile-radius: $radius-popup-row;
 $tile-padding: $space-4;
 
+// The workspace overview (lib/overview.js): how much it darkens the
+// wallpaper, which stays in view behind its rows.
+$overview-dim: pick(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.10));
+
 // A notification, in a banner and in Today (style/_notification-banners.scss):
 // the room inside its card and the size of its picture.
 $note-padding: $space-5;     // around a notification, in a banner and in Today

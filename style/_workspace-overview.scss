@@ -2,20 +2,26 @@
 
 /* ---------- workspace overview ---------- */
 
-/* Over the material of the whole monitor (lib/overview.js), a little
-   darker, so that the rows and the windows stand out from the wallpaper. */
+/* Over the wallpaper of the whole monitor (lib/overview.js), a little
+   darker, so that the rows and the windows stand out from it. */
 .kelp-overview-shade {
-  background-color: pick(rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.06));
+  background-color: $overview-dim;
 }
-/* A workspace: its strip of windows on a fill, lit for the active one. */
+/* A workspace: a card of the material (lib/backdrop.js) with its strip of
+   windows in it. */
 .kelp-overview-row {
   border-radius: $radius-panel;
-  background-color: $fill-subtle;
+  border: $border solid $line;
 }
-.kelp-overview-row:checked {
+/* The fill in the card: lit for the active workspace and for the one a
+   window is held over. */
+.kelp-overview-fill {
+  border-radius: inset($radius-panel, 0px, $border);
+}
+.kelp-overview-row:checked .kelp-overview-fill {
   background-color: $fill-selected;
 }
-.kelp-overview-row:drop {
+.kelp-overview-row:drop .kelp-overview-fill {
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
 .kelp-overview-number {

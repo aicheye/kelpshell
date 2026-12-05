@@ -276,6 +276,7 @@ export default class Kelpshell extends Extension {
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
         this.sidebar.overview = this.overview;
+        this.overview.sidebar = this.sidebar;
         this.shot.sidebar = this.sidebar;
         this.tweaks.sidebar = this.sidebar;
         this.tweaks.tiling = this.tiling;
