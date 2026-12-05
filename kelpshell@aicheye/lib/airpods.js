@@ -303,9 +303,11 @@ const LOW_BATTERY = [20, 10];
 // no PipeWire output this long after it opened, or after WirePlumber
 // started again (it does at each login, while BlueZ keeps the AirPods
 // connected), get this profile connected again, at most AUDIO_TRIES times.
+// A check while a connection still sets up its audio does no harm: BlueZ
+// answers AlreadyConnected or InProgress, and the next check looks again.
 const A2DP_SINK_UUID = '0000110b-0000-1000-8000-00805f9b34fb';
-const AUDIO_CHECK_MS = 6000;
-const AUDIO_TRIES = 2;
+const AUDIO_CHECK_MS = 2000;
+const AUDIO_TRIES = 3;
 
 // Tries of ConnectProfile for one connection of the audio, 3 s apart.
 // BlueZ can still be busy with the audio profiles at the first.
