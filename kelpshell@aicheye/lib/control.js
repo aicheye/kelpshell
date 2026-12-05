@@ -33,7 +33,7 @@ import {iconButton, menuRow, menuSeparator, panelGroup, sliderRow, tile, toggleB
 const SKIP = new Set(['DoNotDisturbToggle', 'BackgroundAppsToggle']);
 
 // px, logical: between two tiles, the $space-3 of style/_theme.scss.
-const TILE_GAP = 6;
+const TILE_GAP = 8; // the gap between windows (layout.gap)
 const SMALL_COLUMNS = 4;
 
 // s: how often an open page looks whether the rows of the shell's menu

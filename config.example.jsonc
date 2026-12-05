@@ -8,7 +8,7 @@
     "width": 164,            // px, card width when expanded
     "collapsedWidth": 52,    // px, card width when collapsed
     "margin": 8,             // px between the screen edge and the cards
-    "gap": 6,                // px between cards
+    "gap": 8,                // px between cards, as between windows
     "collapsed": false,      // start collapsed
     "previewDelay": 350,     // ms of hover before a window thumbnail shows
     "notifications": 3,      // rows shown in the notification card

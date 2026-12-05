@@ -13,7 +13,7 @@ export const DEFAULTS = {
         width: 164,           // px, expanded card width
         collapsedWidth: 52,   // px, collapsed card width
         margin: 8,            // px between screen edge and cards
-        gap: 6,               // px between cards
+        gap: 8,               // px between cards, as between windows
         collapsed: false,
         previewDelay: 350,    // ms hover before a window thumbnail shows
         notifications: 3,     // rows shown in the notification card

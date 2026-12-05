@@ -1,6 +1,12 @@
 @use 'theme' as *;
 
-/* ---------- notification banners ---------- */
+/* ---------- notifications: the banners, and the cards of Today ---------- */
+
+/* One look for a notification wherever it is: a line with the app's icon,
+   its name, the time and a round button that clears it, then the picture
+   of the notification beside its title and text. The banner is the
+   shell's (lib/tweaks.js moves it beside the sidebar), the card in Today
+   is lib/today.js; the rules below give both the same sizes. */
 
 /* Same radius as .notification-banner in the shell theme. lib/tweaks.js sets
  * the margin of the banner and of this shadow to the layout gap plus 12px. */
@@ -10,7 +16,135 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.40);
 }
 .kelp-banner {
+  padding: $card-padding;
   border: 1px solid $line;
   border-radius: $radius-card;
   box-shadow: none;
+}
+
+/* The card in Today: a row of the panel, so its corners are the panel's
+   less its padding. */
+.kelp-note {
+  padding: $note-padding;
+  border-radius: $radius-popup-row;
+  background-color: $fill-subtle;
+  transition-duration: $motion-fast;
+}
+.kelp-note:hover,
+.kelp-note:selected {
+  background-color: $fill-hover;
+}
+.kelp-note:active {
+  background-color: $fill-pressed;
+}
+/* The cards under the first in a stack of one app: their lower edges. */
+.kelp-note-under {
+  height: $space-2;
+  border-radius: 0 0 $radius-least $radius-least;
+  background-color: $fill-subtle;
+}
+.kelp-note-under-1 {
+  margin: 0 $space-4;
+}
+.kelp-note-under-2 {
+  margin: 0 $space-6;
+}
+
+/* The line over the notification. */
+.kelp-banner .message-header {
+  padding: 0;
+  spacing: $space-3;
+  color: $text-secondary;
+}
+.kelp-banner .message-header .message-header-content {
+  spacing: $space-3;
+  min-height: 0;
+  padding-bottom: 0;
+}
+.kelp-note-card {
+  spacing: $space-3;
+}
+.kelp-note-head {
+  spacing: $space-3;
+}
+.kelp-banner .message-header .message-source-icon,
+.kelp-note-app-icon {
+  icon-size: $icon-small;
+  color: $text-secondary;
+}
+.kelp-banner .message-header .message-source-title,
+.kelp-note-app {
+  font-size: $text-caption;
+  font-weight: $weight-bold;
+  color: $text-secondary;
+}
+.kelp-banner .message-header .event-time,
+.kelp-note-time {
+  font-size: $text-caption;
+  color: $text-tertiary;
+}
+.kelp-banner .message-header .message-close-button,
+.kelp-banner .message-header .message-expand-button,
+.kelp-note-close {
+  margin: 0;
+  padding: $space-1;
+  border-radius: $radius-pill;
+  color: $text-secondary;
+  background-color: $fill-subtle;
+}
+.kelp-banner .message-header .message-close-button:hover,
+.kelp-banner .message-header .message-expand-button:hover,
+.kelp-note-close:hover {
+  color: $text;
+  background-color: $fill-selected;
+}
+.kelp-banner .message-header .message-close-button StIcon,
+.kelp-banner .message-header .message-expand-button StIcon,
+.kelp-note-close-glyph {
+  icon-size: $icon-small;
+}
+
+/* The picture and the text. */
+.kelp-banner .message-box,
+.kelp-banner .message-box:first-child {
+  margin-top: 0;
+  padding: 0;
+  spacing: $space-4;
+}
+.kelp-note-box {
+  spacing: $space-4;
+}
+.kelp-banner .message-box .message-icon,
+.kelp-note-picture {
+  icon-size: $note-picture;
+  margin: 0;
+}
+/* An icon of the theme in place of a picture: on a round fill, as the
+   shell has it, the size of a picture. */
+.kelp-banner .message-box .message-icon.message-themed-icon,
+.kelp-note-picture-themed {
+  icon-size: $icon-body;
+  min-width: $note-picture;
+  min-height: $note-picture;
+  border-radius: $radius-pill;
+  background-color: $fill-selected;
+  color: $icon;
+}
+.kelp-note-picture-themed {
+  padding: $space-4;
+}
+.kelp-banner .message-box .message-content,
+.kelp-note-text {
+  spacing: 0;
+}
+.kelp-banner .message-box .message-content .message-title,
+.kelp-note-title {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  color: $text;
+}
+.kelp-banner .message-body,
+.kelp-note-body {
+  font-size: $text-small;
+  color: $text-secondary;
 }
