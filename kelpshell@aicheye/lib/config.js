@@ -33,7 +33,7 @@ export const DEFAULTS = {
         centerColumns: true,  // columns narrower than the view together sit in the middle
         centerFocusedColumn: 'never',   // 'never' | 'always'
         verticalWorkspaces: true,
-        scrollSecondary: false,   // false: a secondary monitor fits its columns and never scrolls
+        scrollSecondary: true,    // true: a secondary monitor scrolls like the primary; false: it fits its columns
         float: [],            // substrings of an app's name, wm_class or title that never tile
         above: ['1password'], // substrings of an app's name or wm_class whose windows off the strip stay over the other windows
     },
