@@ -2429,8 +2429,10 @@
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
 }
 
+/* As wide as Today, where the same notification goes after. */
 .kelp-banner {
-  padding: 6px;
+  width: 372px;
+  padding: 12px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 16px;
   box-shadow: none;
@@ -2470,9 +2472,12 @@
 }
 
 /* The line over the notification. */
+/* Two columns: the app's icon over the picture, both centred in a column
+   as wide as the picture, and the app's name over the title and the text,
+   so the line over the notification lines up with what it heads. */
 .kelp-banner .message-header {
   padding: 0;
-  spacing: 6px;
+  spacing: 12px;
   color: rgba(0, 0, 0, 0.62);
 }
 
@@ -2482,16 +2487,22 @@
   padding-bottom: 0;
 }
 
+.kelp-banner .message,
+.kelp-banner .message > StBoxLayout {
+  spacing: 8px;
+}
+
 .kelp-note-card {
-  spacing: 6px;
+  spacing: 8px;
 }
 
 .kelp-note-head {
-  spacing: 6px;
+  spacing: 12px;
 }
 
 .kelp-banner .message-header .message-source-icon,
 .kelp-note-app-icon {
+  width: 36px;
   icon-size: 14px;
   color: rgba(0, 0, 0, 0.62);
 }
@@ -2537,16 +2548,16 @@
 .kelp-banner .message-box:first-child {
   margin-top: 0;
   padding: 0;
-  spacing: 8px;
+  spacing: 12px;
 }
 
 .kelp-note-box {
-  spacing: 8px;
+  spacing: 12px;
 }
 
 .kelp-banner .message-box .message-icon,
 .kelp-note-picture {
-  icon-size: 32px;
+  icon-size: 36px;
   margin: 0;
 }
 
@@ -2555,20 +2566,20 @@
 .kelp-banner .message-box .message-icon.message-themed-icon,
 .kelp-note-picture-themed {
   icon-size: 16px;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: 36px;
+  min-height: 36px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
 }
 
 .kelp-note-picture-themed {
-  padding: 8px;
+  padding: 10px;
 }
 
 .kelp-banner .message-box .message-content,
 .kelp-note-text {
-  spacing: 0;
+  spacing: 2px;
 }
 
 .kelp-banner .message-box .message-content .message-title,
@@ -2582,6 +2593,11 @@
 .kelp-note-body {
   font-size: 12px;
   color: rgba(0, 0, 0, 0.62);
+}
+
+/* Between the cards of Today: they are cards, not rows. */
+.kelp-notes {
+  spacing: 8px;
 }
 
 /* ---------- prompts ---------- */
