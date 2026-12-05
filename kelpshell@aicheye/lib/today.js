@@ -418,7 +418,13 @@ export class Today extends SideMenu {
         const source = n.source ?? app.sources[0];
         const card = new St.BoxLayout({style_class: 'kelp-note-card', orientation: VERTICAL, x_expand: true});
 
-        const head = new St.BoxLayout({style_class: 'kelp-note-head', x_expand: true});
+        const picture = n.gicon ?? null;
+        // With no picture there is no column to centre the icon in: the
+        // icon starts the line, level with the title, and the name follows it.
+        const head = new St.BoxLayout({
+            style_class: picture ? 'kelp-note-head' : 'kelp-note-head kelp-note-head-plain',
+            x_expand: true,
+        });
         head.add_child(new St.Icon({
             gicon: source?.icon ?? Gio.ThemedIcon.new('dialog-information-symbolic'),
             style_class: 'kelp-note-app-icon', y_align: Clutter.ActorAlign.CENTER,
@@ -437,7 +443,6 @@ export class Today extends SideMenu {
         card.add_child(head);
 
         const box = new St.BoxLayout({style_class: 'kelp-note-box', x_expand: true});
-        const picture = n.gicon ?? null;
         if (picture) {
             const themed = picture instanceof Gio.ThemedIcon && picture.get_names()[0]?.endsWith('-symbolic');
             box.add_child(new St.Icon({

@@ -2535,10 +2535,18 @@
   spacing: 12px;
 }
 
+.kelp-note-head-plain {
+  spacing: 6px;
+}
+
+.kelp-note-head-plain .kelp-note-app-icon {
+  width: 16px;
+}
+
 .kelp-banner .message-header .message-source-icon,
 .kelp-note-app-icon {
   width: 36px;
-  icon-size: 14px;
+  icon-size: 16px;
   color: rgba(0, 0, 0, 0.62);
 }
 

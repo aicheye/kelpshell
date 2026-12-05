@@ -76,10 +76,16 @@
 .kelp-note-head {
   spacing: $note-columns;
 }
+.kelp-note-head-plain {
+  spacing: $space-3;
+}
+.kelp-note-head-plain .kelp-note-app-icon {
+  width: $icon-body;
+}
 .kelp-banner .message-header .message-source-icon,
 .kelp-note-app-icon {
   width: $note-picture;
-  icon-size: $icon-small;
+  icon-size: $icon-body;
   color: $text-secondary;
 }
 .kelp-banner .message-header .message-source-title,
