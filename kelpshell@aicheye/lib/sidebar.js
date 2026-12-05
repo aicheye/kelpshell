@@ -5408,6 +5408,8 @@ class VolumeRow {
         // The AirPods are known as such once their channel opens, after
         // their output came: the icon changes then.
         this._airpodsId = this._airpods?.connect('changed', () => this._sync()) ?? 0;
+        this._airpodsVolumeId = this._airpods?.connect('volume',
+            (pods, level) => this._airpodsVolume(pods, level)) ?? 0;
         this.rehearse = () => this._menu.rehearse(this._mute);
         this._mute.connect('clicked', (_b, button) => {
             if (button !== 1)
@@ -5476,6 +5478,19 @@ class VolumeRow {
         this._icon.gicon = typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon;
     }
 
+    /** The level the AirPods sent, before PipeWire applies it to their output. */
+    _airpodsVolume(pods, level) {
+        const stream = this._stream;
+        if (!stream || stream.is_muted || this._collapsed)
+            return;
+        const device = this._control.lookup_device_from_stream(stream);
+        if (airpodsOf(this._airpods, device, stream) !== pods)
+            return;
+        this._setting = true;
+        this._slider.value = Math.min(1, level);
+        this._setting = false;
+    }
+
     _onSlider() {
         const stream = this._stream;
         if (this._setting || !stream)
@@ -5497,6 +5512,8 @@ class VolumeRow {
     destroy() {
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
+        if (this._airpodsVolumeId)
+            this._airpods.disconnect(this._airpodsVolumeId);
         this._menu.destroy();
         this._stream?.disconnectObject(this);
         this._control.disconnectObject(this);
