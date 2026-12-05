@@ -1,48 +1,92 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// AirPods: battery, listening mode, ear detection and settings, as macOS
-// has them.
+// AirPods as macOS has them: battery, listening mode, ear detection,
+// settings, switching between this computer and the user's other Apple
+// devices, and connecting when their case opens nearby.
+//
+// The control channel
 //
 // AirPods take a second connection next to the audio, an L2CAP channel on
 // PSM 0x1001 that Apple's devices use for everything that is not sound
 // (the Apple Accessory Protocol). Its messages are documented by LibrePods
-// (github.com/librepods-org/librepods, docs/AAP Definitions.md and
-// linux-rust/src/bluetooth/aacp.rs), which this follows.
+// (github.com/librepods-org/librepods) and EarPort
+// (github.com/Anoryth/earport, daemon/src/aap_protocol.c), which this
+// follows. Both are GPL-3.0 as this is.
 //
 // The channel is asked of BlueZ, which needs no native code and no extra
 // rights: the AirPods name the protocol's UUID in their service record, so
 // a profile registered for that UUID (org.bluez.ProfileManager1) makes
 // BlueZ look up the PSM there, connect, and hand the socket over through
 // org.bluez.Profile1.NewConnection. RequireAuthentication opens the channel
-// encrypted, which AirPods Max need (LibrePods pull request 617) and the
-// others accept.
+// encrypted, which AirPods Max need.
 //
 // After the handshake the AirPods are asked for every notification. They
 // then report the battery of each part, which parts are in an ear, the
 // listening mode and each of their settings (a "control command": an id
-// and four bytes), and send each again when it changes. A setting is sent
-// to them in the same form.
+// and four bytes), and send each again when it changes.
 //
-// What is done here with that, as macOS does it:
+// Switching (EarPort's handoff.c and tipi.c)
+//
+// AirPods keep two hosts connected at once only when both are Apple
+// devices. A second profile publishes a Device ID record with Apple's
+// vendor id (0x004C) next to BlueZ's own, which the AirPods read when they
+// connect: no change to /etc/bluetooth/main.conf. Then, as a Mac does:
+//
+//   - on connection this computer tells them its Smart Routing state;
+//   - they report the hosts they are connected to (the "TiPi" table) and
+//     which one they play from (the audio source). With another host in
+//     the table, this computer lists both, the one playing first, so that
+//     they keep both;
+//   - a player starting here claims them (control 0x06, "owns
+//     connection"), and the sound to them is started again so that it
+//     comes from here;
+//   - another device taking them pauses the players here after 3 s, and a
+//     notification offers to move them back. Let go again within 20 s (a
+//     notification read aloud on the iPhone, a call), the players play
+//     again;
+//   - dropped while the pods switched which one is primary, they are
+//     connected again; alone after connecting, they are connected once more
+//     so that the other device can join.
+//
+// The case (EarPort's ble_proximity.c)
+//
+// AirPods broadcast a BLE advertisement (Apple manufacturer data, type
+// 0x07) with their model, whether the lid is open, the pods in the ears,
+// what they do with their current host, and their battery encrypted. While
+// no AirPods are connected, an LE discovery runs. The advertisement's
+// random address is checked with the AirPods' IRK and its battery decrypted
+// with their ENC key, both of which they give over the control channel
+// (opcode 0x30) and which are kept in the state folder. Open nearby and
+// connected to no other device, the AirPods are connected at once; in use
+// by another device, the card that shows them offers to connect.
+//
+// What else is done, as macOS does it:
 //
 //   - A bud taken out of an ear, or AirPods Max taken off, pauses the media
 //     players that were playing. Put back, those players play again.
 //   - Put in, the AirPods become the output device.
-//   - With Conversation Awareness the AirPods report when their wearer
-//     starts and stops speaking. The output volume goes down meanwhile.
+//   - With Conversation Awareness the output volume goes down while the
+//     wearer speaks.
 //   - A part whose battery reaches 20% and 10% gives a notification.
 //
-// The card that shows all of it is AirPodsCard in lib/sidebar.js.
+// The AirPods are shown in the output list and in a card next to the
+// sidebar (lib/sidebar.js).
 
 import Gio from 'gi://Gio';
 import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
+import {aesDecrypt, aesEncrypt} from './aes.js';
+import {DEFAULTS} from './config.js';
+
 export const AAP_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a';
+const PNP_UUID = '00001200-0000-1000-8000-00805f9b34fb';
 const PROFILE_PATH = '/io/github/aicheye/kelpshell/AirPods';
+const IDENTITY_PATH = '/io/github/aicheye/kelpshell/AppleIdentity';
 
 const PROFILE_XML = `<node>
   <interface name="org.bluez.Profile1">
@@ -58,6 +102,18 @@ const PROFILE_XML = `<node>
   </interface>
 </node>`;
 
+// The Device ID record of an Apple device: vendor 0x004C (Bluetooth SIG
+// assigned), product and version 0.
+const IDENTITY_RECORD = '<?xml version="1.0" encoding="UTF-8" ?><record>' +
+    '<attribute id="0x0001"><sequence><uuid value="0x1200"/></sequence></attribute>' +
+    '<attribute id="0x0200"><uint16 value="0x0103"/></attribute>' +
+    '<attribute id="0x0201"><uint16 value="0x004c"/></attribute>' +
+    '<attribute id="0x0202"><uint16 value="0x0000"/></attribute>' +
+    '<attribute id="0x0203"><uint16 value="0x0000"/></attribute>' +
+    '<attribute id="0x0204"><boolean value="true"/></attribute>' +
+    '<attribute id="0x0205"><uint16 value="0x0001"/></attribute>' +
+    '</record>';
+
 // Every message but the handshake starts with these four bytes, then the
 // opcode and a 0.
 const HEADER = [0x04, 0x00, 0x04, 0x00];
@@ -66,12 +122,19 @@ const HANDSHAKE = [0x00, 0x00, 0x04, 0x00, 0x01, 0x00, 0x02, 0x00,
 // Turns on Conversation Awareness while audio plays and the Adaptive mode.
 const FEATURES = [...HEADER, 0x4d, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 const NOTIFICATIONS = [...HEADER, 0x0f, 0x00, 0xff, 0xff, 0xff, 0xff];
+// The IRK and the ENC key.
+const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
 
 const OP_BATTERY = 0x04;
 const OP_EAR = 0x06;
 const OP_CONTROL = 0x09;
+const OP_AUDIO_SOURCE = 0x0e;
+const OP_PRIORITY_LIST = 0x14;
 const OP_RENAME = 0x1a;
 const OP_INFORMATION = 0x1d;
+const OP_HOSTS = 0x2e;
+const OP_KEYS = 0x31;
+const OP_SMART_ROUTING = 0x44;
 const OP_SPEAKING = 0x4b;
 
 /** The listening modes, as the AirPods number them. */
@@ -86,6 +149,7 @@ export const HOLD_BIT = {[MODE.OFF]: 0x01, [MODE.ANC]: 0x02, [MODE.TRANSPARENCY]
  * adaptiveLevel is 0 to 100. crownDirection is 1 or 2.
  */
 export const CONTROL = {
+    ownsConnection: 0x06,
     earDetection: 0x0a,
     mode: 0x0d,
     pressSpeed: 0x17,
@@ -108,13 +172,14 @@ const IN_EAR = 0x00;
 // Battery parts, as the AirPods number them.
 const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
 
-// Product ids are the p of the device's Modalias (bluetooth:v004CpXXXX).
-// The model numbers are those of support.apple.com/109525; the AirPods
-// report theirs in the information message.
+// Product ids are the p of the device's Modalias (bluetooth:v004CpXXXX);
+// the BLE advertisement has the two bytes the other way. The model numbers
+// are those of support.apple.com/109525; the AirPods report theirs in the
+// information message.
 //
 // kind: 'buds' have a left, a right and a case battery; 'max' have one.
-// picture: the file in PICTURE_DIR, see install.sh; for AirPods Max with
-// the colour after it.
+// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh; for
+// AirPods Max with the colour after it.
 const MODELS = [
     {
         name: 'AirPods Pro 3', products: [0x2027], numbers: ['A3063', 'A3064', 'A3065'],
@@ -133,7 +198,6 @@ const MODELS = [
         name: 'AirPods Max', products: [0x201f], numbers: ['A3184'],
         kind: 'max', picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange'],
     },
-    // 0x2D20 in the BLE advertisement, which has the bytes the other way.
     {
         name: 'AirPods Max 2', products: [0x202d], numbers: ['A3454'],
         kind: 'max', picture: 'airpods-max-2024', colors: ['midnight', 'starlight', 'blue', 'purple', 'orange'],
@@ -141,6 +205,7 @@ const MODELS = [
 ];
 
 export const PICTURE_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'airpods']);
+const KEYS_FILE = GLib.build_filenamev([GLib.get_user_state_dir(), 'kelpshell', 'airpods-keys.json']);
 
 // A part at or under these, not charging, gives a notification.
 const LOW_BATTERY = [20, 10];
@@ -149,8 +214,458 @@ const LOW_BATTERY = [20, 10];
 // BlueZ can still be busy with the audio profiles at the first.
 const CONNECT_TRIES = 3;
 
+// The keys are asked for this long after the channel opened, as EarPort
+// does: the AirPods answer the first messages first.
+const KEYS_DELAY_MS = 2000;
+
+// Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
+const HANDOFF_KEEP_MS = 3000;
+const HANDOFF_PLAY_DELAY_MS = 500;
+const HANDOFF_SETTLE_MS = 1500;
+const HANDOFF_RESUME_WINDOW_MS = 20000;
+const HANDOFF_CHECK_MS = 2500;
+const TIPI_RECONNECT_FIRST_MS = 2000;
+const TIPI_RECONNECT_NEXT_MS = 5000;
+const TIPI_RECONNECT_TRIES = 3;
+const TIPI_SWAP_WINDOW_MS = 10000;
+const TIPI_AGAIN_MS = 10000;
+const TIPI_LIST_REPEAT_MS = 2000;
+const TIPI_LISTS_MAX = 8;
+const TIPI_ALONE_CHECK_MS = 3000;
+// Disconnected for this long before connecting again, to read this
+// computer's identity again.
+const RELINK_PAUSE_MS = 1500;
+
+// In the hosts table.
+const HOST_CONNECTED = 0x02;   // status
+const HOST_LISTED = 0x01;      // flags: kept with the other one
+const HOST_PLAYS = 0x02;       // flags: the one they play from
+
+// The BLE advertisement.
+const ADVERT_TYPE = 0x07;
+const ADVERT_IN_EAR = 0x02 | 0x08;
+const ADVERT_BOTH_IN_CASE = 0x04;
+const ADVERT_PRIMARY_LEFT = 0x20;
+const ADVERT_LID_OPEN = 0x08;
+// What the AirPods do with their current host (byte 10).
+const HOST_STATE_NONE = 0x00;
+const HOST_STATE_IDLE = 0x04;
+// Advertisements weaker than this are not of AirPods near this computer.
+const ADVERT_RSSI = -80;
+// Without their IRK, AirPods of the same model this close are taken for
+// the user's.
+const ADVERT_RSSI_UNKEYED = -60;
+// An advertisement older than this says nothing about the AirPods now.
+const ADVERT_FRESH_MS = 10000;
+// A connection from an advertisement at most this often.
+const ADVERT_CONNECT_MS = 15000;
+
+// Starts the sound to the AirPods again, so that it comes from this
+// computer (EarPort's audio_route.c). $1: the address as in PipeWire's sink
+// names, $2: "streams" (what plays to them), "output" (the sink) or "any"
+// (the streams, or the sink when none plays). The streams go to a muted
+// sink for a moment, so nothing plays on the speakers meanwhile.
+const RESTART_SCRIPT = `sink=$(pactl list sinks short | awk -v p="bluez_output.$1." 'index($2, p) == 1 { print $1; exit }')
+[ -n "$sink" ] || exit 2
+restart_output() {
+  pactl suspend-sink "$sink" 1 && sleep 0.5 && pactl suspend-sink "$sink" 0 || exit 4
+  exit 0
+}
+[ "$2" = output ] && restart_output
+inputs=$(pactl list sink-inputs | awk -v s="$sink" '/^Sink Input #/ { id = substr($3, 2) } /^\\tSink: / { on = ($2 == s) } /^\\tCorked: no/ { if (on) print id }')
+if [ -z "$inputs" ]; then
+  [ "$2" = any ] && restart_output
+  exit 3
+fi
+module=$(pactl load-module module-null-sink sink_name=kelpshell_handoff sink_properties=device.description=Kelpshell) || exit 4
+sleep 0.3
+for i in $inputs; do pactl move-sink-input "$i" kelpshell_handoff; done
+sleep 0.3
+for i in $inputs; do pactl move-sink-input "$i" "$sink"; done
+sleep 0.5
+pactl unload-module "$module"
+`;
+
 function bytesOf(list) {
     return new GLib.Bytes(Uint8Array.from(list));
+}
+
+function hex(bytes) {
+    return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function unhex(text) {
+    return Uint8Array.from((text ?? '').match(/../g) ?? [], x => parseInt(x, 16));
+}
+
+/** "AA:BB:CC:DD:EE:FF" of six bytes in the order given. */
+function addressOf(bytes) {
+    return [...bytes].map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(':');
+}
+
+/**
+ * Whether a resolvable private address belongs to the device with this IRK
+ * (16 bytes, least significant first as the AirPods send it). Bluetooth
+ * Core Vol 3 Part H 2.2.2: hash = AES-128(IRK, 0^104 || prand) mod 2^24,
+ * most significant byte first.
+ */
+function addressMatches(irk, address) {
+    const b = address.split(':').map(x => parseInt(x, 16));
+    if (b.length !== 6 || (b[0] & 0xc0) !== 0x40)
+        return false;
+    const key = Uint8Array.from(irk).reverse();
+    const block = new Uint8Array(16);
+    block.set(b.slice(0, 3), 13);
+    const out = aesEncrypt(key, block);
+    return out[13] === b[3] && out[14] === b[4] && out[15] === b[5];
+}
+
+/** {level, charging} of a decrypted battery byte, or null. */
+function advertLevel(byte) {
+    const level = byte & 0x7f;
+    return level > 100 ? null : {level, charging: (byte & 0x80) !== 0};
+}
+
+/**
+ * The AirPods advertisement in Apple's manufacturer data, or null:
+ * [07] [length] [01 paired] [model:2] [status] [batteries:2] [lid] [colour]
+ * [host state] ... [encrypted:16].
+ */
+function parseAdvert(data) {
+    for (let i = 0; i + 2 <= data.length; i += 2 + data[i + 1]) {
+        const entry = data.slice(i, i + 2 + data[i + 1]);
+        if (entry[0] !== ADVERT_TYPE || entry.length < 11 || entry[2] !== 0x01)
+            continue;
+        const status = entry[5];
+        return {
+            entry,
+            model: (entry[3] << 8) | entry[4],
+            inEar: (status & ADVERT_IN_EAR) !== 0,
+            bothInCase: (status & ADVERT_BOTH_IN_CASE) !== 0,
+            primaryLeft: (status & ADVERT_PRIMARY_LEFT) !== 0,
+            lidOpen: (entry[8] & ADVERT_LID_OPEN) !== 0,
+            color: entry[9],
+            hostState: entry[10],
+        };
+    }
+    return null;
+}
+
+/**
+ * Pause and play again around another device having the AirPods
+ * (EarPort's handoff.c). callbacks: pause(), resume(), restart(how), and
+ * kept(), called when another device has kept them.
+ */
+class Handoff {
+    constructor(callbacks) {
+        this._cb = callbacks;
+        this._ids = {};
+        this.taken = false;     // another device had them since this one
+        this.here = false;      // they play from this computer
+        this._source = null;
+        this._takenAt = 0;
+        this._call = false;
+        this._paused = false;
+        this._triedAgain = false;
+        this._how = 'streams';
+    }
+
+    _cancel(name) {
+        if (this._ids[name])
+            GLib.source_remove(this._ids[name]);
+        this._ids[name] = 0;
+    }
+
+    _after(name, ms, fn) {
+        this._cancel(name);
+        this._ids[name] = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._ids[name] = 0;
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    destroy() {
+        for (const name of Object.keys(this._ids))
+            this._cancel(name);
+    }
+
+    _restartIn(ms, how = 'streams') {
+        this._cancel('check');
+        this._how = how;
+        this._after('restart', ms, () => {
+            this._triedAgain = false;
+            this._cb.restart(this._how);
+            this._after('check', HANDOFF_CHECK_MS, () => this._check());
+        });
+    }
+
+    _check() {
+        if (this.here || this._triedAgain)
+            return;
+        // The AirPods did not come back: once more, with the sink.
+        this._triedAgain = true;
+        this._cb.restart('output');
+        this._after('check', HANDOFF_CHECK_MS, () => this._check());
+    }
+
+    /** source: 'computer', 'other', 'none', or null once the channel closed. */
+    sourceChanged(source, call) {
+        // A ringing iPhone may start as media: a call until they are let go.
+        if (call && source === 'other' && !this._call)
+            this._call = true;
+        if (source === this._source)
+            return;
+        const wasHere = this._source === 'computer';
+        this._source = source;
+        this.here = source === 'computer';
+
+        if (source === 'other') {
+            this._cancel('restart');
+            this._cancel('resume');
+            this._cancel('check');
+            this.taken = true;
+            if (this._paused) {
+                this._call ||= call;
+            } else {
+                this._takenAt = GLib.get_monotonic_time();
+                this._call = call;
+            }
+            if (!this._ids.keep) {
+                this._after('keep', HANDOFF_KEEP_MS, () => {
+                    if (this._paused)
+                        return;
+                    this._paused = true;
+                    this._cb.pause();
+                    this._cb.kept(wasHere);
+                });
+            }
+        } else if (source === 'none') {
+            if (this._ids.keep) {
+                // Only for a moment: what was playing here plays again.
+                this._cancel('keep');
+                this._restartIn(HANDOFF_SETTLE_MS);
+            } else if (this._paused && (this._call ||
+                GLib.get_monotonic_time() - this._takenAt < HANDOFF_RESUME_WINDOW_MS * 1000)) {
+                // Borrowed, unless the other device takes them again at once.
+                this._after('resume', HANDOFF_SETTLE_MS, () => {
+                    this._paused = false;
+                    this._cb.resume();
+                    this._restartIn(HANDOFF_PLAY_DELAY_MS);
+                });
+            }
+        } else {
+            // Back here, or the channel closed.
+            for (const name of Object.keys(this._ids))
+                this._cancel(name);
+            this.taken = false;
+            this._call = false;
+            this._paused = false;
+        }
+    }
+
+    /** The user wants them here: what was paused plays, the sound comes back. */
+    useHere() {
+        this._cancel('resume');
+        if (this._paused) {
+            this._paused = false;
+            this._cb.resume();
+        }
+        this._restartIn(HANDOFF_PLAY_DELAY_MS, 'any');
+    }
+
+    playbackStarted() {
+        if (this.taken)
+            this._restartIn(HANDOFF_PLAY_DELAY_MS);
+    }
+}
+
+/**
+ * Keeping the AirPods shared with another Apple device (EarPort's tipi.c).
+ * callbacks: send(list), reconnect(), relink().
+ */
+class Tipi {
+    constructor(callbacks) {
+        this._cb = callbacks;
+        this._reconnectId = 0;
+        this._aloneId = 0;
+        this._tries = 0;
+        this._reconnecting = false;
+        this._relinked = false;
+        this._backAt = 0;
+        this._reset();
+    }
+
+    _reset() {
+        if (this._aloneId)
+            GLib.source_remove(this._aloneId);
+        this._aloneId = 0;
+        this._playingHere = false;
+        this._known = false;
+        this._myFlags = 0;
+        this._other = '';
+        this._otherConnected = false;
+        this._partner = '';
+        this._listedWith = '';
+        this._listedFirst = false;
+        this._listedAt = 0;
+        this._lists = 0;
+        this._primaryIn = false;
+        this._secondaryIn = false;
+        this._primaryOutAt = 0;
+        this._inCase = false;
+        this._aloneWaiting = false;
+    }
+
+    _cancelReconnect() {
+        if (this._reconnectId)
+            GLib.source_remove(this._reconnectId);
+        this._reconnectId = 0;
+        this._tries = 0;
+        this._reconnecting = false;
+    }
+
+    destroy() {
+        this._cancelReconnect();
+        this._reset();
+    }
+
+    /** The other host the AirPods are connected to, or ''. */
+    get other() {
+        return this._other;
+    }
+
+    _aloneCheck() {
+        this._aloneId = 0;
+        if (this._partner || this._relinked || this._playingHere)
+            return;
+        // Still in the case: once a pod is worn, not to cut them for nothing.
+        if (this._inCase && !this._primaryIn && !this._secondaryIn) {
+            this._aloneWaiting = true;
+            return;
+        }
+        this._relinked = true;
+        this._cb.relink();
+    }
+
+    _startAloneCheck() {
+        this._aloneId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TIPI_ALONE_CHECK_MS, () => {
+            this._aloneCheck();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    linkOpened() {
+        this._backAt = this._reconnecting ? GLib.get_monotonic_time() : 0;
+        this._cancelReconnect();
+        this._reset();
+        this._startAloneCheck();
+    }
+
+    /** hosts: [{address, status, flags}]; me: this computer's address. */
+    hostsChanged(hosts, me) {
+        this._known = false;
+        this._other = '';
+        this._otherConnected = false;
+        for (const host of hosts) {
+            if (me && host.address === me) {
+                this._known = true;
+                this._myFlags = host.flags;
+            } else if (host.status !== 0 && !this._otherConnected) {
+                this._other = host.address;
+                this._otherConnected = host.status === HOST_CONNECTED;
+            }
+        }
+        if (this._otherConnected) {
+            this._partner = this._other;
+            this._relinked = false;
+        }
+        if (this._known && this._partner)
+            this._updateList(me);
+    }
+
+    // Both listed, the one playing first. Again when that changes, and when
+    // the AirPods forgot it.
+    _updateList(me) {
+        const mineFirst = (this._myFlags & HOST_PLAYS) !== 0;
+        const same = this._listedWith === this._partner && this._listedFirst === mineFirst;
+        if (same && (this._myFlags & HOST_LISTED))
+            return;
+        const now = GLib.get_monotonic_time();
+        if ((same && now - this._listedAt < TIPI_LIST_REPEAT_MS * 1000) || this._lists >= TIPI_LISTS_MAX)
+            return;
+        const addresses = mineFirst ? [me, this._partner] : [this._partner, me];
+        const list = [...HEADER, OP_PRIORITY_LIST, 0x00, addresses.length];
+        for (const address of addresses)
+            list.push(...address.split(':').map(x => parseInt(x, 16)).reverse());
+        this._cb.send(list);
+        this._listedWith = this._partner;
+        this._listedFirst = mineFirst;
+        this._listedAt = now;
+        this._lists++;
+    }
+
+    earsChanged(primaryIn, secondaryIn, inCase) {
+        this._inCase = inCase;
+        if (this._aloneWaiting && (primaryIn || secondaryIn) && !this._aloneId) {
+            this._aloneWaiting = false;
+            this._startAloneCheck();
+        }
+        if (this._primaryIn && !primaryIn)
+            this._primaryOutAt = GLib.get_monotonic_time();
+        else if (primaryIn)
+            this._primaryOutAt = 0;
+        this._primaryIn = primaryIn;
+        this._secondaryIn = secondaryIn;
+    }
+
+    /** A player started here: tell the AirPods this computer plays. */
+    playbackStarted() {
+        if (!this._known || !this._other || (this._myFlags & HOST_PLAYS))
+            return;
+        this._cb.send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
+    }
+
+    sourceChanged(source) {
+        this._playingHere = source === 'computer';
+    }
+
+    /** left: the AirPods closed the channel, not this computer. */
+    linkClosed(left) {
+        const now = GLib.get_monotonic_time();
+        const swapping = this._secondaryIn && this._primaryOutAt > 0 &&
+            now - this._primaryOutAt < TIPI_SWAP_WINDOW_MS * 1000;
+        const again = this._backAt > 0 && now - this._backAt < TIPI_AGAIN_MS * 1000;
+        const dropped = left && this._known && this._other && !(this._myFlags & HOST_PLAYS) &&
+            swapping && !again;
+        if (left)
+            this._relinked = !this._inCase;
+        this._reset();
+        if (!dropped || this._reconnectId)
+            return;
+        // Left for the other device as the pods switched: back, as an iPhone does.
+        this._tries = 0;
+        this._reconnecting = true;
+        const attempt = () => {
+            this._tries++;
+            this._cb.reconnect();
+            const last = this._tries >= TIPI_RECONNECT_TRIES;
+            this._reconnectId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+                last ? TIPI_AGAIN_MS : TIPI_RECONNECT_NEXT_MS, () => {
+                    this._reconnectId = 0;
+                    if (last)
+                        this._reconnecting = false;
+                    else
+                        attempt();
+                    return GLib.SOURCE_REMOVE;
+                });
+        };
+        this._reconnectId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TIPI_RECONNECT_FIRST_MS, () => {
+            this._reconnectId = 0;
+            attempt();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
 }
 
 /** One pair of AirPods that BlueZ knows. */
@@ -165,11 +680,27 @@ class Pods {
         this._queue = [];
         this._tries = 0;
         this._tryId = 0;
+        this._keysId = 0;
+        this._connectedAt = 0;
+        /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
+        this.advert = null;
         this._reset();
         const modalias = this._get('Modalias') ?? '';
         const match = /p([0-9a-f]{4})/i.exec(modalias);
         this.product = match ? parseInt(match[1], 16) : 0;
         this.model = MODELS.find(m => m.products.includes(this.product)) ?? null;
+
+        this._handoff = new Handoff({
+            pause: () => manager.pauseFor('handoff'),
+            resume: () => manager.resumeFor('handoff'),
+            restart: how => manager.restartAudio(this, how),
+            kept: wasHere => manager.moved(this, wasHere),
+        });
+        this._tipi = new Tipi({
+            send: list => this._send(list),
+            reconnect: () => this.connect(),
+            relink: () => this.relink(),
+        });
     }
 
     _reset() {
@@ -184,6 +715,8 @@ class Pods {
         this.speaking = false;
         /** Every part has reported its battery since the channel opened. */
         this.ready = false;
+        /** Where the AirPods play from: 'computer', 'other', 'none', or null. */
+        this.source = null;
     }
 
     _get(name) {
@@ -232,6 +765,11 @@ class Pods {
         return this.ears.filter(e => e === IN_EAR).length;
     }
 
+    /** The product id as the BLE advertisement has it. */
+    get advertModel() {
+        return ((this.product & 0xff) << 8) | (this.product >> 8);
+    }
+
     /** The file of the picture, which may not exist. */
     get picture() {
         const model = this.model;
@@ -239,7 +777,7 @@ class Pods {
             return null;
         let name = model.picture;
         if (model.colors) {
-            const wanted = this._manager.config.values.airpods.maxColor;
+            const wanted = this._manager.values.maxColor;
             name += `-${model.colors.includes(wanted) ? wanted : model.colors[0]}`;
         }
         return Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, `${name}.png`]));
@@ -249,10 +787,48 @@ class Pods {
         return this.model?.name ?? (this.kind === 'max' ? 'AirPods Max' : 'AirPods');
     }
 
+    /** The name of the other device the AirPods are with, or null. */
+    get otherDevice() {
+        const other = this._tipi.other;
+        return other ? this._manager.deviceName(other) : null;
+    }
+
+    /** Connect the audio, and with it the control channel. */
+    connect() {
+        this._connectedAt = GLib.get_monotonic_time();
+        this._proxy.call('Connect', null, Gio.DBusCallFlags.NONE, 30000, null, (proxy, result) => {
+            try {
+                proxy.call_finish(result);
+            } catch (e) {
+                if (!/AlreadyConnected|InProgress/.test(e.message))
+                    console.warn(`kelpshell: connecting ${this.name}: ${e.message}`);
+                this._manager.connectFailed(this);
+            }
+        });
+    }
+
+    /** ms since connect() was last called. */
+    get sinceConnect() {
+        return this._connectedAt ? (GLib.get_monotonic_time() - this._connectedAt) / 1000 : Infinity;
+    }
+
+    /** Disconnect and connect again, so the AirPods read this computer's identity. */
+    relink() {
+        this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
+            try {
+                proxy.call_finish(result);
+            } catch {}
+            GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELINK_PAUSE_MS, () => {
+                this.connect();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
     /** The audio connected or went: open the control channel, or forget it. */
     syncConnected() {
         if (!this.connected) {
-            this.close();
+            this.close(true);
             return;
         }
         if (this.open || this._tryId || !this._get('ServicesResolved'))
@@ -268,10 +844,10 @@ class Pods {
                 try {
                     proxy.call_finish(result);
                 } catch (e) {
+                    const already = /AlreadyConnected/.test(e.message);
                     // The channel can be open already: NewConnection came.
-                    if (this.open || !this.connected || ++this._tries >= CONNECT_TRIES ||
-                        /AlreadyConnected/.test(e.message)) {
-                        if (!this.open && !/AlreadyConnected/.test(e.message))
+                    if (this.open || !this.connected || already || ++this._tries >= CONNECT_TRIES) {
+                        if (!this.open && !already)
                             console.warn(`kelpshell: AirPods ${this.name}: ${e.message}`);
                         return;
                     }
@@ -285,7 +861,7 @@ class Pods {
 
     /** fd: the socket of the channel, which this now owns. */
     attach(fd) {
-        this.close();
+        this.close(false);
         this._cancellable = new Gio.Cancellable();
         this._input = new GioUnix.InputStream({fd, close_fd: true});
         this._output = new GioUnix.OutputStream({fd, close_fd: false});
@@ -294,13 +870,26 @@ class Pods {
         this._send(FEATURES);
         this._send(NOTIFICATIONS);
         this._read();
+        if (this._manager.switching)
+            this._tipi.linkOpened();
+        if (!this._manager.keysOf(this)) {
+            this._keysId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEYS_DELAY_MS, () => {
+                this._keysId = 0;
+                this._send(KEYS_REQUEST);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         this._manager.changed(this);
     }
 
-    close() {
+    /** left: the AirPods went, not this computer. */
+    close(left) {
         if (this._tryId)
             GLib.source_remove(this._tryId);
         this._tryId = 0;
+        if (this._keysId)
+            GLib.source_remove(this._keysId);
+        this._keysId = 0;
         if (!this._input)
             return;
         this._cancellable.cancel();
@@ -309,6 +898,8 @@ class Pods {
         this._input = this._output = this._cancellable = null;
         this._queue = [];
         this._writing = false;
+        this._handoff.sourceChanged(null, false);
+        this._tipi.linkClosed(left && this._manager.switching);
         this._reset();
         this._manager.changed(this);
     }
@@ -321,14 +912,12 @@ class Pods {
             try {
                 bytes = input.read_bytes_finish(result);
             } catch (e) {
-                if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
-                    console.warn(`kelpshell: AirPods ${this.name}: ${e.message}`);
-                    this.close();
-                }
+                if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    this.close(true);
                 return;
             }
             if (bytes.get_size() === 0) {
-                this.close();
+                this.close(true);
                 return;
             }
             try {
@@ -378,6 +967,7 @@ class Pods {
             if (b.length >= 8) {
                 const before = this.inEar;
                 this.ears = [b[6], b[7]];
+                this._tipi.earsChanged(b[6] === IN_EAR, b[7] === IN_EAR, b[6] === 0x02 || b[7] === 0x02);
                 this._manager.earsChanged(this, before);
             }
             break;
@@ -402,7 +992,18 @@ class Pods {
             break;
         case OP_INFORMATION:
             this._receiveInformation(b);
+            // The AirPods answered: tell them about this computer, as a Mac.
+            this._sendSmartRouting();
             break;
+        case OP_AUDIO_SOURCE:
+            this._receiveSource(b);
+            break;
+        case OP_HOSTS:
+            this._receiveHosts(b);
+            break;
+        case OP_KEYS:
+            this._receiveKeys(b);
+            return;
         default:
             return;
         }
@@ -449,6 +1050,82 @@ class Pods {
             this.model = model;
     }
 
+    _sendSmartRouting() {
+        if (!this._manager.switching)
+            return;
+        const t = Math.floor(GLib.get_real_time() / 1000000);
+        this._send([...HEADER, OP_SMART_ROUTING, 0x00, 0x04, 0x00, 0x02, 0x00, 0x03, 0x07]);
+        this._send([...HEADER, OP_SMART_ROUTING, 0x00, 0x0e, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00,
+            t & 0xff, (t >> 8) & 0xff, (t >> 16) & 0xff, (t >>> 24) & 0xff, 0x00, 0x00, 0x00, 0x00]);
+    }
+
+    /** 04 00 04 00 0E 00 [address, least significant byte first] [type]. */
+    _receiveSource(b) {
+        if (b.length < 13 || b[12] > 0x02)
+            return;
+        const type = b[12];
+        let source = 'none';
+        if (type !== 0x00) {
+            const address = addressOf(b.slice(6, 12).reverse());
+            source = address === this._manager.adapterAddress ? 'computer' : 'other';
+        }
+        this.source = source;
+        if (!this._manager.switching)
+            return;
+        this._handoff.sourceChanged(source, type === 0x01);
+        this._tipi.sourceChanged(source);
+    }
+
+    /** 04 00 04 00 2E 00 01 [state] [count] ([address] [status] [flags])... */
+    _receiveHosts(b) {
+        if (b.length < 9)
+            return;
+        const hosts = [];
+        for (let i = 0; i < b[8] && 9 + i * 8 + 8 <= b.length; i++) {
+            const at = 9 + i * 8;
+            hosts.push({address: addressOf(b.slice(at, at + 6)), status: b[at + 6], flags: b[at + 7]});
+        }
+        if (this._manager.switching)
+            this._tipi.hostsChanged(hosts, this._manager.adapterAddress);
+    }
+
+    /** 04 00 04 00 31 00 [count], then per key: [type] 00 [length] 00 [key]. */
+    _receiveKeys(b) {
+        const keys = {};
+        let at = 7;
+        for (let i = 0; i < (b[6] ?? 0) && at + 4 <= b.length; i++) {
+            const type = b[at];
+            const length = b[at + 2];
+            at += 4;
+            if (at + length > b.length)
+                break;
+            if (length === 16 && type === 0x01)
+                keys.irk = hex(b.slice(at, at + 16));
+            else if (length === 16 && type === 0x04)
+                keys.enc = hex(b.slice(at, at + 16));
+            at += length;
+        }
+        if (keys.irk && keys.enc)
+            this._manager.saveKeys(this, keys);
+    }
+
+    playbackStarted() {
+        if (!this.open || !this._manager.switching)
+            return;
+        this._tipi.playbackStarted();
+        this._handoff.playbackStarted();
+    }
+
+    /** Have them play from this computer, as "Move Back" on macOS. */
+    claim() {
+        if (!this.open) {
+            this.connect();
+            return;
+        }
+        this._send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
+        this._handoff.useHere();
+    }
+
     /** id: one of CONTROL. */
     setControl(id, value) {
         this._send([...HEADER, OP_CONTROL, 0x00, id, value, 0x00, 0x00, 0x00]);
@@ -472,48 +1149,111 @@ class Pods {
         ]), Gio.DBusCallFlags.NONE, -1, null, null);
     }
 
+    /**
+     * An advertisement of these AirPods. Returns what changed: 'opened'
+     * when the lid opened, 'closed' when it closed, or null.
+     */
+    advertised(advert, keys) {
+        let battery = null;
+        if (keys?.enc) {
+            const plain = aesDecrypt(unhex(keys.enc), advert.entry.slice(-16));
+            // [?] [primary pod] [other pod] [case]
+            const [primary, other] = [advertLevel(plain[1]), advertLevel(plain[2])];
+            battery = {
+                left: advert.primaryLeft ? primary : other,
+                right: advert.primaryLeft ? other : primary,
+                case: advertLevel(plain[3]),
+                headset: null,
+            };
+            if (this.kind === 'max')
+                battery = {left: null, right: null, case: null, headset: primary};
+        }
+        const before = this.advert;
+        const now = GLib.get_monotonic_time();
+        const fresh = before && now - before.at < ADVERT_FRESH_MS * 1000;
+        this.advert = {...advert, battery, at: now};
+        if (advert.lidOpen && !(fresh && before.lidOpen))
+            return 'opened';
+        if (!advert.lidOpen && fresh && before.lidOpen)
+            return 'closed';
+        return null;
+    }
+
+    /** The last advertisement, if it is recent. */
+    get freshAdvert() {
+        const a = this.advert;
+        return a && GLib.get_monotonic_time() - a.at < ADVERT_FRESH_MS * 1000 ? a : null;
+    }
+
     destroy() {
-        this.close();
+        this.close(false);
+        this._handoff.destroy();
+        this._tipi.destroy();
         this._proxy.disconnectObject(this);
     }
 }
 
 export class AirPods {
-    constructor(config) {
-        this.config = config;
-        this._listeners = [];
-        this._arrivals = [];
+    /** values(): the airpods part of the configuration, or null. */
+    constructor(values) {
+        this._values = values;
+        this._handlers = new Map();
+        this._nextHandler = 1;
         /** object path -> Pods */
         this._pods = new Map();
-        // The players this paused, by bus name.
-        this._paused = new Set();
+        // The players this paused, by reason ('ears', 'handoff'), by bus name.
+        this._paused = {ears: new Set(), handoff: new Set()};
         // The volume before a conversation lowered it, and the one it was
-        // lowered to: {before, lowered}.
+        // lowered to: {sink, before, lowered}.
         this._ducked = null;
+        this._keys = {};
+        this.adapterAddress = '';
+        this._adapterPath = null;
+        this._scanning = false;
+        this._restarting = false;
+    }
+
+    get values() {
+        return this._values() ?? DEFAULTS.airpods;
+    }
+
+    get switching() {
+        return !!this.values.switching;
     }
 
     enable() {
         this._cancellable = new Gio.Cancellable();
+        this._loadKeys();
         this._profile = Gio.DBusExportedObject.wrapJSObject(PROFILE_XML, this);
         this._profile.export(Gio.DBus.system, PROFILE_PATH);
-        Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.ProfileManager1',
-            'RegisterProfile', new GLib.Variant('(osa{sv})', [PROFILE_PATH, AAP_UUID, {
-                Name: new GLib.Variant('s', 'AirPods'),
-                Role: new GLib.Variant('s', 'client'),
-                RequireAuthentication: new GLib.Variant('b', true),
-                RequireAuthorization: new GLib.Variant('b', false),
-                AutoConnect: new GLib.Variant('b', true),
-            }]), null, Gio.DBusCallFlags.NONE, -1, this._cancellable, (bus, result) => {
-                try {
-                    bus.call_finish(result);
-                    this._registered = true;
-                } catch (e) {
-                    console.warn(`kelpshell: AirPods profile: ${e.message}`);
-                }
-                // Devices connected before the profile was registered.
-                for (const pods of this._pods.values())
-                    pods.syncConnected();
-            });
+        this._register(PROFILE_PATH, AAP_UUID, {
+            Name: new GLib.Variant('s', 'AirPods'),
+            Role: new GLib.Variant('s', 'client'),
+            RequireAuthentication: new GLib.Variant('b', true),
+            RequireAuthorization: new GLib.Variant('b', false),
+            AutoConnect: new GLib.Variant('b', true),
+        }, () => {
+            this._registered = true;
+            // Devices connected before the profile was registered.
+            for (const pods of this._pods.values())
+                pods.syncConnected();
+        });
+
+        // The record carries no service: nothing connects to it, and a
+        // socket BlueZ would hand over is closed.
+        this._identity = Gio.DBusExportedObject.wrapJSObject(PROFILE_XML, {
+            Release() {},
+            NewConnectionAsync(_params, invocation) {
+                for (const fd of invocation.get_message().get_unix_fd_list()?.steal_fds() ?? [])
+                    GLib.close(fd);
+                invocation.return_value(null);
+            },
+            RequestDisconnectionAsync(_params, invocation) {
+                invocation.return_value(null);
+            },
+        });
+        this._identity.export(Gio.DBus.system, IDENTITY_PATH);
+        this._syncIdentity();
 
         Gio.DBusObjectManagerClient.new_for_bus(Gio.BusType.SYSTEM,
             Gio.DBusObjectManagerClientFlags.NONE, 'org.bluez', '/', null, this._cancellable,
@@ -527,10 +1267,24 @@ export class AirPods {
                 this._objects.connectObject(
                     'object-added', (_m, object) => this._add(object),
                     'object-removed', (_m, object) => this._remove(object.get_object_path()),
+                    'interface-proxy-properties-changed', (_m, _o, proxy, changed) =>
+                        this._propertiesChanged(proxy, changed),
                     this);
                 for (const object of this._objects.get_objects())
                     this._add(object);
+                this._syncScan();
             });
+
+        // A player that starts playing claims the AirPods, as on a Mac.
+        this._playbackId = Gio.DBus.session.signal_subscribe(null,
+            'org.freedesktop.DBus.Properties', 'PropertiesChanged', '/org/mpris/MediaPlayer2',
+            'org.mpris.MediaPlayer2.Player', Gio.DBusSignalFlags.NONE,
+            (_c, _sender, _path, _iface, _signal, params) => {
+                const [, changed] = params.deepUnpack();
+                if (changed.PlaybackStatus?.deepUnpack() === 'Playing')
+                    this._playbackStarted();
+            });
+        Main.sessionMode.connectObject('updated', () => this._syncScan(), this);
     }
 
     disable() {
@@ -538,32 +1292,61 @@ export class AirPods {
             return;
         this._cancellable.cancel();
         this._cancellable = null;
+        Main.sessionMode.disconnectObject(this);
+        Gio.DBus.session.signal_unsubscribe(this._playbackId);
+        this._stopScan();
         for (const pods of this._pods.values())
             pods.destroy();
         this._pods.clear();
         this._objects?.disconnectObject(this);
         this._objects = null;
-        if (this._registered) {
+        for (const [registered, path] of [[this._registered, PROFILE_PATH], [this._identityOn, IDENTITY_PATH]]) {
+            if (!registered)
+                continue;
             Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.ProfileManager1',
-                'UnregisterProfile', new GLib.Variant('(o)', [PROFILE_PATH]), null,
+                'UnregisterProfile', new GLib.Variant('(o)', [path]), null,
                 Gio.DBusCallFlags.NONE, -1, null, null);
         }
-        this._registered = false;
+        this._registered = this._identityOn = false;
         this._profile?.unexport();
-        this._profile = null;
+        this._identity?.unexport();
+        this._profile = this._identity = null;
         this._restoreVolume();
-        this._listeners = [];
-        this._arrivals = [];
+        this._handlers.clear();
     }
 
-    /** fn() is called after any change of any AirPods. */
-    onChanged(fn) {
-        this._listeners.push(fn);
+    /** The configuration changed. */
+    sync() {
+        this._syncIdentity();
+        this._syncScan();
     }
 
-    /** fn(pods) is called when AirPods have connected and reported their battery. */
-    onArrived(fn) {
-        this._arrivals.push(fn);
+    /**
+     * fn is called for an event: 'changed' (any change of any AirPods),
+     * 'arrived' (pods: connected and their battery reported), 'opened'
+     * (pods: their case opened nearby), 'closed' (pods: it closed).
+     * Returns an id for disconnect().
+     */
+    connect(event, fn) {
+        const id = this._nextHandler++;
+        this._handlers.set(id, {event, fn});
+        return id;
+    }
+
+    disconnect(id) {
+        this._handlers.delete(id);
+    }
+
+    _emit(event, ...args) {
+        for (const handler of [...this._handlers.values()]) {
+            if (handler.event !== event)
+                continue;
+            try {
+                handler.fn(...args);
+            } catch (e) {
+                console.error('kelpshell: AirPods listener', e);
+            }
+        }
     }
 
     /** The AirPods whose control channel is open, the one connected last first. */
@@ -571,13 +1354,56 @@ export class AirPods {
         return [...this._pods.values()].filter(p => p.open).reverse();
     }
 
+    _register(path, uuid, options, done) {
+        Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.ProfileManager1',
+            'RegisterProfile', new GLib.Variant('(osa{sv})', [path, uuid, options]), null,
+            Gio.DBusCallFlags.NONE, -1, this._cancellable, (bus, result) => {
+                try {
+                    bus.call_finish(result);
+                } catch (e) {
+                    if (!/AlreadyExists/.test(e.message)) {
+                        console.warn(`kelpshell: AirPods profile: ${e.message}`);
+                        return;
+                    }
+                }
+                done();
+            });
+    }
+
+    _syncIdentity() {
+        if (!this._identity || this.switching === !!this._identityOn)
+            return;
+        this._identityOn = this.switching;
+        if (this.switching) {
+            this._register(IDENTITY_PATH, PNP_UUID, {
+                Name: new GLib.Variant('s', 'Apple identity'),
+                ServiceRecord: new GLib.Variant('s', IDENTITY_RECORD),
+                AutoConnect: new GLib.Variant('b', false),
+            }, () => {});
+        } else {
+            Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.ProfileManager1',
+                'UnregisterProfile', new GLib.Variant('(o)', [IDENTITY_PATH]), null,
+                Gio.DBusCallFlags.NONE, -1, null, null);
+        }
+    }
+
     _add(object) {
+        const adapter = object.get_interface('org.bluez.Adapter1');
+        if (adapter && !this._adapterPath) {
+            this._adapterPath = object.get_object_path();
+            this.adapterAddress = adapter.get_cached_property('Address')?.deepUnpack() ?? '';
+        }
         const proxy = object.get_interface('org.bluez.Device1');
         if (!proxy)
             return;
         const uuids = proxy.get_cached_property('UUIDs')?.deepUnpack() ?? [];
         const path = object.get_object_path();
-        if (!uuids.includes(AAP_UUID) || this._pods.has(path))
+        if (!uuids.includes(AAP_UUID)) {
+            // A device found by the LE discovery.
+            this._maybeAdvert(proxy);
+            return;
+        }
+        if (this._pods.has(path))
             return;
         const pods = new Pods(this, path, proxy);
         this._pods.set(path, pods);
@@ -590,6 +1416,7 @@ export class AirPods {
         }, pods);
         if (this._registered)
             pods.syncConnected();
+        this._syncScan();
     }
 
     _remove(path) {
@@ -599,6 +1426,24 @@ export class AirPods {
         this._pods.delete(path);
         pods.destroy();
         this.changed(pods);
+    }
+
+    _propertiesChanged(proxy, changed) {
+        if (proxy.get_interface_name() !== 'org.bluez.Device1')
+            return;
+        const names = Object.keys(changed.deepUnpack());
+        if (names.includes('ManufacturerData') || names.includes('RSSI'))
+            this._maybeAdvert(proxy);
+    }
+
+    /** The name BlueZ has for a device address, or null. */
+    deviceName(address) {
+        for (const object of this._objects?.get_objects() ?? []) {
+            const proxy = object.get_interface('org.bluez.Device1');
+            if (proxy?.get_cached_property('Address')?.deepUnpack() === address)
+                return proxy.get_cached_property('Alias')?.deepUnpack() ?? null;
+        }
+        return null;
     }
 
     // org.bluez.Profile1
@@ -625,40 +1470,165 @@ export class AirPods {
         }
         pods.attach(fd);
         invocation.return_value(null);
+        this._syncScan();
     }
 
     RequestDisconnectionAsync([path], invocation) {
-        this._pods.get(path)?.close();
+        this._pods.get(path)?.close(true);
         invocation.return_value(null);
+    }
+
+    // Keys
+
+    _loadKeys() {
+        Gio.File.new_for_path(KEYS_FILE).load_contents_async(this._cancellable, (file, result) => {
+            try {
+                const [, contents] = file.load_contents_finish(result);
+                this._keys = JSON.parse(new TextDecoder().decode(contents));
+            } catch {
+                this._keys = {};
+            }
+        });
+    }
+
+    keysOf(pods) {
+        return this._keys[pods.address] ?? null;
+    }
+
+    saveKeys(pods, keys) {
+        const known = this._keys[pods.address];
+        if (known?.irk === keys.irk && known?.enc === keys.enc)
+            return;
+        this._keys[pods.address] = keys;
+        const file = Gio.File.new_for_path(KEYS_FILE);
+        try {
+            file.get_parent().make_directory_with_parents(null);
+        } catch {}
+        // Readable by the user alone: the keys tell the AirPods' advertisements apart.
+        file.replace_contents_bytes_async(new GLib.Bytes(new TextEncoder().encode(JSON.stringify(this._keys))),
+            null, false, Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null,
+            (f, result) => {
+                try {
+                    f.replace_contents_finish(result);
+                } catch (e) {
+                    console.warn(`kelpshell: AirPods keys: ${e.message}`);
+                }
+            });
+    }
+
+    // The case
+
+    /** An LE discovery runs while AirPods are known, none is connected, and the screen is unlocked. */
+    _syncScan() {
+        const pods = [...this._pods.values()];
+        const want = !!this._cancellable && !!this.values.caseOpen && !!this._adapterPath &&
+            pods.length > 0 && !pods.some(p => p.open) && !Main.sessionMode.isLocked;
+        if (want === this._scanning)
+            return;
+        if (want)
+            this._startScan();
+        else
+            this._stopScan();
+    }
+
+    _adapterCall(method, params) {
+        Gio.DBus.system.call('org.bluez', this._adapterPath, 'org.bluez.Adapter1', method, params,
+            null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
+                try {
+                    bus.call_finish(result);
+                } catch (e) {
+                    if (!/InProgress|NotReady|Failed: No discovery started/.test(e.message))
+                        console.warn(`kelpshell: AirPods scan, ${method}: ${e.message}`);
+                }
+            });
+    }
+
+    _startScan() {
+        this._scanning = true;
+        // Every advertisement, also one that did not change: a lid that
+        // opens again is a new opening.
+        this._adapterCall('SetDiscoveryFilter', new GLib.Variant('(a{sv})', [{
+            Transport: new GLib.Variant('s', 'le'),
+            DuplicateData: new GLib.Variant('b', true),
+            RSSI: new GLib.Variant('n', ADVERT_RSSI),
+        }]));
+        this._adapterCall('StartDiscovery', null);
+    }
+
+    _stopScan() {
+        if (!this._scanning)
+            return;
+        this._scanning = false;
+        if (this._adapterPath)
+            this._adapterCall('StopDiscovery', null);
+    }
+
+    _maybeAdvert(proxy) {
+        if (!this._scanning)
+            return;
+        const data = proxy.get_cached_property('ManufacturerData')?.recursiveUnpack()?.[0x4c];
+        if (!data)
+            return;
+        const advert = parseAdvert(Uint8Array.from(data));
+        if (!advert)
+            return;
+        const address = proxy.get_cached_property('Address')?.deepUnpack() ?? '';
+        const rssi = proxy.get_cached_property('RSSI')?.deepUnpack() ?? -127;
+        for (const pods of this._pods.values()) {
+            if (pods.open)
+                continue;
+            const keys = this.keysOf(pods);
+            const mine = keys?.irk
+                ? addressMatches(unhex(keys.irk), address)
+                : advert.model === pods.advertModel && rssi >= ADVERT_RSSI_UNKEYED;
+            if (!mine)
+                continue;
+            const change = pods.advertised(advert, keys);
+            if (change)
+                this._emit(change, pods);
+            this._maybeConnect(pods, change === 'opened' ? 'lid' : 'advert');
+            return;
+        }
+    }
+
+    /**
+     * Connect AirPods that their advertisement says are free: open or worn,
+     * and with no other device. Not those another device uses, or audio
+     * would jump away from it (EarPort's autoconnect_allowed()).
+     */
+    _maybeConnect(pods, trigger) {
+        const a = pods.freshAdvert;
+        if (!a || pods.connected || pods.sinceConnect < ADVERT_CONNECT_MS)
+            return;
+        const free = a.hostState === HOST_STATE_NONE;
+        const worn = a.inEar && !a.bothInCase;
+        if (free && (trigger === 'lid' || worn))
+            pods.connect();
+        // Idle with another device: only for playback started here.
+        else if (trigger === 'playback' && a.inEar && (free || a.hostState === HOST_STATE_IDLE))
+            pods.connect();
     }
 
     // From Pods
 
     changed(_pods) {
-        for (const fn of this._listeners) {
-            try {
-                fn();
-            } catch (e) {
-                console.error('kelpshell: AirPods listener', e);
-            }
-        }
+        this._emit('changed');
+        this._syncScan();
     }
 
     arrived(pods) {
-        for (const fn of this._arrivals) {
-            try {
-                fn(pods);
-            } catch (e) {
-                console.error('kelpshell: AirPods listener', e);
-            }
-        }
+        this._emit('arrived', pods);
+    }
+
+    connectFailed(pods) {
+        this._emit('changed', pods);
     }
 
     earsChanged(pods, before) {
         const now = pods.inEar;
         if (now === null || before === null || now === before)
             return;
-        const c = this.config.values.airpods;
+        const c = this.values;
         if (now > before && c.switchOutput)
             this._makeOutput(pods);
         if (!c.earDetection)
@@ -666,9 +1636,9 @@ export class AirPods {
         // Both buds were in and one came out, or AirPods Max came off.
         const full = pods.kind === 'max' ? 1 : 2;
         if (before === full && now < full)
-            this._pausePlayers();
+            this.pauseFor('ears');
         else if (now === full)
-            this._resumePlayers();
+            this.resumeFor('ears');
     }
 
     batteryChanged(pods, part, before) {
@@ -687,6 +1657,34 @@ export class AirPods {
             this._lowerVolume();
         else
             this._restoreVolume();
+    }
+
+    /** Another device kept the AirPods. wasHere: they played from this computer before. */
+    moved(pods, wasHere) {
+        if (!wasHere || !this.values.switching)
+            return;
+        const other = pods.otherDevice ?? 'another device';
+        const source = MessageTray.getSystemSource();
+        const notification = new MessageTray.Notification({
+            source,
+            title: pods.name,
+            body: `Moved to ${other}`,
+            iconName: 'audio-headphones-symbolic',
+            isTransient: true,
+        });
+        notification.addAction('Move Back', () => pods.claim());
+        source.addNotification(notification);
+    }
+
+    _playbackStarted() {
+        const open = this.connected;
+        for (const pods of open)
+            pods.playbackStarted();
+        if (open.length > 0)
+            return;
+        // AirPods worn with another device that is idle come here, as on a Mac.
+        for (const pods of this._pods.values())
+            this._maybeConnect(pods, 'playback');
     }
 
     // Media players
@@ -710,7 +1708,9 @@ export class AirPods {
             method, null, null, Gio.DBusCallFlags.NONE, -1, null, null);
     }
 
-    _pausePlayers() {
+    /** Pause the players that play, remembered under reason. */
+    pauseFor(reason) {
+        const paused = this._paused[reason];
         this._players(names => {
             for (const name of names) {
                 Gio.DBus.session.call(name, '/org/mpris/MediaPlayer2',
@@ -725,16 +1725,17 @@ export class AirPods {
                         }
                         if (status.deepUnpack() !== 'Playing')
                             return;
-                        this._paused.add(name);
+                        paused.add(name);
                         this._playerCall(name, 'Pause');
                     });
             }
         });
     }
 
-    _resumePlayers() {
-        const paused = [...this._paused];
-        this._paused.clear();
+    /** Play again the players paused under reason. */
+    resumeFor(reason) {
+        const paused = [...this._paused[reason]];
+        this._paused[reason].clear();
         this._players(names => {
             for (const name of paused.filter(n => names.includes(n)))
                 this._playerCall(name, 'Play');
@@ -758,12 +1759,33 @@ export class AirPods {
             control.set_default_sink(sink);
     }
 
+    /** Start the sound to the AirPods again, see RESTART_SCRIPT. */
+    restartAudio(pods, how) {
+        if (this._restarting || !pods.address)
+            return;
+        let proc;
+        try {
+            const launcher = new Gio.SubprocessLauncher({
+                flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
+            });
+            // pactl's output is read: not translated.
+            launcher.setenv('LC_ALL', 'C', true);
+            proc = launcher.spawnv(['sh', '-c', RESTART_SCRIPT, 'kelpshell-airpods',
+                pods.address.replace(/:/g, '_'), how]);
+        } catch (e) {
+            console.warn(`kelpshell: AirPods audio: ${e.message}`);
+            return;
+        }
+        this._restarting = true;
+        proc.wait_async(null, () => (this._restarting = false));
+    }
+
     _lowerVolume() {
         const sink = Volume.getMixerControl().get_default_sink();
         if (!sink || this._ducked)
             return;
         const before = sink.get_volume();
-        const lowered = Math.round(before * this.config.values.airpods.conversationVolume);
+        const lowered = Math.round(before * this.values.conversationVolume);
         this._ducked = {sink, before, lowered};
         sink.set_volume(lowered);
         sink.push_volume();

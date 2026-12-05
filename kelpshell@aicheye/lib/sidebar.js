@@ -4575,10 +4575,7 @@ class OutputMenu extends SideMenu {
         // connect a popup shows their battery for a few seconds.
         this._airpods = sidebar.airpods;
         this._settings = new AirPodsMenu(sidebar);
-        this._popup = new AirPodsPopup(sidebar);
-        this._airpods?.onChanged(() => {
-            if (!this._overlay)
-                return;
+        this._airpodsId = this._airpods?.connect('changed', () => {
             const pods = this._settings.pods;
             this._settings.sync(pods?.open ? pods : null);
             // After the click that changed a mode: its button is in the rows.
@@ -4589,11 +4586,8 @@ class OutputMenu extends SideMenu {
                     return GLib.SOURCE_REMOVE;
                 });
             }
-        });
-        this._airpods?.onArrived(pods => {
-            if (this._overlay && sidebar.config.values.airpods.popup)
-                this._popup.show(pods, sidebar.quickSettingsSource);
-        });
+        }) ?? 0;
+
         // The ids of the devices. libgvc has no list of them, only a signal
         // for each one that comes and goes. Those that were there before
         // this was made are read in open(), see _known().
@@ -4617,8 +4611,9 @@ class OutputMenu extends SideMenu {
         if (this._rebuildId)
             GLib.source_remove(this._rebuildId);
         this._rebuildId = 0;
+        if (this._airpodsId)
+            this._airpods.disconnect(this._airpodsId);
         this._settings.destroy();
-        this._popup.destroy();
         super.destroy();
     }
 
@@ -4754,6 +4749,9 @@ class OutputMenu extends SideMenu {
                 const now = control.lookup_output_id(id);
                 if (now)
                     control.change_output(now);
+                // AirPods that play from another device come here, as on a Mac.
+                if (pods?.source === 'other')
+                    pods.claim();
             };
             this._list.add_child(actor);
             this._rows.push(this._row({actor, run}));
@@ -5489,6 +5487,8 @@ const AIRPODS_LOW = 20;
 const AIRPODS_PICTURE_POPUP = 96;
 // The popup is shown this long after AirPods connect, ms.
 const AIRPODS_POPUP_MS = 4000;
+// And this long after their case opened, when they do not connect.
+const AIRPODS_NEARBY_MS = 12000;
 
 function airpodsModeIcon(mode) {
     const uri = GLib.Uri.resolve_relative(import.meta.url,
@@ -5534,21 +5534,31 @@ class AirPodsLevel {
         });
         this.actor.add_child(this._bar);
         this.actor.add_child(this._text);
+        this.from = this.to = 0;
     }
 
-    /** caption: 'L', 'R' or '' before the percent; battery: {level, charging} or null. */
-    set(caption, battery) {
+    /** caption: 'L', 'R' or 'Case' before the percent; battery: {level, charging} or null. */
+    set(caption, battery, fromZero) {
         this.actor.visible = !!battery;
         if (!battery)
             return;
-        this._bar.fraction = Math.max(0, Math.min(1, battery.level / 100));
+        this.from = fromZero ? 0 : this._bar.fraction;
+        this.to = Math.max(0, Math.min(1, battery.level / 100));
         this._text.text = caption ? `${caption} ${battery.level}%` : `${battery.level}%`;
         const style = (name, on) => on
             ? this.actor.add_style_class_name(name) : this.actor.remove_style_class_name(name);
         style('charging', battery.charging);
         style('low', !battery.charging && battery.level <= AIRPODS_LOW);
     }
+
+    /** t: 0 to 1 of the way from the fill it had to the new one. */
+    step(t) {
+        this._bar.fraction = this.from + (this.to - this.from) * t;
+    }
 }
+
+// How long the bars take to fill, ms.
+const AIRPODS_FILL_MS = 500;
 
 /** The levels of all parts: left, right and case, or the one of AirPods Max. */
 class AirPodsLevels {
@@ -5562,73 +5572,158 @@ class AirPodsLevels {
         this.actor = new St.BoxLayout({style_class: `kelp-airpods-levels ${styleClass}`, x_expand: true});
         for (const part of Object.values(this._parts))
             this.actor.add_child(part.actor);
-        this._collapsed = false;
+        this._timeline = null;
     }
 
-    set(pods) {
-        const b = pods.battery;
-        if (this._collapsed) {
-            // One level: the lowest of the parts that are worn.
-            const worn = [b.headset, b.left, b.right].filter(x => x);
-            const lowest = worn.sort((x, y) => x.level - y.level)[0] ?? b.case;
-            this._parts.headset.set('', lowest);
-            for (const part of ['left', 'right', 'case'])
-                this._parts[part].set('', null);
+    /**
+     * battery: {left, right, case, headset}, each {level, charging} or
+     * null. The bars go to their new fill over AIRPODS_FILL_MS, from empty
+     * with fromZero.
+     */
+    set(battery, fromZero = false) {
+        this._parts.left.set('L', battery.left, fromZero);
+        this._parts.right.set('R', battery.right, fromZero);
+        this._parts.case.set('Case', battery.case, fromZero);
+        this._parts.headset.set('', battery.headset, fromZero);
+        this._timeline?.stop();
+        const parts = Object.values(this._parts);
+        if (!St.Settings.get().enable_animations) {
+            parts.forEach(p => p.step(1));
             return;
         }
-        this._parts.left.set('L', b.left);
-        this._parts.right.set('R', b.right);
-        this._parts.case.set('Case', b.case);
-        this._parts.headset.set('', b.headset);
-    }
-
-    setCollapsed(collapsed) {
-        this._collapsed = collapsed;
-        this.actor.orientation = collapsed ? VERTICAL : HORIZONTAL;
+        parts.forEach(p => p.step(0));
+        this._timeline = new Clutter.Timeline({actor: this.actor, duration: AIRPODS_FILL_MS});
+        this._timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        this._timeline.connect('new-frame', tl => parts.forEach(p => p.step(tl.get_progress())));
+        this._timeline.connect('completed', () => parts.forEach(p => p.step(1)));
+        this._timeline.start();
     }
 }
 
-// Shown next to the sidebar for a few seconds when AirPods connect, as
-// macOS and iOS show a card then: the picture, the name and the battery.
+// The card of the AirPods next to the sidebar, as iOS shows one when their
+// case opens: their picture, their name and the battery of each part,
+// whose bars fill as it comes in. It comes when the case of the AirPods
+// opens nearby (from their advertisement), says "Connecting" while they
+// connect, or offers to connect them when another device uses them, and
+// shows their battery once connected for a few seconds. It goes when the
+// lid closes.
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
+        this._pods = null;
         this._picture = new St.Bin({style_class: 'kelp-airpods-popup-picture'});
+        this._picture.set_pivot_point(0.5, 0.5);
         this._name = label('', 'kelp-airpods-popup-name', {x_align: Clutter.ActorAlign.CENTER});
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
+        this._status = label('', 'kelp-airpods-popup-status', {x_align: Clutter.ActorAlign.CENTER});
+        this._button = new St.Button({
+            style_class: 'kelp-airpods-popup-button',
+            label: 'Connect',
+            x_align: Clutter.ActorAlign.CENTER,
+            can_focus: true,
+        });
+        this._button.connect('clicked', () => {
+            this._pods?.claim();
+            this._setStatus('Connecting…');
+        });
         const surface = new St.BoxLayout({
             style_class: 'kelp-card kelp-airpods-popup', orientation: VERTICAL,
         });
-        surface.add_child(this._picture);
-        surface.add_child(this._name);
-        surface.add_child(this._levels.actor);
+        for (const child of [this._picture, this._name, this._levels.actor, this._status, this._button])
+            surface.add_child(child);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
-            reactive: false, visible: false, opacity: 0,
+            reactive: true, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
     }
 
-    /** anchor: the card it is level with, or null for the lower end of the monitor. */
-    show(pods, anchor) {
-        this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
-        this._name.text = pods.name;
-        this._levels.set(pods);
-        placeBeside(this._sidebar, this.actor, anchor ?? this._sidebar.quickSettingsSource ?? this.actor);
-        showBeside(this.actor);
+    get _enabled() {
+        return this._sidebar.config.values.airpods.popup;
+    }
+
+    _setStatus(text, button = false) {
+        this._status.text = text;
+        this._status.visible = !!text && !button;
+        this._button.visible = button;
+    }
+
+    /** ms: hide after this long, 0 for not. */
+    _hideAfter(ms) {
         if (this._hideId)
             GLib.source_remove(this._hideId);
-        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, AIRPODS_POPUP_MS, () => {
+        this._hideId = 0;
+        if (!ms)
+            return;
+        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._hideId = 0;
-            hideBeside(this.actor);
+            this.hide();
             return GLib.SOURCE_REMOVE;
         });
     }
 
+    _show(pods, battery) {
+        const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
+        this._pods = pods;
+        if (fresh) {
+            this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
+            this._name.text = pods.name;
+        }
+        this._levels.set(battery, fresh);
+        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
+        if (!fresh)
+            return;
+        showBeside(this.actor);
+        // The picture grows in as the card comes.
+        if (St.Settings.get().enable_animations) {
+            this._picture.remove_all_transitions();
+            this._picture.set_scale(0.86, 0.86);
+            easeSettled(this._picture, {
+                scale_x: 1,
+                scale_y: 1,
+                duration: 320,
+                mode: Clutter.AnimationMode.EASE_OUT_BACK,
+            });
+        }
+    }
+
+    /** The case of the AirPods opened nearby. */
+    opened(pods) {
+        const advert = pods.freshAdvert;
+        if (!this._enabled || !advert || pods.open)
+            return;
+        const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
+        this._show(pods, battery);
+        // Free, they connect by themselves (lib/airpods.js); with another
+        // device, a click takes them.
+        if (advert.hostState === 0x00)
+            this._setStatus('Connecting…');
+        else
+            this._setStatus('', true);
+        this._hideAfter(AIRPODS_NEARBY_MS);
+    }
+
+    closed(pods) {
+        if (pods === this._pods && !pods.open)
+            this.hide();
+    }
+
+    /** Connected, with their battery reported. */
+    arrived(pods) {
+        if (!this._enabled)
+            return;
+        this._show(pods, pods.battery);
+        this._setStatus('Connected');
+        this._hideAfter(AIRPODS_POPUP_MS);
+    }
+
+    hide() {
+        this._hideAfter(0);
+        hideBeside(this.actor);
+    }
+
     destroy() {
-        if (this._hideId)
-            GLib.source_remove(this._hideId);
-        this._hideId = 0;
+        this._hideAfter(0);
         Main.layoutManager.removeChrome(this.actor);
         this.actor.destroy();
     }
@@ -5931,6 +6026,11 @@ export class Sidebar {
         this._system = new SystemCard(this);
         this._privacy = new PrivacyCard(this);
         this._controls = new ControlsCard(this, state?.background);
+        // AirPods have no card: their case opening nearby, and their
+        // connecting, show one next to the sidebar for a moment.
+        this._airpodsPopup = new AirPodsPopup(this);
+        this._airpodsIds = ['opened', 'closed', 'arrived'].map(event =>
+            this.airpods?.connect(event, pods => this._airpodsPopup[event](pods))).filter(id => id);
         this._cards = [this._clock, this._minimap, this._media, this._notifications,
             this._downloads, this._system, this._privacy, this._controls];
         // The whole of a card stops a click, its padding too.
@@ -6050,6 +6150,10 @@ export class Sidebar {
         Main.layoutManager.disconnectObject(this);
         global.display.disconnectObject(this);
         St.ThemeContext.get_for_stage(global.stage).disconnectObject(this);
+        for (const id of this._airpodsIds)
+            this.airpods.disconnect(id);
+        this._airpodsIds = [];
+        this._airpodsPopup.destroy();
         for (const card of this._cards)
             card.destroy();
         Main.layoutManager.removeChrome(this.actor);
