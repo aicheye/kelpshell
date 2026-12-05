@@ -35,3 +35,25 @@
 .kelp-overview-row:checked .kelp-overview-number {
   color: $text-strong;
 }
+/* Close and minimize, at the top right of the window under the pointer:
+   dark, as they lie over what the window shows, in either style. */
+.kelp-overview-controls {
+  spacing: $space-2;
+}
+.kelp-overview-button {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px; /* own: a round button, half its size */
+  color: #ffffff;
+  background-color: rgba(0, 0, 0, 0.55);
+  transition-duration: $motion;
+}
+.kelp-overview-button:hover {
+  background-color: rgba(0, 0, 0, 0.72);
+}
+.kelp-overview-button:active {
+  background-color: rgba(0, 0, 0, 0.85);
+}
+.kelp-overview-button StIcon {
+  icon-size: $icon-body;
+}

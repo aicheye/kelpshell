@@ -2160,6 +2160,33 @@
   color: #101114;
 }
 
+/* Close and minimize, at the top right of the window under the pointer:
+   dark, as they lie over what the window shows, in either style. */
+.kelp-overview-controls {
+  spacing: 4px;
+}
+
+.kelp-overview-button {
+  width: 26px;
+  height: 26px;
+  border-radius: 13px; /* own: a round button, half its size */
+  color: #ffffff;
+  background-color: rgba(0, 0, 0, 0.55);
+  transition-duration: 120ms;
+}
+
+.kelp-overview-button:hover {
+  background-color: rgba(0, 0, 0, 0.72);
+}
+
+.kelp-overview-button:active {
+  background-color: rgba(0, 0, 0, 0.85);
+}
+
+.kelp-overview-button StIcon {
+  icon-size: 16px;
+}
+
 /* ---------- the shell's popup menus (lib/stock.js) ---------- */
 /* The shell's calendar and quick settings popups are not shown: Today
    (lib/today.js) and Control Center (lib/control.js) are in their place.
