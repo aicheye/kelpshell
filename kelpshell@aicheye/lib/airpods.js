@@ -1253,7 +1253,8 @@ class Pods {
             return null;
         if (advert.lidOpen && !advert.inEar && !(fresh && before.lidOpen))
             return 'opened';
-        if (!advert.lidOpen && fresh && before.lidOpen)
+        // An advertisement can come late: a close after any opening counts.
+        if (!advert.lidOpen && before?.lidOpen)
             return 'closed';
         return null;
     }
@@ -1704,9 +1705,11 @@ export class AirPods {
         const address = proxy.get_cached_property('Address')?.deepUnpack() ?? '';
         const rssi = proxy.get_cached_property('RSSI')?.deepUnpack() ?? -127;
         for (const pods of this._pods.values()) {
-            if (pods.open)
-                continue;
             const keys = this.keysOf(pods);
+            // Connected AirPods are followed only to see their lid close,
+            // and only by their key.
+            if (pods.open && !keys?.irk)
+                continue;
             const mine = keys?.irk
                 ? addressMatches(unhex(keys.irk), address)
                 : advert.model === pods.advertModel && rssi >= ADVERT_RSSI_UNKEYED;
@@ -1716,6 +1719,11 @@ export class AirPods {
             if (change || this.values.logAdverts) {
                 log(`${pods.name}: advert ${hex(advert.entry.slice(0, 11))} rssi ${rssi}` +
                     `${keys?.irk ? '' : ' (no keys)'}${change ? `: ${change}` : ''}`);
+            }
+            if (pods.open) {
+                if (change === 'closed')
+                    this._emit(change, pods);
+                return;
             }
             // Connecting first: the card says whether they connect.
             this._maybeConnect(pods, change === 'opened' ? 'lid' : 'advert');
