@@ -1,0 +1,91 @@
+@use 'theme' as *;
+
+/* ---------- cards ---------- */
+
+/* Corner radii. A shape inside another one, near its corner, has the outer
+   radius less the distance between their edges, so the two curves have one
+   centre. A card is 16px with a 1px border, so something behind p px of card
+   padding is 16 - 1 - p, and something inside that again loses its padding
+   too. The collapsed cards have other paddings, and so other radii. */
+
+/* The card is translucent (theme.opacity), so the wrapper under it is close
+   to transparent. St draws a box-shadow at its full strength whatever the
+   opacity of the background, and draws none without a background. */
+.kelp-shadow {
+  border-radius: $radius-card;
+  background-color: rgba(0, 0, 0, 0.02);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.26);
+}
+/* The cards of the sidebar. Their box draws nothing from 8px past them on
+   (SidebarBox.setEdge in lib/sidebar.js: layout.gap less 2px), so the shadow
+   has to be over by then. A box-shadow is not: St draws one 1.5 times its
+   blur wide, and with a blur of 14px it still has 40% of its opacity at
+   the cut. Over a bright window that runs under the cards that is a strip
+   beside them with a hard edge, 22 of 209 levels darker than the window
+   (measured; a blur of 6px leaves 6 levels). The shadow is drawn by
+   lib/backdrop.js from these three values instead, as for the popups:
+   three box blurs 7px wide, close to a Gaussian, which reach 9px and have
+   less than one level left at 8px. A blur of 8px reaches 12px and leaves
+   3 levels. */
+.kelp-sidebar .kelp-shadow {
+  box-shadow: none;
+  -kelp-shadow-y: 4px;
+  -kelp-shadow-blur: 7px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.30);
+}
+.kelp-shadow-float {
+  border-radius: $radius-popup;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+}
+.kelp-shadow-launcher {
+  border-radius: $radius-panel;
+  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.48);
+}
+
+.kelp-card {
+  border-radius: $radius-card;
+  border: 1px solid $line;
+  padding: $space-4;
+  color: $text;
+  font-size: $text-body;
+}
+/* A card that gets shorter while it is shown or hidden: the padding is on
+   the box in it, and the card cuts that box off at its border. */
+.kelp-card-cut {
+  padding: 0;
+}
+
+.kelp-icon {
+  icon-size: $icon-body;
+}
+
+.kelp-icon-button {
+  border-radius: $radius-card-row;
+  padding: $space-4;
+  color: $icon;
+  transition-duration: $motion;
+}
+.kelp-icon-button:hover,
+.kelp-icon-button:focus {
+  background-color: $fill-hover;
+  color: $text-strong;
+}
+.kelp-icon-button:active {
+  background-color: $fill-selected;
+}
+.kelp-icon-button:insensitive {
+  color: $text-disabled;
+}
+
+.kelp-row-button {
+  border-radius: $radius-card-row;
+  padding: $space-4 $space-4;
+  transition-duration: $motion;
+}
+.kelp-row-button:hover,
+.kelp-row-button:focus {
+  background-color: $fill-hover;
+}
+.kelp-row-button:active {
+  background-color: $fill-selected;
+}

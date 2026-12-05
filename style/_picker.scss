@@ -1,0 +1,121 @@
+@use 'theme' as *;
+
+/* ---------- picker: the tabs over the clipboard list, and the grids ---------- */
+
+/* One row of equal parts, $space-1 inside the row. */
+.kelp-picker-tabs {
+  padding: $space-1;
+  spacing: $space-1;
+  border-radius: $radius-card-row;
+  background-color: $fill-subtle;
+}
+.kelp-picker-tab {
+  padding: $space-3 0;
+  border-radius: inset($radius-card-row, $space-1);
+  color: $text-secondary;
+  transition-duration: $motion-fast;
+}
+.kelp-picker-tab:hover {
+  color: $text;
+}
+.kelp-picker-tab:checked {
+  color: $text-strong;
+  background-color: $fill-selected;
+}
+.kelp-picker-tab-icon {
+  icon-size: $icon-body;
+}
+/* As high as the pictures of the other tabs. */
+.kelp-picker-tab-label {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  height: 16px;
+}
+/* What was typed to search a page: the look of the launcher's field. */
+.kelp-picker-field {
+  margin-top: $space-4;
+  padding: $space-4 $space-5;
+  border-radius: $radius-card-row;
+  background-color: $fill-hover;
+}
+.kelp-picker-query {
+  font-size: $text-body;
+  color: $text-strong;
+}
+.kelp-picker-query:insensitive {
+  color: $text-tertiary;
+}
+/* The text cursor of the field, see CaretBar in lib/caret.js. */
+.kelp-caret {
+  width: 1px;
+  background-color: $fg;
+}
+.kelp-glyph-scroll {
+  margin-top: $space-2;
+}
+/* The scroll bars of the picker. The one of the shell is 8px wide: its
+   handle has a 3px border that is meant to leave 2px, and St fills the
+   whole 8px. */
+.kelp-clipboard StScrollBar {
+  min-width: 4px;
+}
+.kelp-clipboard StScrollBar > .vhandle {
+  border: 0 solid transparent;
+  border-radius: $radius-tiny;
+  background-color: $scroll-handle;
+}
+.kelp-clipboard StScrollBar > .vhandle:hover,
+.kelp-clipboard StScrollBar > .vhandle:active {
+  background-color: $scroll-handle-active;
+}
+/* The sections of the emoji, under the grid. */
+.kelp-picker-sections {
+  margin-top: $space-3;
+  spacing: $space-1;
+}
+.kelp-picker-section {
+  padding: $space-3 0;
+  border-radius: inset($radius-card-row, $space-1);
+  color: $text-tertiary;
+  transition-duration: $motion-fast;
+}
+.kelp-picker-section:hover {
+  color: $text;
+  background-color: $fill-subtle;
+}
+.kelp-picker-section:checked {
+  color: $text-strong;
+  background-color: $fill-selected;
+}
+.kelp-glyph {
+  border-radius: 8px; /* own: a glyph tile */
+  transition-duration: $motion-fast;
+}
+.kelp-glyph:selected {
+  background-color: $fill-selected;
+}
+.kelp-glyph:active {
+  background-color: $fill-pressed;
+}
+/* 26px, and not a size between: Apple Color Emoji has pictures of 20, 26,
+   32, 40, 48, 52, 64 and 96 px and no outlines, and cairo stretches the
+   nearest one to any other size. At 21px the 20 px pictures (the 40 px ones
+   at a display scale of 2) are drawn 5% larger and blurred. 26px is 26 px
+   at a scale of 1 and 52 px at 2, both pictures of the font. */
+.kelp-glyph-emoji {
+  font-size: $text-display;
+}
+.kelp-glyph-kaomoji {
+  font-size: $text-body;
+  color: $text;
+}
+.kelp-glyph-symbols {
+  font-size: $text-headline;
+  color: $text;
+}
+.kelp-glyph-title {
+  font-size: $text-small;
+  font-weight: 600;
+  padding: $space-4 0 0 $space-4;
+  color: $text-tertiary;
+}

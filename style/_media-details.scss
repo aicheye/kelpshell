@@ -1,0 +1,47 @@
+@use 'theme' as *;
+
+/* ---------- media details ---------- */
+
+/* Next to the collapsed media card while the pointer is on it. The cover has
+   square corners, as the picture itself has. */
+.kelp-media-details {
+  padding: $space-5;
+  spacing: $space-5;
+  border-radius: $radius-popup;
+}
+.kelp-media-details-cover {
+  width: 88px;
+  height: 88px;
+  background-color: $fill-hover;
+}
+.kelp-media-details-cover-icon {
+  icon-size: 40px; /* own: the play button of the details */
+}
+.kelp-media-details-text {
+  width: 200px;
+  spacing: $space-1;
+  padding-top: $space-1;
+}
+.kelp-media-details-title {
+  font-size: $text-body;
+  font-weight: 600;
+}
+.kelp-media-details-artist {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-media-details-album {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-media-details-progress {
+  height: 3px;
+  margin: $space-5 0 $space-2 0;
+  border-radius: $radius-tiny;
+  background-color: $fill-selected;
+}
+.kelp-media-details-time {
+  font-size: $text-micro;
+  font-feature-settings: "tnum";
+  color: $text-secondary;
+}

@@ -1,0 +1,109 @@
+@use 'theme' as *;
+
+/* ---------- privacy ---------- */
+
+.kelp-privacy {
+  padding: $space-3;
+}
+/* The colours are the same in both styles: each stands for one kind of
+   use. */
+.kelp-chip {
+  border-radius: 10px; /* own: a chip, half its height */
+  padding: $space-3 $space-4;
+  color: #ffffff;
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  font-feature-settings: "tnum";
+  transition-duration: $motion;
+}
+/* 18px: every chip is as high as one with a stop button. */
+.kelp-chip-box {
+  spacing: $space-3;
+  min-height: 18px;
+}
+/* The stop button at the far edge of a chip that stops what it stands for.
+   4px: behind the 6px padding of the chip. */
+.kelp-chip-stops {
+  padding-right: $space-3;
+}
+.kelp-chip-stop {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px; /* own: a stop button in a chip */
+  background-color: rgba(0, 0, 0, 0.30);
+  transition-duration: $motion;
+}
+.kelp-chip:hover .kelp-chip-stop,
+.kelp-chip:focus .kelp-chip-stop {
+  background-color: rgba(0, 0, 0, 0.42);
+}
+.kelp-chip-stop-mark {
+  width: 8px;
+  height: 8px;
+  border-radius: $radius-tiny;
+  background-color: #ffffff;
+}
+.kelp-chip .kelp-icon {
+  icon-size: $icon-small;
+}
+.kelp-chip-record {
+  background-color: #c01c28;
+}
+.kelp-chip-record:hover,
+.kelp-chip-record:focus {
+  background-color: #d61f2d;
+}
+.kelp-chip-record:active {
+  background-color: #e02a37;
+}
+.kelp-chip-cast {
+  background-color: #9141ac;
+}
+.kelp-chip-cast:hover,
+.kelp-chip-cast:focus {
+  background-color: #a04bbc;
+}
+.kelp-chip-cast:active {
+  background-color: #ad5bc8;
+}
+.kelp-chip-mic {
+  background-color: #e66100;
+}
+.kelp-chip-mic:hover,
+.kelp-chip-mic:focus {
+  background-color: #f26c0a;
+}
+.kelp-chip-mic:active {
+  background-color: #ff7800;
+}
+/* A muted microphone records nothing: the chip has no colour. */
+.kelp-chip-mic.muted {
+  background-color: $fill-hover;
+  color: $text-secondary;
+}
+.kelp-chip-mic.muted:hover,
+.kelp-chip-mic.muted:focus {
+  background-color: $fill-pressed;
+}
+.kelp-chip-camera {
+  background-color: #26a269;
+}
+.collapsed .kelp-privacy {
+  padding: $space-2;
+}
+.collapsed .kelp-chip {
+  border-radius: $radius-card-row-collapsed;
+  padding: $space-4 0;
+}
+
+/* The outline of a window that is recorded or shared, see lib/privacy.js.
+   Its width and radius are set there. */
+.kelp-cast-outline {
+  border-style: solid;
+}
+.kelp-cast-outline-record {
+  border-color: #e01b24;
+}
+.kelp-cast-outline-cast {
+  border-color: #c061cb;
+}

@@ -1,0 +1,53 @@
+@use 'theme' as *;
+
+/* ---------- parts of menus and popups (lib/ui.js) ---------- */
+
+.kelp-row {
+  border-radius: $radius-popup-row;
+  padding: $row-padding-y $row-padding-x;
+  transition-duration: $motion-fast;
+}
+.kelp-row:hover,
+.kelp-row:selected {
+  background-color: $fill-hover;
+}
+.kelp-row:active {
+  background-color: $fill-pressed;
+}
+.kelp-row-box {
+  spacing: $row-spacing;
+  min-height: $row-height - 2 * $row-padding-y;
+}
+.kelp-row-title {
+  font-size: $text-body;
+  color: $text;
+}
+.kelp-row-detail {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-row-check {
+  icon-size: $icon-small;
+  color: $icon;
+}
+/* Over a group of rows, lined up with their icons. */
+.kelp-row-heading {
+  padding: $space-4 $row-padding-x $space-1 $row-padding-x;
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: $text-secondary;
+}
+.kelp-row-separator {
+  height: 1px;
+  margin: $space-2 $row-padding-x;
+  background-color: $line;
+}
+.kelp-row-empty {
+  padding: $row-padding-y $row-padding-x;
+  color: $text-secondary;
+}
+/* A slider under a row, as the level of Adaptive under its mode: it starts
+   under the titles. */
+.kelp-row-slider {
+  margin: $space-1 $row-padding-x $space-3 $row-title-x;
+}

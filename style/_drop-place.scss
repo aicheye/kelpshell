@@ -1,0 +1,9 @@
+@use 'theme' as *;
+
+/* ---------- drop place of a dragged window ---------- */
+
+.kelp-drop-hint {
+  background-color: st-transparentize(-st-accent-color, 0.74);
+  border: 2px solid st-transparentize(-st-accent-color, 0.2);
+  border-radius: 15px; /* own: the corners of the windows under it */
+}

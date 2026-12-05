@@ -1,0 +1,15 @@
+@use 'theme' as *;
+
+/* ---------- window preview ---------- */
+
+.kelp-preview {
+  padding: $space-4;
+  spacing: $space-3;
+  border-radius: $radius-popup;
+}
+.kelp-preview-title {
+  font-size: $text-small;
+  font-weight: 600;
+  color: $icon;
+  padding: 0 $space-1 $space-1 $space-1;
+}

@@ -1,0 +1,167 @@
+@use 'theme' as *;
+
+/* ---------- the rest of the shell's surfaces (lib/stock.js) ---------- */
+
+/* What the shell draws is in kelpshell's look: a surface that floats has the
+   card material, and on it there are only white fills at a low opacity
+   (black in the light style) and the accent colour. The shell theme's greys
+   (#2e2e33 to #5a5a5e) are made for its own grey popups and are given again
+   here for every state, since a declaration here replaces the shell's
+   whatever the selectors. Fills: 0.08 at rest, 0.12 under the pointer, 0.16
+   pressed, as on the calendar popup above. */
+.kelp-shadow-popup,
+.kelp-shadow-osd,
+.kelp-shadow-switcher {
+  background-color: transparent;
+  box-shadow: none;
+  -kelp-shadow-y: 12px;
+  -kelp-shadow-blur: 36px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.42);
+}
+.kelp-shadow-popup,
+.kelp-menu.popup-menu-content,
+.kelp-menu.candidate-popup-content {
+  border-radius: $radius-popup;
+}
+/* The calendar and quick settings boxes are popup-menu-content too. They
+   keep the radius of their wrapper, or the border runs inside the
+   material's corners and the window shows between them. */
+.kelp-menu.datemenu-popover {
+  border-radius: 30px; /* own: GNOME's calendar popup */
+}
+.kelp-menu.quick-settings {
+  border-radius: 36px; /* own: GNOME's quick settings */
+}
+/* The OSD is a pill in the shell. The material's corners are drawn one
+   radius in size, so the radius is half its height and not 999px. Its
+   distance from the monitor's lower edge moves from the box to the wrapper,
+   or the material would cover it. */
+.kelp-shadow-osd {
+  border-radius: 29px; /* own: GNOME's on-screen display */
+  margin-bottom: 4em;
+}
+.kelp-osd {
+  margin: 0;
+  border-radius: 29px; /* own: GNOME's on-screen display */
+  background-color: transparent;
+  border: 1px solid $line;
+  box-shadow: none;
+  color: $text;
+}
+.kelp-osd .level {
+  -barlevel-background-color: $track;
+  -barlevel-active-background-color: $fg;
+}
+.kelp-shadow-switcher,
+.kelp-menu.switcher-list {
+  border-radius: 28px; /* own: GNOME's switcher */
+}
+
+/* Menu rows: the window menu, the submenus of quick settings. */
+.kelp-menu .popup-menu-item,
+.kelp-menu .popup-menu-item:insensitive {
+  background-color: transparent;
+}
+.kelp-menu .popup-menu-item:hover,
+.kelp-menu .popup-menu-item:selected,
+.kelp-menu .popup-menu-item:checked {
+  background-color: $fill-selected;
+}
+.kelp-menu .popup-menu-item:active,
+.kelp-menu .popup-menu-item:active:hover,
+.kelp-menu .popup-menu-item:active:focus {
+  background-color: $fill-pressed;
+}
+.kelp-menu .popup-sub-menu {
+  background-color: $fill-subtle;
+}
+
+/* Quick settings: the toggles, the buttons of the top row, the submenus.
+   A submenu has the material itself (lib/stock.js). */
+.kelp-menu .quick-toggle,
+.kelp-menu .quick-toggle-menu-button,
+.kelp-menu .quick-settings-system-item .icon-button,
+.kelp-menu .message-list-clear-button {
+  background-color: $fill-hover;
+}
+.kelp-menu .quick-toggle:hover,
+.kelp-menu .quick-toggle:focus,
+.kelp-menu .quick-toggle-menu-button:hover,
+.kelp-menu .quick-toggle-menu-button:focus,
+.kelp-menu .quick-settings-system-item .icon-button:hover,
+.kelp-menu .quick-settings-system-item .icon-button:focus,
+.kelp-menu .message-list-clear-button:hover,
+.kelp-menu .message-list-clear-button:focus {
+  background-color: $fill-selected;
+}
+.kelp-menu .quick-toggle:active,
+.kelp-menu .quick-toggle-menu-button:active,
+.kelp-menu .quick-settings-system-item .icon-button:active,
+.kelp-menu .message-list-clear-button:active {
+  background-color: $fill-pressed;
+}
+.kelp-menu .quick-toggle:checked,
+.kelp-menu .quick-toggle:checked:focus {
+  background-color: -st-accent-color;
+}
+.kelp-menu .quick-toggle:checked:hover,
+.kelp-menu .quick-toggle-menu-button:checked,
+.kelp-menu .quick-toggle-menu-button:checked:focus {
+  background-color: st-lighten(-st-accent-color, 4%);
+}
+.kelp-menu .quick-toggle:checked:active,
+.kelp-menu .quick-toggle-menu-button:checked:hover {
+  background-color: st-lighten(-st-accent-color, 8%);
+}
+.kelp-menu .quick-toggle-menu-button:checked:active {
+  background-color: st-lighten(-st-accent-color, 12%);
+}
+.kelp-menu .quick-toggle-menu .header .icon {
+  background-color: $fill-selected;
+}
+.kelp-menu .quick-toggle-menu .header .icon.active {
+  background-color: -st-accent-color;
+}
+
+/* Scroll bars: the calendar popup's notifications and clocks. */
+.kelp-menu StScrollBar > .vhandle,
+.kelp-menu StScrollBar > .hhandle {
+  background-color: $scroll-handle;
+}
+.kelp-menu StScrollBar > .vhandle:hover,
+.kelp-menu StScrollBar > .hhandle:hover {
+  background-color: $scroll-handle-hover;
+}
+.kelp-menu StScrollBar > .vhandle:active,
+.kelp-menu StScrollBar > .hhandle:active {
+  background-color: $scroll-handle-active;
+}
+
+/* Input source switcher. */
+.kelp-menu.switcher-list,
+.kelp-menu .item-box,
+.kelp-menu .item-box:selected,
+.kelp-menu .item-box:hover {
+  color: $text;
+}
+.kelp-menu .item-box {
+  background-color: transparent;
+}
+.kelp-menu .item-box:hover {
+  background-color: $fill-hover;
+}
+.kelp-menu .item-box:selected,
+.kelp-menu .item-box:highlighted,
+.kelp-menu .item-box:checked,
+.kelp-menu .item-box:selected:hover {
+  background-color: $fill-pressed;
+}
+
+/* IBus candidates: the chosen one keeps the accent colour. */
+.kelp-menu .candidate-box:hover {
+  background-color: $fill-selected;
+}
+.kelp-menu .candidate-box:selected,
+.kelp-menu .candidate-box:selected:hover {
+  background-color: -st-accent-color;
+}

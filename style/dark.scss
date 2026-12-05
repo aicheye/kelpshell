@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The dark style: npm run css writes it to stylesheet-dark.css.
+@use 'theme' with ($theme: dark);
+@use 'kelpshell';

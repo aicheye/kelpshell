@@ -43,9 +43,14 @@ jobs:
           done
 
   stylesheet:
-    name: Light stylesheet
+    name: Stylesheets
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: python3 dev/light-css.py
-      - run: test -s kelpshell@aicheye/stylesheet-light.css
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci
+      # The committed stylesheets are what style/ makes.
+      - run: npm run css
+      - run: git diff --exit-code kelpshell@aicheye/stylesheet-dark.css kelpshell@aicheye/stylesheet-light.css

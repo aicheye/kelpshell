@@ -269,7 +269,7 @@ npm run lint
 
 CI runs the linter, shellcheck on the scripts and a build of the native modules on every push.
 
-Edit `kelpshell@aicheye/stylesheet-dark.css` for style changes and run `dev/light-css.py`, which writes the light stylesheet from it.
+Styles are written in Sass in `style/`: `_theme.scss` holds the design system (sizes, colours, motion) and one file per part uses it. Run `npm run css` after a change, which writes `stylesheet-dark.css` and `stylesheet-light.css`.
 
 ## Limitations
 

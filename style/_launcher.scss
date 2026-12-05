@@ -1,0 +1,76 @@
+@use 'theme' as *;
+
+/* ---------- launcher ---------- */
+
+.kelp-launcher-overlay {
+  background-color: rgba(0, 0, 0, 0.24);
+}
+.kelp-launcher {
+  padding: $space-5;
+  border-radius: $radius-panel;
+}
+.kelp-launcher-search-icon {
+  icon-size: $icon-body;
+  padding-right: $space-2;
+  color: $text-secondary;
+}
+/* A text field like the shell's own: a fill, and the accent ring the shell
+   theme draws around a focused StEntry. */
+.kelp-launcher-entry,
+.kelp-launcher-entry:hover,
+.kelp-launcher-entry:focus {
+  font-size: $text-title;
+  color: $text-strong;
+  caret-color: $fg;
+  selection-background-color: st-transparentize(-st-accent-color, 0.3);
+  background-color: $fill-hover;
+  border-radius: $radius-panel-row;
+  padding: $space-5 $space-5;
+}
+/* The shell theme moves the hint 8px right of the cursor. */
+.kelp-launcher-entry StLabel.hint-text {
+  margin-left: 0;
+  color: $text-tertiary;
+}
+.kelp-launcher-list {
+  spacing: $space-1;
+  padding-top: $space-3;
+}
+.kelp-result {
+  border-radius: $radius-panel-row;
+  padding: $space-4 $space-5 $space-4 $space-5;
+  transition-duration: $motion-fast;
+}
+.kelp-result:selected {
+  background-color: $fill-selected;
+}
+.kelp-result-box {
+  spacing: $space-5;
+}
+.kelp-result-icon {
+  icon-size: $icon-huge;
+}
+/* 20px in the 32px place of an app icon. */
+.kelp-result-symbol {
+  icon-size: $icon-medium;
+  padding: $space-3;
+  color: $icon;
+}
+.kelp-result-title {
+  font-size: $text-title;
+  font-weight: 600;
+}
+.kelp-result-subtitle {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-result-kind {
+  font-size: $text-small;
+  font-weight: 500;
+  color: $text-tertiary;
+}
+.kelp-launcher-hint {
+  font-size: $text-small;
+  color: $text-tertiary;
+  padding: $space-4 $space-5 $space-1 $space-5;
+}

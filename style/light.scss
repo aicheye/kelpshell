@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The light style: npm run css writes it to stylesheet-light.css.
+@use 'theme' with ($theme: light);
+@use 'kelpshell';

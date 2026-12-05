@@ -1,0 +1,45 @@
+@use 'theme' as *;
+
+/* ---------- notifications ---------- */
+
+.kelp-notifications {
+  padding: $space-3;
+  spacing: $space-1;
+}
+.kelp-notif-head {
+  spacing: $space-4;
+}
+.kelp-heading {
+  font-size: $text-small;
+  font-weight: 600;
+  color: $text-secondary;
+}
+.kelp-badge {
+  font-size: $text-caption;
+  font-weight: $weight-bold;
+  padding: $space-1 $space-4;
+  border-radius: $radius-pill;
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+.kelp-notif-list {
+  spacing: $space-1;
+}
+.kelp-notif-title {
+  font-size: $text-small;
+  font-weight: 600;
+}
+.kelp-notif-body {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.collapsed .kelp-notifications {
+  padding: $space-2;
+}
+.collapsed .kelp-notif-head {
+  spacing: $space-2;
+}
+.collapsed .kelp-row-button {
+  border-radius: $radius-card-row-collapsed;
+  padding: $space-4 $space-1;
+}

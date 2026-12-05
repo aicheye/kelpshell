@@ -1,0 +1,262 @@
+@use 'theme' as *;
+
+/* ---------- lock screen ---------- */
+
+/* The shell's lock screen, with .kelp-lock on it from lib/lockscreen.js. A
+   declaration here replaces the shell's whatever the selectors, so only what
+   differs is given. */
+
+/* The clock and the buttons at the bottom are on the darkened wallpaper in
+   both styles, so their colours are the dark style's in both. */
+// The same in both styles from here.
+.kelp-lock .unlock-dialog-clock {
+  spacing: $space-1;
+  color: #f4f4f6;
+}
+/* The wallpaper keeps 85% of its brightness (theme.lockTint), so a light
+   part of it comes close to the white of the text: on a pale green the
+   date and the hint cannot be read as plain text. Every text on the
+   wallpaper has a soft dark shadow, and the lesser texts are close to
+   white. */
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-time {
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.35);
+}
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-date,
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-hint,
+.kelp-lock .user-widget.vertical .user-widget-label,
+.kelp-lock .login-dialog-message,
+.kelp-lock .caps-lock-warning-label {
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.50);
+}
+/* The sidebar's clock: 700, with digits of one width. */
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-time {
+  font-size: 104px; /* own: the clock of the lock screen */
+  font-weight: $weight-bold;
+  font-feature-settings: "tnum";
+}
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-date {
+  font-size: 20px; /* own: the date under it */
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+}
+.kelp-lock .unlock-dialog-clock .unlock-dialog-clock-hint {
+  margin-top: 34px; /* own: the place of the clock */
+  padding: 0;
+  font-size: $text-body;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+}
+.kelp-lock .login-dialog-bottom-button-group {
+  padding: $space-6;
+  spacing: $space-3;
+}
+.kelp-lock .login-dialog-button.switch-user-button,
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button {
+  border-radius: $radius-control;
+  padding: $space-4 $space-5;
+  font-size: $text-body;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.80);
+  background-color: rgba(255, 255, 255, 0.08);
+}
+.kelp-lock .login-dialog-button.switch-user-button:hover,
+.kelp-lock .login-dialog-button.switch-user-button:focus,
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button:hover,
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button:focus {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.14);
+}
+/* "Unlock with fingerprint", bottom left. It is not drawn: there it is too
+   far from the entry to be seen, and lib/lockscreen.js shows its icon next
+   to the entry (.kelp-lock-method below). It has the classes of the button
+   above, so the fill of that button is taken off it here too. */
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button.login-dialog-auth-menu-button-indicator,
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button.login-dialog-auth-menu-button-indicator:hover,
+.kelp-lock .login-dialog-button.login-dialog-auth-menu-button.login-dialog-auth-menu-button-indicator:focus {
+  margin: $space-6;
+  padding: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: transparent;
+}
+.kelp-lock .login-dialog-auth-menu-button-indicator .login-dialog-auth-menu-button-indicator-icons .login-dialog-auth-menu-button-indicator-icon {
+  icon-size: $icon-body;
+}
+.kelp-lock .login-dialog-auth-menu-button-indicator .login-dialog-auth-menu-button-indicator-description {
+  font-size: $text-body;
+  font-weight: 500;
+  margin-left: $space-4;
+}
+// Themed again from here.
+
+/* The prompt: the picture, the name, the entry and the messages, all on the
+   wallpaper, as the clock is.
+
+   The shell puts the middle of the prompt 50px under the middle of the
+   monitor, where the middle of the clock is not: 100px of margin under the
+   prompt make the two middles one.
+
+   The shell gives the prompt a height of 550px so that nothing moves when
+   the entry appears. A height in a stylesheet is the height: the box does
+   not grow past it, and no later rule can take it away again. So
+   lib/lockscreen.js takes the shell's class off the prompt and gives it
+   .kelp-lock-prompt, which has no height. Nothing moves there either: the
+   row of the entry has its height before the entry is shown, and the
+   message has its line whether it has text or not. */
+// The same in both styles from here.
+.kelp-lock .login-dialog-prompt-layout {
+  /* Only a prompt the class was not taken off: the height of the picture,
+     the name, the entry and the message. */
+  height: 218px;
+}
+.kelp-lock .login-dialog-prompt-layout,
+.kelp-lock .kelp-lock-prompt {
+  width: 340px;
+  margin-bottom: 100px; /* own: the place of the prompt */
+  color: #f4f4f6;
+  font-size: $text-body;
+}
+/* The picture and the name carry the page, as the digits carry the clock
+   page: 136px and 26px over a 40px entry. At 96px and 18px they are small
+   beside the entry. */
+.kelp-lock .user-widget.vertical {
+  spacing: $space-6;
+}
+.kelp-lock .user-widget.vertical .user-icon {
+  icon-size: 136px; /* own: the picture of the user */
+  background-color: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.80);
+}
+.kelp-lock .user-widget.vertical .user-icon StIcon {
+  padding: $space-7;
+}
+.kelp-lock .user-widget.vertical .user-widget-label {
+  font-size: $text-display;
+  font-weight: $weight-bold;
+  margin-bottom: 0;
+  color: #f4f4f6;
+}
+.kelp-lock .login-dialog-input-well {
+  margin: $space-7 0 0 0;
+}
+.kelp-lock .login-dialog-button-box {
+  height: 40px;
+}
+/* The back button, and the room of its width the shell leaves on the other
+   side of the entry: 38px each, so the entry is 264px of the 340px. It is
+   shown from the second step of a login on. */
+.kelp-lock .login-dialog-button.cancel-button {
+  padding: $space-4;
+  margin: 0 $space-2;
+  border-radius: $radius-control;
+  color: rgba(255, 255, 255, 0.80);
+  background-color: transparent;
+}
+.kelp-lock .login-dialog-button.cancel-button:hover,
+.kelp-lock .login-dialog-button.cancel-button:focus {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+.kelp-lock .login-dialog-prompt-entry-area {
+  margin: 0;
+}
+/* A fingerprint, when the reader waits for one: to the right of the entry,
+   in the 38px the shell leaves there. */
+.kelp-lock-method {
+  icon-size: 22px; /* own: the fingerprint by the entry */
+  color: rgba(255, 255, 255, 0.92);
+  icon-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+}
+/* The shell keeps 2.75em for the message. One line here. */
+.kelp-lock .login-dialog-message,
+.kelp-lock .login-dialog-message-hint {
+  margin-top: $space-5;
+  min-height: 16px;
+  font-size: $text-body;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+}
+/* "(or place finger on reader)" is the one hint the lock screen gets. It is
+   not drawn: "Unlock with fingerprint" in the bottom left says the same.
+   The line stays, for the messages that are not hints. */
+.kelp-lock .login-dialog-message.login-dialog-message-hint {
+  color: transparent;
+}
+/* Its room over the text is padding: the shell gives the label a height of
+   0 while it is not shown, and a margin would stay. */
+.kelp-lock .caps-lock-warning-label {
+  padding: $space-5 0 0 0;
+  font-size: $text-body;
+}
+/* The entry: a quarter black on the wallpaper, a light hairline, and the
+   shell's ring while it has the focus. It does not have the card material,
+   and there is no dark box under the picture and the name: the prompt is
+   on the wallpaper with no card. */
+.kelp-lock .login-dialog-prompt-entry,
+.kelp-lock .login-dialog-prompt-entry:hover,
+.kelp-lock .login-dialog-prompt-entry:focus,
+.kelp-lock .login-dialog-prompt-entry:insensitive {
+  font-size: $text-title;
+  color: #ffffff;
+  caret-color: #ffffff;
+  selection-background-color: st-transparentize(-st-accent-color, 0.3);
+  /* A quarter black with a light hairline. A light fill (white at 0.14)
+     over a light part of the wallpaper leaves white text at a contrast of
+     2 to 1; this gives 4 to 1 there. */
+  background-color: rgba(0, 0, 0, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px; /* own: the large entry of the lock screen */
+  padding: $space-5 $space-5;
+}
+.kelp-lock .login-dialog-prompt-entry:focus {
+  box-shadow: inset 0 0 0 2px st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.2) !important;
+}
+.kelp-lock .login-dialog-prompt-entry:insensitive {
+  color: rgba(255, 255, 255, 0.55);
+}
+/* 3px right of the cursor, which is at the start of the text: at the same
+   place the cursor would be on the stem of the P of "Password". */
+.kelp-lock .login-dialog-prompt-entry StLabel.hint-text {
+  margin-left: $space-2;
+  color: rgba(255, 255, 255, 0.75);
+}
+.kelp-lock .login-dialog-button.next-button {
+  color: rgba(255, 255, 255, 0.85);
+}
+// Themed again from here.
+
+/* One card per app with notifications, and one per media player. */
+.kelp-lock .unlock-dialog-notifications-container {
+  width: 340px;
+  spacing: $space-4;
+  margin: $space-5;
+}
+.kelp-lock .unlock-dialog-notifications-container .message,
+.kelp-lock .unlock-dialog-notifications-container .unlock-dialog-notification-source {
+  padding: $space-5 $space-5;
+  border: 1px solid $line;
+  border-radius: $radius-card;
+  color: $text;
+  font-size: $text-body;
+}
+/* The material is an inline style, so the shell's lighter fill of an urgent
+   one does not show. The line around it does. */
+.kelp-lock .unlock-dialog-notifications-container .message.critical,
+.kelp-lock .unlock-dialog-notifications-container .unlock-dialog-notification-source.critical {
+  border-color: $line-strong;
+}
+.kelp-lock .unlock-dialog-notifications-container .message .message-header {
+  color: $text;
+}
+.kelp-lock .unlock-dialog-notification-icon {
+  icon-size: 28px; /* own: the buttons under the prompt */
+}
+.kelp-lock .unlock-dialog-notification-label {
+  font-weight: 600;
+}
+.kelp-lock .unlock-dialog-notification-count-text {
+  font-size: $text-small;
+  font-weight: 600;
+  padding: 0 $space-4;
+  color: $text-secondary;
+  background-color: $fill-hover;
+}

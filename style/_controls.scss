@@ -1,0 +1,77 @@
+@use 'theme' as *;
+
+/* ---------- controls ---------- */
+
+.kelp-controls {
+  padding: $space-3;
+  spacing: $space-1;
+}
+.kelp-status {
+  padding: $space-4 $space-3;
+}
+.kelp-status .system-status-icon {
+  icon-size: $icon-body;
+  padding: 0 $space-2;
+}
+.kelp-status StLabel {
+  font-size: $text-small;
+  font-weight: 600;
+}
+.collapsed .kelp-status .system-status-icon {
+  padding: $space-2 0;
+}
+.kelp-control-buttons {
+  spacing: $space-1;
+}
+.kelp-control-buttons .kelp-icon-button {
+  padding: $space-4;
+}
+.kelp-status-box {
+  spacing: 0;
+}
+/* 4px between the battery icon and its time, 8px between any two icons,
+   so the two read as one group. */
+.kelp-battery-time {
+  font-size: $text-small;
+  font-weight: 600;
+  padding: 0 $space-2 0 0;
+  color: $icon;
+}
+/* 3px under the text: the icons above have 4px of padding and 2px of empty
+   glyph box over their ink, the text has 3px under its digits. With no
+   padding here the column would be 14px from the top of the button and
+   11.5px from its bottom. */
+.collapsed .kelp-battery-time {
+  font-size: $text-micro;
+  padding: $space-1 0 $space-2 0;
+}
+.kelp-volume {
+  spacing: $space-2;
+  padding: 0 $space-4 0 0;
+}
+.kelp-volume-mute {
+  padding: $space-3 $space-4;
+}
+.kelp-volume-slider {
+  color: $text-strong;
+  -barlevel-height: 4px;
+  -barlevel-background-color: $track;
+  -barlevel-active-background-color: $track-fill;
+  -barlevel-overdrive-color: $track-fill;
+  -barlevel-overdrive-separator-width: 0;
+  -slider-handle-radius: 6px;
+}
+.collapsed .kelp-controls {
+  padding: $space-2;
+}
+.collapsed .kelp-control-buttons .kelp-icon-button {
+  border-radius: $radius-card-row-collapsed;
+}
+/* Collapsed, the speaker icon is a button like the two under it. */
+.collapsed .kelp-volume {
+  padding: 0;
+}
+.collapsed .kelp-volume-mute {
+  border-radius: $radius-card-row-collapsed;
+  padding: $space-4 $space-4;
+}

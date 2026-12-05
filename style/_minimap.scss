@@ -1,0 +1,172 @@
+@use 'theme' as *;
+
+/* ---------- minimap ---------- */
+
+/* Two fills on the card: the active workspace, and on it the focused
+   window. The active workspace also has the larger icons and the title
+   line. */
+.kelp-minimap {
+  padding: $space-4 $space-3;
+}
+.kelp-ws-list {
+  spacing: $space-2;
+}
+.kelp-ws {
+  border-radius: $radius-card-row;
+  padding: $space-1;
+  transition-duration: $motion;
+}
+.kelp-ws:hover,
+.kelp-ws:focus {
+  background-color: $fill-subtle;
+}
+.kelp-ws:checked {
+  background-color: $fill-hover;
+}
+.kelp-ws:drop {
+  background-color: st-transparentize(-st-accent-color, 0.55);
+}
+/* In the list of the workspaces the two fills are actors of their own, which
+   move when the workspace or the focus changes (Mark in lib/sidebar.js). The
+   row and the icon there have no fill of their own. The row of a secondary
+   monitor's card, which has no such actor, keeps the rules above and below. */
+.kelp-ws-mark {
+  border-radius: $radius-card-row;
+  background-color: $fill-hover;
+}
+.kelp-win-mark {
+  border-radius: inset($radius-card-row, $space-1);
+  background-color: $fill-selected;
+}
+.collapsed .kelp-ws-mark {
+  border-radius: $radius-card-row-collapsed;
+}
+.kelp-ws-list .kelp-ws:checked,
+.kelp-ws-list .kelp-ws:checked:hover,
+.kelp-ws-list .kelp-ws:checked:focus,
+.kelp-ws-list .kelp-win:checked,
+.kelp-ws-list .kelp-win:checked:hover,
+.kelp-ws-list .kelp-win:checked:focus {
+  background-color: transparent;
+}
+.kelp-ws-list .kelp-ws:checked:drop {
+  background-color: st-transparentize(-st-accent-color, 0.55);
+}
+.kelp-ws-insert {
+  background-color: -st-accent-color;
+  border-radius: 1px; /* own: a line 2px wide */
+}
+.kelp-ws-box {
+  spacing: $space-2;
+}
+.kelp-ws-cells {
+  spacing: $space-1;
+}
+/* 16px wide, in the middle of the first line of icons: 30px in the active
+   workspace, 24px in the others. With the default card width four icons of
+   the active workspace fit a line, and five of any other. */
+.kelp-ws-number {
+  width: 16px;
+  height: 15px;
+  padding-top: $space-1;
+  margin-top: $space-4;
+  font-size: $text-micro;
+  font-weight: $weight-bold;
+  text-align: center;
+  color: $text-tertiary;
+}
+.kelp-ws-rest .kelp-ws-number {
+  margin-top: $space-2;
+}
+.kelp-ws:checked .kelp-ws-number {
+  color: $text-strong;
+}
+/* The card of a secondary monitor has this mark where a workspace has its
+   number, in the middle of the first line of icons. Margin and width
+   together are the 16px of the number, so the window icons line up with
+   those of the workspaces. The 10px icon is 6px from the left of the
+   row's fill (2px padding, 2px margin, 2px around it) and 6px from the
+   first window icon (2px around it, 4px spacing). */
+.kelp-monitor-mark {
+  icon-size: 10px; /* own: the mark of a window in a collapsed card */
+  width: 14px;
+  height: 16px;
+  margin-top: $space-4;
+  margin-left: $space-1;
+  color: $text-tertiary;
+}
+.kelp-ws:checked .kelp-monitor-mark {
+  color: $text-strong;
+}
+.kelp-win {
+  width: 30px;
+  height: 30px;
+  border-radius: inset($radius-card-row, $space-1);
+  transition-duration: $motion;
+}
+.kelp-ws-rest .kelp-win {
+  width: 24px;
+  height: 24px;
+  border-radius: inset($radius-card-row, $space-1);
+}
+.kelp-win:hover,
+.kelp-win:focus {
+  background-color: $fill-hover;
+}
+.kelp-win:checked {
+  background-color: $fill-selected;
+}
+.kelp-win.urgent {
+  box-shadow: inset 0 0 0 1px -st-accent-color;
+}
+/* A window that is recorded or shared: the fill behind its icon, as the
+   focused window has one, in the colour of the outline on the window. The
+   selectors with :checked come after those above that clear the background
+   of the focused icon, whose fill is an actor that moves. */
+.kelp-win.kelp-win-record,
+.kelp-ws-list .kelp-win.kelp-win-record:checked,
+.kelp-ws-list .kelp-win.kelp-win-record:checked:hover,
+.kelp-ws-list .kelp-win.kelp-win-record:checked:focus {
+  background-color: rgba(224, 27, 36, 0.34);
+}
+.kelp-win.kelp-win-cast,
+.kelp-ws-list .kelp-win.kelp-win-cast:checked,
+.kelp-ws-list .kelp-win.kelp-win-cast:checked:hover,
+.kelp-ws-list .kelp-win.kelp-win-cast:checked:focus {
+  background-color: pick(rgba(192, 97, 203, 0.34), rgba(145, 65, 172, 0.30));
+}
+.kelp-win-add {
+  color: $text-tertiary;
+}
+.kelp-win-add:hover {
+  color: $text-strong;
+}
+/* The left edge of the text is the left edge of the first icon, which is
+   3px inside its cell. */
+.kelp-ws-caption {
+  padding: $space-2 $space-2 $space-2 $space-2;
+  font-size: $text-small;
+  font-weight: 500;
+  color: $text-secondary;
+  transition-duration: $motion;
+}
+.kelp-ws-caption:hover {
+  color: $text-strong;
+}
+.collapsed .kelp-minimap {
+  padding: $space-2;
+}
+.collapsed .kelp-ws-list {
+  spacing: $space-3;
+}
+/* Collapsed, the card is 52px wide, so the row is 42px and a 34px cell has
+   $space-2 on every side. */
+.collapsed .kelp-ws {
+  border-radius: $radius-card-row-collapsed;
+  padding: $space-2;
+}
+.collapsed .kelp-win {
+  width: 34px;
+  height: 34px;
+  border-radius: inset($radius-card-row-collapsed, $space-2);
+}

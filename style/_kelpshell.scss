@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// All of the stylesheet: the parts, in the order the shell sees them.
+
+/* Kelpshell
+ *
+ * Text:        #f4f4f6, secondary 62% white, tertiary 40% white
+ * Hairline:    10% white
+ * Hover/press: 8% / 14% white
+ * Radii:       card 16, row 10, cell 9
+ *
+ * A card's background image (the blurred wallpaper) is set inline by
+ * lib/backdrop.js, so no rule here sets a card background.
+ *
+ * A card never carries its own box-shadow. St draws the shadow of a node
+ * that has a background image as a hard-edged block, so each card sits in a
+ * .kelp-shadow wrapper with a flat background, and the wrapper has the shadow.
+ *
+ * The files in style/ are the only source of the stylesheets: npm run css
+ * writes stylesheet-dark.css and stylesheet-light.css from them, and the
+ * shell loads the light one while the light style is on. _theme.scss has
+ * the design system: its sizes, colours and motion are the only values the
+ * parts use.
+ */
+
+@use 'cards';
+@use 'clock';
+@use 'minimap';
+@use 'cropped-title-bar';
+@use 'window-preview';
+@use 'media';
+@use 'media-details';
+@use 'notifications';
+@use 'system-meters';
+@use 'privacy';
+@use 'controls';
+@use 'airpods';
+@use 'ui';
+@use 'side-menus';
+@use 'window-menu';
+@use 'tray';
+@use 'blank-screen';
+@use 'launcher';
+@use 'downloads';
+@use 'clipboard-list';
+@use 'picker';
+@use 'drop-place';
+@use 'shortcut-sheet';
+@use 'window-switcher';
+@use 'stock-popups';
+@use 'stock-surfaces';
+@use 'screenshot';
+@use 'notification-banners';
+@use 'prompts';
+@use 'lock-screen';

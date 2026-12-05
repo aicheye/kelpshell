@@ -6,11 +6,13 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "lint": "eslint .",
-    "lint:fix": "eslint --fix ."
+    "lint": "eslint . && python3 dev/style-check.py",
+    "lint:fix": "eslint --fix .",
+    "css": "sass --no-source-map --style=expanded style/dark.scss:kelpshell@aicheye/stylesheet-dark.css style/light.scss:kelpshell@aicheye/stylesheet-light.css"
   },
   "devDependencies": {
     "eslint": "^9.0.0",
-    "eslint-config-gnome": "git+https://gitlab.gnome.org/World/javascript/eslint-config-gnome.git#c479d059e8d9ea99c3b53c2ea43abf7fdb05eb51"
+    "eslint-config-gnome": "git+https://gitlab.gnome.org/World/javascript/eslint-config-gnome.git#c479d059e8d9ea99c3b53c2ea43abf7fdb05eb51",
+    "sass": "^1.108.2"
   }
 }

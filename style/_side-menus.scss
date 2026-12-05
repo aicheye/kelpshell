@@ -1,0 +1,13 @@
+@use 'theme' as *;
+
+/* ---------- menus beside the sidebar ---------- */
+
+.kelp-side-menu {
+  padding: $popup-padding;
+  border-radius: $radius-popup;
+  min-width: 190px;
+  max-width: 340px;
+}
+.kelp-side-list {
+  spacing: $space-1;
+}
