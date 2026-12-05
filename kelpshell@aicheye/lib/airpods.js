@@ -330,6 +330,13 @@ const TRANSPORT_VOLUME_MAX = 127;
 const OUTPUT_GIVE_BACK_MS = 15000;
 // After a claim: the AirPods answered one in 130 ms.
 const HANDOFF_PLAY_DELAY_MS = 150;
+// AirPods that go to another device this soon after playback started here
+// are taken back, at most HANDOFF_RECLAIMS times, and nothing is paused:
+// a phone whose Spotify shows that it plays on this computer takes them
+// for its own sound a second or two after it starts here, and pausing for
+// that stopped what had just started.
+const HANDOFF_SPURIOUS_MS = 5000;
+const HANDOFF_RECLAIMS = 2;
 const HANDOFF_SETTLE_MS = 1500;
 // A restart that did not bring the AirPods back is followed by the other
 // way this long after it started.
@@ -532,6 +539,8 @@ class Handoff {
         this._paused = false;
         this._triedAgain = false;
         this._how = 'streams';
+        this._startedAt = 0;    // monotonic µs: playback last started here
+        this._reclaims = 0;     // times taken back since then
     }
 
     _cancel(name) {
@@ -586,6 +595,14 @@ class Handoff {
         this._source = source;
         this.here = source === 'computer';
 
+        if (source === 'other' && !call && this._startedAt &&
+            GLib.get_monotonic_time() - this._startedAt < HANDOFF_SPURIOUS_MS * 1000 &&
+            this._reclaims < HANDOFF_RECLAIMS) {
+            this._reclaims++;
+            log('another device took the AirPods as playback started here: taking them back');
+            this._cb.reclaim();
+            return;
+        }
         if (source === 'other') {
             this._cancel('restart');
             this._cancel('resume');
@@ -672,6 +689,10 @@ class Handoff {
     }
 
     playbackStarted() {
+        const now = GLib.get_monotonic_time();
+        if (now - this._startedAt > HANDOFF_SPURIOUS_MS * 1000)
+            this._reclaims = 0;
+        this._startedAt = now;
         // Only AirPods that report their source say whether another device
         // still has them.
         if (this.taken && this._source !== null) {
@@ -755,6 +776,11 @@ class Tipi {
             this._primaryOutAt = 0;
         this._primaryIn = primaryIn;
         this._secondaryIn = secondaryIn;
+    }
+
+    /** Tell the AirPods this computer plays. */
+    claim() {
+        this._cb.send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
     }
 
     /** A player started here: tell the AirPods this computer plays. */
@@ -846,6 +872,7 @@ class Pods {
             restart: how => manager.restartAudio(this, how),
             hold: on => manager.holdAudio(this, on),
             kept: wasHere => manager.moved(this, wasHere),
+            reclaim: () => this._tipi.claim(),
         });
         this._tipi = new Tipi({
             send: list => this._send(list),
