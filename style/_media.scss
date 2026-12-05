@@ -95,27 +95,20 @@
 .collapsed .kelp-media-controls {
   spacing: 0;
 }
-/* One dot for each player when there is more than one, the shown one lit. */
-.kelp-media-dots {
-  padding-top: $space-2;
+/* The edge of a second card under the media card while more than one
+   player is open: narrower by the card's padding on each side, its top
+   behind the card. */
+.kelp-media-stack-shadow {
+  margin: 0 $space-5;
+  border-radius: 0 0 $radius-card-row $radius-card-row;
+  box-shadow: none;
 }
-.kelp-media-dot-button {
-  padding: $space-2;
-  border-radius: $radius-pill;
+.collapsed .kelp-media-stack-shadow {
+  margin: 0 $space-3;
 }
-.kelp-media-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: $radius-pill;
-  background-color: $text-tertiary;
-  transition-duration: 200ms; /* own: the 0.2 s of every show and hide */
-}
-.kelp-media-dot-button:hover .kelp-media-dot {
-  background-color: $text-secondary;
-}
-.kelp-media-dot-button:checked .kelp-media-dot {
-  background-color: $text;
-}
-.collapsed .kelp-media-dot-button {
-  padding: $space-2 $space-1;
+.kelp-media-stack {
+  height: $space-3;
+  padding: 0;
+  border-top-width: 0;
+  border-radius: 0 0 $radius-card-row $radius-card-row;
 }

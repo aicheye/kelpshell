@@ -2643,8 +2643,14 @@ class MediaDetails {
     }
 }
 
-// px of a sideways swipe on the media card that goes to the next player.
-const MEDIA_SWIPE = 40;
+// px of a smooth scroll over the media card that goes to the next player.
+const MEDIA_SCROLL = 30;
+// ms: the shown player goes into the stack and the next comes out.
+const MEDIA_SWITCH_MS = 240;
+// px, logical: how far the content moves as it goes and comes.
+const MEDIA_SWITCH_RISE = 10;
+// The edge of the stack, 0 to 255: further back than the card.
+const MEDIA_STACK_OPACITY = 170;
 
 class MediaCard {
     constructor(sidebar) {
@@ -2724,23 +2730,35 @@ class MediaCard {
         inner.add_child(this._head);
         inner.add_child(this._bar);
         inner.add_child(this._controls);
-        // With more than one player, a dot for each under the buttons: the
-        // shown one is lit, and a click on another shows that one. A swipe
-        // to the side on the card goes to the next or the one before.
-        this._dotBox = new St.BoxLayout({style_class: 'kelp-media-dots', x_align: Clutter.ActorAlign.CENTER});
-        this._dots = new Reveal(this._dotBox);
-        this._dots.share = 0;
-        inner.add_child(this._dots);
-        this._chosen = null;
-        this._chosenAt = 0;
-        this._swipe = 0;
-        inner.reactive = true;
-        inner.connect('scroll-event', (_a, event) => this._onScroll(event));
+        this._inner = inner;
         const surface = new St.Bin({
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(inner, true),
         });
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false}, true);
+        const card = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+
+        // With more than one player, the edge of a second card shows under
+        // this one, as a stack of widgets on iOS. A click on the edge, or
+        // the mouse wheel over the card, brings the next player forward.
+        const edge = new St.Button({style_class: 'kelp-card kelp-media-stack', x_expand: true, can_focus: true});
+        edge.connect('clicked', () => this._step(1));
+        // Further back: dimmer than the card, and brighter under the pointer.
+        edge.opacity = MEDIA_STACK_OPACITY;
+        edge.connect('notify::hover', () => edge.ease({
+            opacity: edge.hover ? 255 : MEDIA_STACK_OPACITY, duration: BAR_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        }));
+        this._stack = new Reveal(sidebar.backdrop.wrap(edge, 'kelp-media-stack-shadow', {x_expand: true}, true));
+        this._stack.share = 0;
+        this._stackShown = false;
+        this._chosen = null;
+        this._chosenAt = 0;
+        this._wheel = 0;
+
+        this.actor = new St.BoxLayout({orientation: VERTICAL, x_expand: true, visible: false, reactive: true});
+        this.actor.add_child(card);
+        this.actor.add_child(this._stack);
+        this.actor.connect('scroll-event', (_a, event) => this._onScroll(event));
         this.slot = new CardSlot(this.actor, true);
 
         // Collapsed, the title, artist and position are shown next to the
@@ -2873,7 +2891,7 @@ class MediaCard {
         if (!all.includes(this._chosen) || playing.some(p => this._since.get(p) > this._chosenAt))
             this._chosen = null;
         this._player = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
-        this._syncDots();
+        this._syncStack();
         this._update();
     }
 
@@ -2883,64 +2901,85 @@ class MediaCard {
             return;
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
-        this._pick();
-    }
-
-    /** A swipe to the side of MEDIA_SWIPE px goes to the next player. */
-    _onScroll(event) {
-        const all = this._source.players;
-        if (all.length < 2 || event.get_scroll_direction() !== Clutter.ScrollDirection.SMOOTH)
-            return Clutter.EVENT_PROPAGATE;
-        if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
-            this._swipe = 0;
-            return Clutter.EVENT_PROPAGATE;
-        }
-        const [dx, dy] = event.get_scroll_delta();
-        if (Math.abs(dx) <= Math.abs(dy))
-            return Clutter.EVENT_PROPAGATE;
-        this._swipe += dx;
-        if (Math.abs(this._swipe) >= MEDIA_SWIPE) {
-            const step = Math.sign(this._swipe);
-            // One step per swipe: the rest of it moves nothing.
-            this._swipe = -Infinity * step;
-            const i = all.indexOf(this._player);
-            this._choose(all[(i + step + all.length) % all.length]);
-        }
-        return Clutter.EVENT_STOP;
-    }
-
-    /** A dot for each player, the shown one lit. */
-    _syncDots() {
-        const all = this._source.players;
-        const dots = this._dotBox.get_children();
-        while (dots.length > all.length)
-            dots.pop().destroy();
-        while (dots.length < all.length) {
-            const dot = new St.Button({
-                style_class: 'kelp-media-dot-button',
-                child: new St.Widget({style_class: 'kelp-media-dot'}),
-                can_focus: true,
-            });
-            dot.connect('clicked', () => this._choose(this._source.players[this._dotBox.get_children().indexOf(dot)]));
-            this._dotBox.add_child(dot);
-            dots.push(dot);
-        }
-        all.forEach((p, i) => {
-            dots[i].accessible_name = p.app?.get_name() ?? '';
-            if (p === this._player)
-                dots[i].add_style_pseudo_class('checked');
-            else
-                dots[i].remove_style_pseudo_class('checked');
+        // The shown player goes back into the stack and the next comes up
+        // out of it: the content leaves upward and the new one rises from
+        // under the card.
+        const inner = this._inner;
+        const half = MEDIA_SWITCH_MS / 2;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        inner.remove_all_transitions();
+        inner.ease({
+            opacity: 0, translation_y: -MEDIA_SWITCH_RISE * s, duration: half,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onStopped: finished => {
+                if (!finished)
+                    return;
+                this._pick();
+                inner.translation_y = MEDIA_SWITCH_RISE * s;
+                inner.ease({
+                    opacity: 255, translation_y: 0, duration: half,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                });
+            },
         });
-        const share = all.length > 1 ? 1 : 0;
-        if (this._dots.get_transition('share') ? this._dotsShare === share : this._dots.share === share)
+        if (!this.actor.mapped) {
+            inner.remove_all_transitions();
+            inner.opacity = 255;
+            inner.translation_y = 0;
+            this._pick();
+        }
+    }
+
+    /** The next player (1) or the one before (-1), in the order of the players. */
+    _step(direction) {
+        const all = this._source.players;
+        if (all.length < 2)
             return;
-        this._dotsShare = share;
-        this._dots.remove_transition('share');
+        const i = all.indexOf(this._player);
+        this._choose(all[(i + direction + all.length) % all.length]);
+    }
+
+    /** A step of the mouse wheel over the card, or MEDIA_SCROLL px of a smooth scroll, goes to the next player. */
+    _onScroll(event) {
+        if (this._source.players.length < 2)
+            return Clutter.EVENT_PROPAGATE;
+        switch (event.get_scroll_direction()) {
+        case Clutter.ScrollDirection.DOWN:
+            this._step(1);
+            return Clutter.EVENT_STOP;
+        case Clutter.ScrollDirection.UP:
+            this._step(-1);
+            return Clutter.EVENT_STOP;
+        case Clutter.ScrollDirection.SMOOTH: {
+            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
+                this._wheel = 0;
+                return Clutter.EVENT_STOP;
+            }
+            this._wheel += event.get_scroll_delta()[1];
+            if (Number.isFinite(this._wheel) && Math.abs(this._wheel) >= MEDIA_SCROLL) {
+                const step = Math.sign(this._wheel);
+                // One player for one scroll: the rest of it moves nothing.
+                this._wheel = Infinity * step;
+                this._step(step);
+            }
+            return Clutter.EVENT_STOP;
+        }
+        default:
+            return Clutter.EVENT_PROPAGATE;
+        }
+    }
+
+    /** The edge of the stack shows while there is more than one player. */
+    _syncStack() {
+        const shown = this._source.players.length > 1;
+        if (shown === this._stackShown)
+            return;
+        this._stackShown = shown;
+        this._stack.remove_transition('share');
         if (!this.actor.mapped)
-            this._dots.share = share;
+            this._stack.share = shown ? 1 : 0;
         else
-            this._dots.ease_property('share', share, {duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            this._stack.ease_property('share', shown ? 1 : 0, {duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
     }
 
     /** A player's status or track changed. _pick() also draws the card again. */

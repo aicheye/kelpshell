@@ -599,34 +599,24 @@
   spacing: 0;
 }
 
-/* One dot for each player when there is more than one, the shown one lit. */
-.kelp-media-dots {
-  padding-top: 4px;
+/* The edge of a second card under the media card while more than one
+   player is open: narrower by the card's padding on each side, its top
+   behind the card. */
+.kelp-media-stack-shadow {
+  margin: 0 12px;
+  border-radius: 0 0 9px 9px;
+  box-shadow: none;
 }
 
-.kelp-media-dot-button {
-  padding: 4px;
-  border-radius: 99px;
+.collapsed .kelp-media-stack-shadow {
+  margin: 0 6px;
 }
 
-.kelp-media-dot {
-  width: 6px;
+.kelp-media-stack {
   height: 6px;
-  border-radius: 99px;
-  background-color: rgba(255, 255, 255, 0.42);
-  transition-duration: 200ms; /* own: the 0.2 s of every show and hide */
-}
-
-.kelp-media-dot-button:hover .kelp-media-dot {
-  background-color: rgba(255, 255, 255, 0.62);
-}
-
-.kelp-media-dot-button:checked .kelp-media-dot {
-  background-color: #f4f4f6;
-}
-
-.collapsed .kelp-media-dot-button {
-  padding: 4px 2px;
+  padding: 0;
+  border-top-width: 0;
+  border-radius: 0 0 9px 9px;
 }
 
 /* ---------- media details ---------- */
