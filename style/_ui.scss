@@ -51,3 +51,134 @@
 .kelp-row-slider {
   margin: $space-1 $row-padding-x $space-3 $row-title-x;
 }
+
+/* ---------- panels: Control Center (lib/control.js) ---------- */
+
+.kelp-control-center {
+  width: $panel-width;
+  max-width: $panel-width;
+}
+/* Room between the groups of a panel: the tiles, the toggles, the sliders,
+   the buttons. */
+.kelp-panel-group {
+  padding-bottom: $space-3;
+}
+.kelp-tile {
+  border-radius: $tile-radius;
+  background-color: $fill-subtle;
+}
+.kelp-tile-main,
+.kelp-tile-more {
+  border-radius: $tile-radius;
+  transition-duration: $motion-fast;
+}
+.kelp-tile-main {
+  padding: $tile-padding;
+}
+.kelp-tile-more {
+  padding: 0 $space-3;
+  color: $text-secondary;
+}
+.kelp-tile-main:hover,
+.kelp-tile-main:selected,
+.kelp-tile-more:hover,
+.kelp-tile-more:selected,
+.kelp-toggle:hover .kelp-tile-icon,
+.kelp-toggle:selected .kelp-tile-icon {
+  background-color: $fill-hover;
+}
+.kelp-tile-main:active,
+.kelp-tile-more:active,
+.kelp-toggle:active .kelp-tile-icon {
+  background-color: $fill-pressed;
+}
+.kelp-tile-box {
+  spacing: $space-4;
+}
+.kelp-tile-icon {
+  width: $tile-icon;
+  height: $tile-icon;
+  border-radius: $radius-pill;
+  background-color: $fill-selected;
+  color: $icon;
+}
+.kelp-tile:checked .kelp-tile-icon,
+.kelp-toggle:checked .kelp-tile-icon {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+.kelp-tile-glyph {
+  icon-size: $icon-body;
+}
+.kelp-tile-title {
+  font-size: $text-body;
+  font-weight: $weight-bold;
+  color: $text;
+}
+.kelp-tile-detail {
+  font-size: $text-small;
+  color: $text-secondary;
+}
+.kelp-tile-more-glyph {
+  icon-size: $icon-small;
+}
+/* A small toggle: the round icon over its name. */
+.kelp-toggle {
+  padding: $space-2 0;
+  border-radius: $tile-radius;
+}
+.kelp-toggle-box {
+  spacing: $space-2;
+}
+.kelp-toggle-name {
+  font-size: $text-caption;
+  color: $text-secondary;
+}
+.kelp-toggle:checked .kelp-toggle-name {
+  color: $text;
+}
+.kelp-panel-sliders {
+  spacing: $space-1;
+}
+.kelp-slider-row {
+  spacing: $space-2;
+}
+.kelp-slider-icon {
+  padding: $space-3;
+  border-radius: $radius-pill;
+  color: $icon;
+  transition-duration: $motion-fast;
+}
+.kelp-slider-icon:hover {
+  background-color: $fill-hover;
+}
+.kelp-slider-row .kelp-tile-more {
+  padding: $space-3;
+}
+.kelp-panel-footer {
+  spacing: $space-2;
+  padding-top: $space-3;
+  border-top: 1px solid $line;
+}
+.kelp-panel-button {
+  width: $tile-icon;
+  height: $tile-icon;
+  border-radius: $radius-pill;
+  background-color: $fill-subtle;
+  color: $icon;
+  transition-duration: $motion-fast;
+}
+.kelp-panel-button:hover,
+.kelp-panel-button:selected {
+  background-color: $fill-selected;
+}
+.kelp-panel-button:active {
+  background-color: $fill-pressed;
+}
+.kelp-panel-button-icon {
+  icon-size: $icon-body;
+}
+/* The row that leads back from a page. */
+.kelp-row-back .kelp-row-title {
+  font-weight: $weight-bold;
+}

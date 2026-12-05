@@ -299,8 +299,7 @@ export default class Kelpshell extends Extension {
         this.rehearsal.add('clipboard', () => this.clipboard?.rehearse());
         this.rehearsal.add('calendar', () =>
             this.tweaks?.rehearseMenu('dateMenu', this.sidebar?.calendarSource, 0));
-        this.rehearsal.add('quick settings', () =>
-            this.tweaks?.rehearseMenu('quickSettings', this.sidebar?.quickSettingsSource, 1));
+        this.rehearsal.add('control center', () => this.sidebar?.rehearseControlCenter());
         this.rehearsal.add('outputs', () => this.sidebar?.rehearseOutputs());
         this.rehearsal.add('background apps', () => this.sidebar?.rehearseBackground());
         this.rehearsal.enable();
@@ -544,6 +543,10 @@ export default class Kelpshell extends Extension {
                 modes: Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP,
             },
             'toggle-sidebar': {run: () => this.sidebar.toggleCollapsed(), modes: ANY},
+            'control-center': {
+                run: () => this.sidebar.toggleControlCenter(),
+                modes: Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP,
+            },
             'blank-screen': {run: () => this.blank.start()},
             'shortcuts': {run: () => this.cheatsheet.toggle(), modes: ANY | Shell.ActionMode.POPUP},
         };

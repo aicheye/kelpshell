@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The one kind of popup beside the sidebar: the menus of the cards and the
+// panels (lib/control.js). It is a list level with what it was opened
+// from, comes out of the sidebar as the floating cards do (lib/motion.js),
+// and can show pages: a row that leads further shows its page in place,
+// with a row at the top that leads back, as Control Center on macOS and
+// quick settings on Windows 11 do.
+
+import Clutter from 'gi://Clutter';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {anchorRect, besidePlace} from './apart.js';
+import {comeOut, goIn, SLIDE} from './motion.js';
+import {easeSettled} from './settle.js';
+import {menuRow} from './ui.js';
+import {endRehearsal} from './warm.js';
+
+const VERTICAL = Clutter.Orientation.VERTICAL;
+
+// ms: a page that comes in, and the height that follows it.
+const PAGE_MS = 200;
+
+function scaleFactor() {
+    return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+}
+
+/**
+ * A list shown next to the sidebar, level with the actor it was opened
+ * from. A press outside it or Escape closes it. A subclass fills this._list
+ * in _fill(), and keeps the rows that can be chosen in this._rows, each
+ * made with _row() or _add().
+ *
+ * push(page) shows a page in place of the list: page.title is the text of
+ * the row that leads back, page.fill(menu) adds its rows with menu._add()
+ * and menu._list as _fill() does, and page.enter() and page.leave(), when
+ * there, are called as it is shown and as it is left. Escape, Left and the
+ * row at the top lead back.
+ */
+export class SideMenu {
+    constructor(sidebar, styleClass) {
+        this._sidebar = sidebar;
+        this._rows = [];
+        this._selected = -1;
+        this._anchor = null;
+        this._pages = [];
+        this.isOpen = false;
+
+        this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
+        // As in lib/downloads.js: a press outside closes the menu, the
+        // focus goes to what was pressed, and the event is not stopped.
+        this._overlay.connect('button-press-event', (_a, event) => {
+            if (!this._box.contains(global.stage.get_event_actor(event))) {
+                const [x, y] = event.get_coords();
+                this.close();
+                this._sidebar.tiling.focusAt(x, y);
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
+
+        this._list = new St.BoxLayout({style_class: 'kelp-side-list', orientation: VERTICAL});
+        this._surface = new St.BoxLayout({
+            style_class: `kelp-card kelp-side-menu ${styleClass}`,
+            orientation: VERTICAL,
+            reactive: true,
+        });
+        this._surface.add_child(this._list);
+        this._box = sidebar.backdrop.wrap(this._surface, 'kelp-shadow-float', {}, true);
+        this._overlay.add_child(this._box);
+        // The height is only right once the list has been laid out, and a
+        // row that comes or goes changes it.
+        this._box.connect('notify::height', () => this._place());
+        Main.layoutManager.addTopChrome(this._overlay);
+    }
+
+    destroy() {
+        this.close(false);
+        Main.layoutManager.removeChrome(this._overlay);
+        this._overlay.destroy();
+        this._overlay = this._box = this._surface = this._list = null;
+    }
+
+    /** anchor: the actor the menu is level with. */
+    toggle(anchor) {
+        if (this.isOpen)
+            this.close();
+        else
+            this.open(anchor);
+    }
+
+    /**
+     * For lib/warm.js: the menu with its rows, at the place it opens at
+     * from anchor, not shown. null while it is open.
+     */
+    rehearse(anchor) {
+        const monitor = Main.layoutManager.primaryMonitor;
+        // Visible after a close for as long as it fades.
+        if (this.isOpen || !monitor || !this._overlay || this._overlay.visible)
+            return null;
+        this._anchor = anchor;
+        this._fill(true);
+        this._overlay.set_position(monitor.x, monitor.y);
+        this._overlay.set_size(monitor.width, monitor.height);
+        this._place();
+        // Drawn at all only when it is not see-through, see lib/warm.js.
+        this._box.opacity = 255;
+        this._box.translation_x = 0;
+        return {actor: this._overlay, isOpen: () => this.isOpen};
+    }
+
+    /** The list has changed: the rows of an open menu follow it. */
+    _rebuild() {
+        if (this.isOpen)
+            this._fillPage();
+    }
+
+    /** The page on top, or the list of _fill() when there is none. */
+    _fillPage() {
+        const page = this._pages.at(-1);
+        if (!page) {
+            this._fill(false);
+            return;
+        }
+        this._list.destroy_all_children();
+        this._rows = [];
+        this._selected = -1;
+        this._add(menuRow({icon: 'go-previous-symbolic', title: page.title, styleClass: 'kelp-row-back'}),
+            () => this.pop());
+        page.fill(this);
+    }
+
+    /** Show page in place of what is shown, see the class comment. */
+    push(page) {
+        if (!this.isOpen)
+            return;
+        this._pages.push(page);
+        page.enter?.();
+        this._turn(1);
+    }
+
+    /** Back to what was shown before the page on top. */
+    pop() {
+        const page = this._pages.pop();
+        if (!page)
+            return;
+        page.leave?.();
+        this._turn(-1);
+    }
+
+    /** Leave every page, the one on top first. */
+    _leaveAll() {
+        for (const page of this._pages.reverse())
+            page.leave?.();
+        this._pages = [];
+    }
+
+    /**
+     * Fill the menu for the page that is now on top. The rows come in
+     * SLIDE px from the side the page lies on (1: further, -1: back) as
+     * they fade in, and the menu takes its new height over the same time.
+     */
+    _turn(direction) {
+        const from = this._box.height;
+        this._fillPage();
+        const [, to] = this._box.get_preferred_height(this._box.width);
+        this._list.remove_all_transitions();
+        this._list.opacity = 0;
+        this._list.translation_x = direction * SLIDE * scaleFactor();
+        this._list.ease({
+            opacity: 255,
+            translation_x: 0,
+            duration: PAGE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+        this._box.remove_transition('height');
+        this._box.height = from;
+        this._box.ease({
+            height: to,
+            duration: PAGE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: finished => {
+                if (finished && this._box)
+                    this._box.height = -1;
+            },
+        });
+    }
+
+    open(anchor) {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (this.isOpen || !monitor)
+            return;
+        endRehearsal(this._overlay);
+        const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
+        if (!grab)
+            return;
+        this._grab = grab;
+        this.isOpen = true;
+        this._anchor = anchor;
+        // A page turn that was cut short by a close left a height.
+        this._box.remove_transition('height');
+        this._box.height = -1;
+        this._fill(false);
+
+        this._overlay.set_position(monitor.x, monitor.y);
+        this._overlay.set_size(monitor.width, monitor.height);
+        this._overlay.reactive = true;
+        // Shown before it is placed: hidden, the list reports a wrong
+        // height until it has been shown once.
+        this._overlay.show();
+        this._place();
+        this._overlay.grab_key_focus();
+
+        const entrance = this._entrance();
+        if (!entrance) {
+            // Out of the sidebar as the floating cards come (lib/motion.js).
+            comeOut(this._box, 0, {fresh: true});
+            return;
+        }
+        this._box.remove_all_transitions();
+        this._box.opacity = 0;
+        const [property, offset, duration] = entrance;
+        this._box[property] = offset * scaleFactor();
+        // Once the first frame is drawn, see settle.js.
+        easeSettled(this._box, {
+            opacity: 255,
+            [property]: 0,
+            duration,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    /**
+     * How the menu comes in: [the translation it moves along, where it
+     * starts in logical px, ms], or null to come out of the sidebar and go
+     * back into it as the floating cards do (lib/motion.js).
+     */
+    _entrance() {
+        return null;
+    }
+
+    close(animate = true) {
+        if (!this.isOpen)
+            return;
+        this.isOpen = false;
+        this._leaveAll();
+        Main.popModal(this._grab);
+        this._grab = null;
+        // The pointer is over what is under the menu again at once, and
+        // not only when the menu has faded.
+        this._overlay.reactive = false;
+        if (!this._entrance()) {
+            goIn(this._box, {
+                animate,
+                onStopped: finished => {
+                    if (finished)
+                        this._overlay.hide();
+                },
+            });
+            return;
+        }
+        this._box.remove_all_transitions();
+        if (!animate) {
+            this._overlay.hide();
+            return;
+        }
+        this._box.ease({
+            opacity: 0,
+            duration: 100,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => this._overlay.hide(),
+        });
+    }
+
+    /** Next to the cards as the floating cards are, see besidePlace() in lib/apart.js. */
+    _place() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!this._box || !this._anchor || !monitor)
+            return;
+        const [, , width, height] = this._box.get_preferred_size();
+        const {x, y} = besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
+        this._box.set_position(x - monitor.x, y - monitor.y);
+    }
+
+    /**
+     * A row that can be chosen: row.actor is the button, row.run() is what
+     * a click on it or Return does. The row under the pointer is the
+     * chosen one.
+     */
+    _row(row) {
+        row.actor.connect('clicked', () => row.run());
+        row.actor.connect('motion-event', () => {
+            const index = this._rows.indexOf(row);
+            if (index >= 0 && index !== this._selected)
+                this._select(index);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        return row;
+    }
+
+    /** Add a row made with menuRow() (lib/ui.js); run(): what a click or Return does. */
+    _add(row, run) {
+        this._list.add_child(row.actor);
+        this._rows.push(this._row({actor: row.actor, run}));
+    }
+
+    _select(index) {
+        const n = this._rows.length;
+        if (n === 0)
+            return;
+        this._selected = (index + n) % n;
+        this._rows.forEach((row, i) => {
+            if (i === this._selected)
+                row.actor.add_style_pseudo_class('selected');
+            else
+                row.actor.remove_style_pseudo_class('selected');
+        });
+    }
+
+    _onKey(event) {
+        const at = this._selected;
+        switch (event.get_key_symbol()) {
+        case Clutter.KEY_Escape:
+            if (this._pages.length > 0)
+                this.pop();
+            else
+                this.close();
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_Left:
+        case Clutter.KEY_BackSpace:
+            if (this._pages.length === 0)
+                return Clutter.EVENT_PROPAGATE;
+            this.pop();
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_Down:
+        case Clutter.KEY_Tab:
+            this._select(at + 1);
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_Up:
+        case Clutter.KEY_ISO_Left_Tab:
+            this._select(at < 0 ? -1 : at - 1);
+            return Clutter.EVENT_STOP;
+        case Clutter.KEY_Return:
+        case Clutter.KEY_KP_Enter:
+            this._rows[at]?.run();
+            return Clutter.EVENT_STOP;
+        default:
+            return Clutter.EVENT_PROPAGATE;
+        }
+    }
+}

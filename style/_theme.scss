@@ -132,3 +132,10 @@ $scroll-handle-active: fg(0.45);
 // meter's outline.
 $line-strong: fg(0.22);
 $text-selection: fg(0.30);
+
+// Control Center (lib/control.js): its tiles are rows of the popup, and the
+// round icon in a tile is a capsule, so it needs no radius of its own.
+$panel-width: 340px;
+$tile-icon: $row-height;
+$tile-radius: $radius-popup-row;
+$tile-padding: $space-3;

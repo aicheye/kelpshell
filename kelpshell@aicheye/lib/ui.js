@@ -9,6 +9,23 @@ import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
+
+const VERTICAL = Clutter.Orientation.VERTICAL;
+const CENTER = Clutter.ActorAlign.CENTER;
+
+function check(actor, on) {
+    if (on)
+        actor.add_style_pseudo_class('checked');
+    else
+        actor.remove_style_pseudo_class('checked');
+}
+
+function ellipsized(label) {
+    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    return label;
+}
+
 /**
  * A row of a menu, as macOS draws one: an icon, a title, a second text
  * after the title, and at the end a check mark or another widget.
@@ -77,4 +94,111 @@ export function menuHeading(text) {
 /** A line between two groups of rows. */
 export function menuSeparator() {
     return new St.Widget({style_class: 'kelp-row-separator', x_expand: true});
+}
+
+/** A round button with an icon, in a row of them at the foot of a panel. */
+export function iconButton(iconName, accessibleName) {
+    return new St.Button({
+        style_class: 'kelp-panel-button',
+        child: new St.Icon({icon_name: iconName, style_class: 'kelp-panel-button-icon'}),
+        accessible_name: accessibleName,
+        can_focus: true,
+    });
+}
+
+/**
+ * A tile of Control Center, as macOS has them: a round icon, a title and a
+ * line under it. The tile turns what it stands for on or off; more adds a
+ * › at its end that opens its page.
+ *
+ * Returns {actor, main, more, sync}: main is the button of the tile, more
+ * the one of the › or null, and sync({gicon, title, detail, checked})
+ * shows a state. Checked, the icon has the accent colour.
+ */
+export function tile({more = false} = {}) {
+    const icon = new St.Icon({style_class: 'kelp-tile-glyph'});
+    const iconBin = new St.Bin({style_class: 'kelp-tile-icon', child: icon, y_align: CENTER});
+    const title = ellipsized(new St.Label({style_class: 'kelp-tile-title'}));
+    const detail = ellipsized(new St.Label({style_class: 'kelp-tile-detail'}));
+    const text = new St.BoxLayout({orientation: VERTICAL, x_expand: true, y_align: CENTER});
+    text.add_child(title);
+    text.add_child(detail);
+    const box = new St.BoxLayout({style_class: 'kelp-tile-box', x_expand: true});
+    box.add_child(iconBin);
+    box.add_child(text);
+    const main = new St.Button({style_class: 'kelp-tile-main', child: box, x_expand: true, can_focus: true});
+    const actor = new St.BoxLayout({style_class: 'kelp-tile', x_expand: true});
+    actor.add_child(main);
+    let moreButton = null;
+    if (more) {
+        moreButton = new St.Button({
+            style_class: 'kelp-tile-more',
+            child: new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'}),
+            accessible_name: 'More',
+            can_focus: true,
+            y_expand: true,
+        });
+        actor.add_child(moreButton);
+    }
+    const sync = state => {
+        icon.gicon = state.gicon;
+        title.text = state.title ?? '';
+        detail.text = state.detail ?? '';
+        detail.visible = !!state.detail;
+        check(actor, state.checked);
+    };
+    return {actor, main, more: moreButton, sync};
+}
+
+/**
+ * A small tile: a round icon over its name, four to a row, for what is
+ * only on or off (Night Light, Dark Style). Returns {actor, sync} as tile().
+ */
+export function toggleButton() {
+    const icon = new St.Icon({style_class: 'kelp-tile-glyph'});
+    const name = ellipsized(new St.Label({style_class: 'kelp-toggle-name', x_align: CENTER}));
+    const box = new St.BoxLayout({orientation: VERTICAL, style_class: 'kelp-toggle-box'});
+    box.add_child(new St.Bin({style_class: 'kelp-tile-icon', child: icon, x_align: CENTER}));
+    box.add_child(name);
+    const actor = new St.Button({style_class: 'kelp-toggle', child: box, x_expand: true, can_focus: true});
+    const sync = state => {
+        icon.gicon = state.gicon;
+        name.text = state.title ?? '';
+        actor.accessible_name = state.title ?? '';
+        check(actor, state.checked);
+    };
+    return {actor, sync};
+}
+
+/**
+ * A slider with the icon of what it sets before it, as the sliders of
+ * Control Center: a click on the icon mutes, more adds a › that opens its
+ * page. Returns {actor, button, icon, slider, more}.
+ */
+export function sliderRow({more = false} = {}) {
+    const icon = new St.Icon({style_class: 'kelp-icon'});
+    const button = new St.Button({style_class: 'kelp-slider-icon', child: icon, can_focus: true});
+    const slider = new Slider(0);
+    slider.add_style_class_name('kelp-slider');
+    slider.x_expand = true;
+    slider.y_align = CENTER;
+    const actor = new St.BoxLayout({style_class: 'kelp-slider-row', x_expand: true});
+    actor.add_child(button);
+    actor.add_child(slider);
+    let moreButton = null;
+    if (more) {
+        moreButton = new St.Button({
+            style_class: 'kelp-tile-more',
+            child: new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'}),
+            accessible_name: 'More',
+            can_focus: true,
+        });
+        actor.add_child(moreButton);
+    }
+    return {actor, button, icon, slider, more: moreButton};
+}
+
+/** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
+export function panelGroup(styleClass = '') {
+    return new St.BoxLayout({style_class: `kelp-panel-group ${styleClass}`.trim(), orientation: VERTICAL, x_expand: true});
 }
