@@ -40,10 +40,9 @@
 //   - a player starting here claims them (control 0x06, "owns
 //     connection"), and the sound to them is started again so that it
 //     comes from here;
-//   - another device taking them pauses the players here after 3 s, and a
-//     notification offers to move them back. Let go again within 20 s (a
-//     notification read aloud on the iPhone, a call), the players play
-//     again;
+//   - another device taking them pauses the players here at once, and a
+//     notification offers to move them back. After a call there the
+//     players play again, as on a Mac; after media they stay paused;
 //   - dropped while the pods switched which one is primary, they are
 //     connected again.
 //
@@ -221,7 +220,6 @@ const KEYS_DELAY_MS = 2000;
 const HANDOFF_KEEP_MS = 300;
 const HANDOFF_PLAY_DELAY_MS = 500;
 const HANDOFF_SETTLE_MS = 1500;
-const HANDOFF_RESUME_WINDOW_MS = 20000;
 const HANDOFF_CHECK_MS = 2500;
 const TIPI_RECONNECT_FIRST_MS = 2000;
 const TIPI_RECONNECT_NEXT_MS = 5000;
@@ -252,6 +250,9 @@ const HOST_STATE_MASK = 0x0f;
 // The laptop counts as in use with input this recent: a Mac in use takes
 // AirPods whose case opens even while an iPhone has them idle.
 const IN_USE_MS = 60000;
+// AirPods that another device took from here are not taken back from an
+// advertisement for this long, ms.
+const RECLAIM_AFTER_MS = 300000;
 // Advertisements weaker than this are not of AirPods near this computer.
 const ADVERT_RSSI = -80;
 // Without their IRK, AirPods of the same model this close are taken for
@@ -395,7 +396,6 @@ class Handoff {
         this.taken = false;     // another device had them since this one
         this.here = false;      // they play from this computer
         this._source = null;
-        this._takenAt = 0;
         this._call = false;
         this._paused = false;
         this._triedAgain = false;
@@ -457,12 +457,10 @@ class Handoff {
             this._cancel('resume');
             this._cancel('check');
             this.taken = true;
-            if (this._paused) {
+            if (this._paused)
                 this._call ||= call;
-            } else {
-                this._takenAt = GLib.get_monotonic_time();
+            else
                 this._call = call;
-            }
             if (!this._ids.keep) {
                 this._after('keep', HANDOFF_KEEP_MS, () => {
                     if (this._paused)
@@ -478,11 +476,12 @@ class Handoff {
                 // Only for a moment: what was playing here plays again.
                 this._cancel('keep');
                 this._restartIn(HANDOFF_SETTLE_MS);
-            } else if (this._paused && (this._call ||
-                GLib.get_monotonic_time() - this._takenAt < HANDOFF_RESUME_WINDOW_MS * 1000)) {
-                // Borrowed, unless the other device takes them again at once.
+            } else if (this._paused && this._call) {
+                // A call on the other device ended: back here, as on a Mac.
+                // Not after media there: a pause between two tracks on the
+                // iPhone is no end of it.
                 this._after('resume', HANDOFF_SETTLE_MS, () => {
-                    log('another device only borrowed the AirPods: playing again here');
+                    log('the call on the other device ended: playing again here');
                     this._paused = false;
                     this._cb.resume();
                     this._restartIn(HANDOFF_PLAY_DELAY_MS);
@@ -507,7 +506,6 @@ class Handoff {
             return;
         log('the sound to the AirPods stopped while playing: another device took them');
         this.taken = true;
-        this._takenAt = GLib.get_monotonic_time();
         this._call = false;
         this._paused = true;
         this._cb.pause(() => this._cb.kept(true));
@@ -1197,7 +1195,9 @@ class Pods {
         const now = GLib.get_monotonic_time();
         const fresh = before && now - before.at < ADVERT_FRESH_MS * 1000;
         this.advert = {...advert, battery, at: now};
-        if (advert.lidOpen && !(fresh && before.lidOpen))
+        // Worn, the lid byte keeps what it had: an opening only with the
+        // buds out of the ears.
+        if (advert.lidOpen && !advert.inEar && !(fresh && before.lidOpen))
             return 'opened';
         if (!advert.lidOpen && fresh && before.lidOpen)
             return 'closed';
@@ -1228,6 +1228,7 @@ export class AirPods {
         this._pods = new Map();
         // The players this paused, by reason ('ears', 'handoff'), by bus name.
         this._paused = {ears: new Set(), handoff: new Set()};
+        this._movedAt = 0;
         // The volume before a conversation lowered it, and the one it was
         // lowered to: {sink, before, lowered}.
         this._ducked = null;
@@ -1304,13 +1305,21 @@ export class AirPods {
                 this._syncScan();
             });
 
-        // A player that starts playing claims the AirPods, as on a Mac.
+        // A player that starts playing claims the AirPods, as on a Mac. Only
+        // a change to Playing: a player sends Playing again with a new
+        // track, and that is not a start.
+        this._statuses = new Map();
         this._playbackId = Gio.DBus.session.signal_subscribe(null,
             'org.freedesktop.DBus.Properties', 'PropertiesChanged', '/org/mpris/MediaPlayer2',
             'org.mpris.MediaPlayer2.Player', Gio.DBusSignalFlags.NONE,
-            (_c, _sender, _path, _iface, _signal, params) => {
+            (_c, sender, _path, _iface, _signal, params) => {
                 const [, changed] = params.deepUnpack();
-                if (changed.PlaybackStatus?.deepUnpack() === 'Playing')
+                const status = changed.PlaybackStatus?.deepUnpack();
+                if (!status)
+                    return;
+                const before = this._statuses.get(sender);
+                this._statuses.set(sender, status);
+                if (status === 'Playing' && before !== 'Playing')
                     this._playbackStarted();
             });
         Main.sessionMode.connectObject('updated', () => this._syncScan(), this);
@@ -1660,7 +1669,13 @@ export class AirPods {
         const idle = state === HOST_STATE_IDLE;
         const worn = a.inEar && !a.bothInCase;
         const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
-        if ((free || (idle && inUse)) && (trigger === 'lid' || worn)) {
+        // Idle with another device while this computer is in use: as a Mac
+        // in use, it takes them when the case opens or they are put in.
+        // Not for a while after another device took them from here: they
+        // went back and forth.
+        const takenLately = GLib.get_monotonic_time() - this._movedAt < RECLAIM_AFTER_MS * 1000;
+        if ((free && (trigger === 'lid' || worn)) ||
+            (idle && inUse && !takenLately && (trigger === 'lid' || worn))) {
             log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${trigger === 'lid' ? 'open' : 'worn'}, connecting`);
             pods.connect();
         // Idle with another device: only for playback started here.
@@ -1723,6 +1738,7 @@ export class AirPods {
 
     /** Another device kept the AirPods. wasHere: they played from this computer before. */
     moved(pods, wasHere) {
+        this._movedAt = GLib.get_monotonic_time();
         if (!wasHere || !this.values.switching)
             return;
         const other = pods.otherDevice ?? 'another device';

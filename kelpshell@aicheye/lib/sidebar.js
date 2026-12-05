@@ -25,7 +25,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
-import {CONTROL, HOLD_BIT, MODE, OFF, ON} from './airpods.js';
+import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
 import {apartRect, windowRects} from './apart.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
@@ -4328,10 +4328,8 @@ function airpodsOf(airpods, device, stream) {
 /** An icon of AirPods: a pair of buds, or headphones for AirPods Max. */
 function airpodsIcon(pods) {
     if (pods.kind === 'max')
-        return Gio.ThemedIcon.new('audio-headphones-symbolic');
-    const uri = GLib.Uri.resolve_relative(import.meta.url,
-        '../data/icons/kelp-airpods-symbolic.svg', GLib.UriFlags.NONE);
-    return Gio.FileIcon.new(Gio.File.new_for_uri(uri));
+        return airpodsSymbol('kelp-airpods-max-symbolic') ?? Gio.ThemedIcon.new('audio-headphones-symbolic');
+    return airpodsSymbol('kelp-airpods-symbolic');
 }
 
 /**
@@ -5516,7 +5514,9 @@ const AIRPODS_MODES = {
 // A battery at or under this, percent, is drawn red.
 const AIRPODS_LOW = 20;
 // Logical px: the picture in the popup.
-const AIRPODS_PICTURE_POPUP = 96;
+const AIRPODS_PICTURE_POPUP = 120;   // also in .kelp-airpods-popup-picture
+// ms: the button and the line of text fade into each other.
+const AIRPODS_FADE_MS = 180;
 // The popup is shown this long after AirPods connect, ms.
 const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
@@ -5538,7 +5538,7 @@ function airpodsPicture(pods, size) {
     const s = scaleFactor();
     const fallback = actor => {
         const icon = new St.Icon({
-            icon_name: pods.kind === 'max' ? 'audio-headphones-symbolic' : 'audio-headset-symbolic',
+            gicon: airpodsIcon(pods),
             icon_size: Math.round(size * 0.6),
             x_expand: true, y_expand: true,
             x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
@@ -5555,101 +5555,180 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
-// The battery of one part of the AirPods: a bar and its percent under it,
-// after a letter for a bud. Red when low, green while it charges.
-class AirPodsLevel {
+// How long a ring takes to sweep to its level, ms.
+const AIRPODS_FILL_MS = 600;
+// Buds whose levels are this close show as one ring, as on iOS.
+const AIRPODS_PAIR_SPREAD = 10;
+// px: the width of a ring's line.
+const AIRPODS_RING_LINE = 3;
+// Ring colours: green while it charges, red when low.
+const AIRPODS_CHARGING = [0x2e / 255, 0xc2 / 255, 0x7e / 255];
+const AIRPODS_LOW_COLOR = [0xe0 / 255, 0x1b / 255, 0x24 / 255];
+
+/**
+ * An AirPods icon by its name: Apple's symbol where dev/airpods-symbols.sh
+ * wrote it, else the one in data/icons, else null.
+ */
+function airpodsSymbol(name) {
+    const own = Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, 'symbols', `${name}.svg`]));
+    if (own.query_exists(null))
+        return Gio.FileIcon.new(own);
+    const uri = GLib.Uri.resolve_relative(import.meta.url, `../data/icons/${name}.svg`, GLib.UriFlags.NONE);
+    const file = Gio.File.new_for_uri(uri);
+    return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
+}
+
+// The battery of one part of the AirPods as iOS shows it: a ring that goes
+// round as far as the level, a sign of the part inside, the percent under
+// it. Green while it charges, red when low.
+class AirPodsRing {
     constructor() {
-        this._bar = new FillBar('kelp-airpods-level-fill', {
-            style_class: 'kelp-airpods-level-bar', x_expand: true,
-        });
-        this._text = label('', 'kelp-airpods-level-text', {x_align: Clutter.ActorAlign.CENTER});
-        this.actor = new St.BoxLayout({
-            style_class: 'kelp-airpods-level', orientation: VERTICAL, x_expand: true,
-        });
-        this.actor.add_child(this._bar);
+        this._area = new St.DrawingArea({style_class: 'kelp-airpods-ring'});
+        this._area.connect('repaint', area => this._paint(area));
+        this._sign = new St.Icon({style_class: 'kelp-airpods-ring-sign'});
+        this._letter = label('', 'kelp-airpods-ring-letter');
+        const stack = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        stack.add_child(this._area);
+        for (const sign of [this._sign, this._letter]) {
+            sign.x_align = sign.y_align = Clutter.ActorAlign.CENTER;
+            stack.add_child(sign);
+        }
+        this._text = label('', 'kelp-airpods-ring-text', {x_align: Clutter.ActorAlign.CENTER});
+        this.actor = new St.BoxLayout({style_class: 'kelp-airpods-ring-box', orientation: VERTICAL});
+        this.actor.add_child(stack);
         this.actor.add_child(this._text);
-        this.from = this.to = 0;
+        this.fraction = this.from = this.to = 0;
+        this._color = null;
     }
 
-    /** caption: 'L', 'R' or 'Case' before the percent; battery: {level, charging} or null. */
-    set(caption, battery, fromZero) {
-        this.actor.visible = !!battery;
-        if (!battery)
-            return;
-        this.from = fromZero ? 0 : this._bar.fraction;
-        this.to = Math.max(0, Math.min(1, battery.level / 100));
-        this._text.text = caption ? `${caption} ${battery.level}%` : `${battery.level}%`;
-        const style = (name, on) => on
-            ? this.actor.add_style_class_name(name) : this.actor.remove_style_class_name(name);
-        style('charging', battery.charging);
-        style('low', !battery.charging && battery.level <= AIRPODS_LOW);
+    /**
+     * part: 'pair', 'left', 'right', 'case' or 'headset'; battery:
+     * {level, charging}, or null where it is not known. From the fraction
+     * it shows, or from empty with fromZero.
+     */
+    set(part, battery, fromZero) {
+        const icon = airpodsSymbol({
+            pair: 'kelp-airpods-symbolic', case: 'kelp-airpods-case-symbolic',
+            left: 'kelp-airpods-left-symbolic', right: 'kelp-airpods-right-symbolic',
+            headset: 'kelp-airpods-max-symbolic',
+        }[part]) ?? (part === 'headset' ? Gio.ThemedIcon.new('audio-headphones-symbolic') : null);
+        this._sign.visible = !!icon;
+        if (icon)
+            this._sign.gicon = icon;
+        this._letter.visible = !icon;
+        this._letter.text = part === 'left' ? 'L' : 'R';
+        this._text.text = battery ? `${battery.level}%` : '–';
+        this.from = fromZero ? 0 : this.fraction;
+        this.to = battery ? Math.max(0, Math.min(1, battery.level / 100)) : 0;
+        this._color = null;
+        if (battery?.charging)
+            this._color = AIRPODS_CHARGING;
+        else if (battery && battery.level <= AIRPODS_LOW)
+            this._color = AIRPODS_LOW_COLOR;
     }
 
-    /** t: 0 to 1 of the way from the fill it had to the new one. */
+    /** t: 0 to 1 of the way from the level it showed to the new one. */
     step(t) {
-        this._bar.fraction = this.from + (this.to - this.from) * t;
+        this.fraction = this.from + (this.to - this.from) * t;
+        this._area.queue_repaint();
+    }
+
+    _paint(area) {
+        const cr = area.get_context();
+        const [w, h] = area.get_surface_size();
+        const fg = area.get_theme_node().get_foreground_color();
+        const line = AIRPODS_RING_LINE * scaleFactor();
+        const r = Math.min(w, h) / 2 - line / 2;
+        cr.setLineWidth(line);
+        cr.setLineCap(1);   // round
+        cr.setSourceRGBA(fg.red / 255, fg.green / 255, fg.blue / 255, 0.16);
+        cr.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
+        cr.stroke();
+        if (this.fraction > 0.005) {
+            const [red, green, blue] = this._color ?? [fg.red / 255, fg.green / 255, fg.blue / 255];
+            cr.setSourceRGBA(red, green, blue, this._color ? 1 : 0.9);
+            cr.arc(w / 2, h / 2, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * this.fraction);
+            cr.stroke();
+        }
+        cr.$dispose();
     }
 }
 
-// How long the bars take to fill, ms.
-const AIRPODS_FILL_MS = 500;
-
-/** The levels of all parts: left, right and case, or the one of AirPods Max. */
+/**
+ * The rings of the AirPods: one for both buds when their levels are close,
+ * else one each, and one for the case; one for AirPods Max.
+ */
 class AirPodsLevels {
     constructor(styleClass = '') {
-        this._parts = {
-            left: new AirPodsLevel(),
-            right: new AirPodsLevel(),
-            case: new AirPodsLevel(),
-            headset: new AirPodsLevel(),
-        };
-        this.actor = new St.BoxLayout({style_class: `kelp-airpods-levels ${styleClass}`, x_expand: true});
-        for (const part of Object.values(this._parts))
-            this.actor.add_child(part.actor);
+        this._rings = [new AirPodsRing(), new AirPodsRing(), new AirPodsRing()];
+        this.actor = new St.BoxLayout({style_class: `kelp-airpods-levels ${styleClass}`, x_align: Clutter.ActorAlign.CENTER});
+        for (const ring of this._rings)
+            this.actor.add_child(ring.actor);
         this._timeline = null;
+    }
+
+    /** The parts to show, as [part, battery]. */
+    static parts(battery, kind) {
+        if (kind === 'max')
+            return [['headset', battery.headset]];
+        const {left, right} = battery;
+        const pair = left && right && left.charging === right.charging &&
+            Math.abs(left.level - right.level) <= AIRPODS_PAIR_SPREAD;
+        if (pair)
+            return [['pair', left.level < right.level ? left : right], ['case', battery.case]];
+        // Unknown both: two empty rings, which fill once known.
+        const buds = [['left', left], ['right', right]].filter(([, b]) => b || (!left && !right));
+        return [...buds, ['case', battery.case]];
     }
 
     /**
      * battery: {left, right, case, headset}, each {level, charging} or
-     * null. The bars go to their new fill over AIRPODS_FILL_MS, from empty
-     * with fromZero.
+     * null; kind: 'buds' or 'max'. The rings sweep to their levels over
+     * AIRPODS_FILL_MS, from empty with fromZero.
      */
-    set(battery, fromZero = false) {
-        this._parts.left.set('L', battery.left, fromZero);
-        this._parts.right.set('R', battery.right, fromZero);
-        this._parts.case.set('Case', battery.case, fromZero);
-        this._parts.headset.set('', battery.headset, fromZero);
+    set(battery, kind, fromZero = false) {
+        const parts = AirPodsLevels.parts(battery, kind);
+        this._rings.forEach((ring, i) => {
+            ring.actor.visible = i < parts.length;
+            if (i < parts.length)
+                ring.set(...parts[i], fromZero);
+        });
         this._timeline?.stop();
-        const parts = Object.values(this._parts);
+        const rings = this._rings.filter(r => r.actor.visible);
         if (!St.Settings.get().enable_animations) {
-            parts.forEach(p => p.step(1));
+            rings.forEach(r => r.step(1));
             return;
         }
-        parts.forEach(p => p.step(0));
+        rings.forEach(r => r.step(0));
         this._timeline = new Clutter.Timeline({actor: this.actor, duration: AIRPODS_FILL_MS});
         this._timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
-        this._timeline.connect('new-frame', tl => parts.forEach(p => p.step(tl.get_progress())));
-        this._timeline.connect('completed', () => parts.forEach(p => p.step(1)));
+        this._timeline.connect('new-frame', tl => rings.forEach(r => r.step(tl.get_progress())));
+        this._timeline.connect('completed', () => rings.forEach(r => r.step(1)));
         this._timeline.start();
     }
 }
 
 // The card of the AirPods next to the sidebar, as iOS shows one when their
-// case opens: their picture, their name and the battery of each part,
-// whose bars fill as it comes in. It comes when the case of the AirPods
-// opens nearby (from their advertisement), says "Connecting" while they
-// connect, or offers to connect them when another device uses them, and
-// shows their battery once connected for a few seconds. It goes when the
-// lid closes.
+// case opens: their picture, their name and the battery of each part, whose
+// rings fill as it comes in. It comes when the case of the AirPods opens
+// nearby (from their advertisement), and when they connect. AirPods that
+// connect by themselves get no words on it, as on iOS; AirPods another
+// device uses get a Connect button. It goes after a few seconds, or when
+// the lid closes.
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
         this._pods = null;
-        this._picture = new St.Bin({style_class: 'kelp-airpods-popup-picture'});
+        // As large as the picture before it is read: the card does not grow
+        // when it comes.
+        this._picture = new St.Bin({
+            style_class: 'kelp-airpods-popup-picture', x_align: Clutter.ActorAlign.CENTER,
+        });
         this._picture.set_pivot_point(0.5, 0.5);
         this._name = label('', 'kelp-airpods-popup-name', {x_align: Clutter.ActorAlign.CENTER});
         this._levels = new AirPodsLevels('kelp-airpods-popup-levels');
-        this._status = label('', 'kelp-airpods-popup-status', {x_align: Clutter.ActorAlign.CENTER});
+        // Whether it is there is set as the card comes, so the card keeps
+        // its height: clicked, it fades and keeps its place.
         this._button = new St.Button({
             style_class: 'kelp-airpods-popup-button',
             label: 'Connect',
@@ -5658,28 +5737,41 @@ class AirPodsPopup {
         });
         this._button.connect('clicked', () => {
             this._pods?.claim();
-            this._setStatus('Connecting…');
+            this._fadeButton();
         });
         const surface = new St.BoxLayout({
             style_class: 'kelp-card kelp-airpods-popup', orientation: VERTICAL,
         });
-        for (const child of [this._picture, this._name, this._levels.actor, this._status, this._button])
+        for (const child of [this._picture, this._name, this._levels.actor, this._button])
             surface.add_child(child);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
             reactive: true, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        // Placed again when its height changes: one measured before its
+        // first layout can be short, and the card hung below the screen.
+        this.actor.connect('notify::height', () => {
+            if (this.actor.visible)
+                this._place();
+        });
+    }
+
+    _place() {
+        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
     }
 
     get _enabled() {
         return this._sidebar.config.values.airpods.popup;
     }
 
-    _setStatus(text, button = false) {
-        this._status.text = text;
-        this._status.visible = !!text && !button;
-        this._button.visible = button;
+    _fadeButton() {
+        this._button.reactive = false;
+        this._button.remove_transition('opacity');
+        if (St.Settings.get().enable_animations)
+            this._button.ease({opacity: 0, duration: AIRPODS_FADE_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        else
+            this._button.opacity = 0;
     }
 
     /** ms: hide after this long, 0 for not. */
@@ -5696,27 +5788,36 @@ class AirPodsPopup {
         });
     }
 
-    _show(pods, battery) {
+    /** button: a card that comes now has the Connect button. */
+    _show(pods, battery, button = false) {
         const fresh = !this.actor.visible || this.actor.opacity === 0 || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
             this._picture.child = airpodsPicture(pods, AIRPODS_PICTURE_POPUP);
             this._name.text = pods.name;
+            this._button.remove_transition('opacity');
+            this._button.visible = this._button.reactive = button;
+            this._button.opacity = 255;
+        } else if (!button && this._button.reactive) {
+            this._fadeButton();
         }
-        this._levels.set(battery, fresh);
-        placeBeside(this._sidebar, this.actor, this._sidebar.quickSettingsSource ?? this.actor);
+        this._levels.set(battery, pods.kind, fresh);
+        this._place();
         if (!fresh)
             return;
         showBeside(this.actor);
-        // The picture grows in as the card comes.
+        // The picture comes in a little after the card, growing a little.
         if (St.Settings.get().enable_animations) {
             this._picture.remove_all_transitions();
-            this._picture.set_scale(0.86, 0.86);
+            this._picture.set_scale(0.92, 0.92);
+            this._picture.opacity = 0;
             easeSettled(this._picture, {
                 scale_x: 1,
                 scale_y: 1,
-                duration: 320,
-                mode: Clutter.AnimationMode.EASE_OUT_BACK,
+                opacity: 255,
+                delay: 60,
+                duration: 280,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }
     }
@@ -5727,14 +5828,11 @@ class AirPodsPopup {
         if (!this._enabled || !advert || pods.open)
             return;
         const battery = advert.battery ?? {left: null, right: null, case: null, headset: null};
-        this._show(pods, battery);
         // Free, or idle with another device while this computer is in use,
         // they connect by themselves (lib/airpods.js); else a click takes them.
-        if (pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS)
-            this._setStatus('Connecting…');
-        else
-            this._setStatus('', true);
-        this._hideAfter(AIRPODS_NEARBY_MS);
+        const connecting = pods.connected || pods.sinceConnect < AIRPODS_CONNECTING_MS;
+        this._show(pods, battery, !connecting);
+        this._hideAfter(connecting ? AIRPODS_POPUP_MS : AIRPODS_NEARBY_MS);
     }
 
     closed(pods) {
@@ -5747,7 +5845,6 @@ class AirPodsPopup {
         if (!this._enabled)
             return;
         this._show(pods, pods.battery);
-        this._setStatus('Connected');
         this._hideAfter(AIRPODS_POPUP_MS);
     }
 
