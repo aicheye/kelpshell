@@ -1158,6 +1158,12 @@
   padding-bottom: 6px;
 }
 
+/* The last group is as far from the panel's edge as the padding, so its
+   rows are concentric with the panel's corners. */
+.kelp-panel-group:last-child {
+  padding-bottom: 0;
+}
+
 .kelp-tile {
   border-radius: 7px;
   background-color: rgba(255, 255, 255, 0.05);
@@ -1365,9 +1371,17 @@
   color: rgba(255, 255, 255, 0.42);
 }
 
+/* Today is filled with the accent colour, as the week strip of the clock
+   card has it, whichever day is chosen. */
+.kelp-day-today,
+.kelp-day-today:hover,
+.kelp-day-today:checked {
+  background-color: -st-accent-color;
+}
+
 .kelp-day-today .kelp-day-number {
   font-weight: 700;
-  color: -st-accent-color;
+  color: -st-accent-fg-color;
 }
 
 .kelp-day-dot {
@@ -1379,7 +1393,7 @@
 }
 
 .kelp-day-today .kelp-day-dot {
-  background-color: -st-accent-color;
+  background-color: -st-accent-fg-color;
 }
 
 .kelp-panel-list {
@@ -1423,6 +1437,46 @@
 
 .kelp-row-more .kelp-row-title {
   color: rgba(255, 255, 255, 0.62);
+}
+
+/* The icon of a device or a mode in a circle, filled with the accent
+   colour for the one in use (menuRow({round: true})). */
+.kelp-row-round {
+  width: 28px;
+  height: 28px;
+  border-radius: 99px;
+  background-color: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.kelp-row-round:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+
+.kelp-row-disclosure {
+  padding: 4px;
+  border-radius: 99px;
+  color: rgba(255, 255, 255, 0.62);
+  transition-duration: 80ms;
+}
+
+.kelp-row-disclosure:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+/* A group of rows set apart under the row they belong to. Its rows are
+   $space-1 inside it, so their corners are concentric with its own. */
+.kelp-row-group {
+  margin: 2px 0;
+  padding: 2px;
+  spacing: 2px;
+  border-radius: 7px;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.kelp-row-group .kelp-row {
+  border-radius: 6px;
 }
 
 /* ---------- menus beside the sidebar ---------- */

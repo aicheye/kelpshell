@@ -47,6 +47,9 @@ export class SideMenu {
         this._selected = -1;
         this._anchor = null;
         this._pages = [];
+        // A panel holds banners back while it is open: they would come
+        // in under it (set by lib/control.js and lib/today.js).
+        this._blocksBanners = false;
         this.isOpen = false;
 
         this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
@@ -67,6 +70,9 @@ export class SideMenu {
             style_class: `kelp-card kelp-side-menu ${styleClass}`,
             orientation: VERTICAL,
             reactive: true,
+            // While the height eases after a page turn, the rows of the
+            // taller page stay inside the material and its shadow.
+            clip_to_allocation: true,
         });
         this._surface.add_child(this._list);
         this._box = sidebar.backdrop.wrap(this._surface, 'kelp-shadow-float', {}, true);
@@ -137,6 +143,11 @@ export class SideMenu {
     push(page) {
         if (!this.isOpen)
             return;
+        // The page's row back is level with what was clicked to open it,
+        // so the eye stays where it was.
+        const from = this._pressed;
+        if (from?.mapped)
+            page.top = from.get_transformed_position()[1];
         this._pages.push(page);
         page.enter?.();
         this._turn(1);
@@ -167,6 +178,19 @@ export class SideMenu {
         const from = this._box.height;
         this._fillPage();
         const [, to] = this._box.get_preferred_height(this._box.width);
+        // The menu moves to its place for the page over the same time.
+        const monitor = Main.layoutManager.primaryMonitor;
+        const target = monitor ? this._placeFor(this._box.width, to) : null;
+        this._turning = true;
+        this._box.remove_transition('y');
+        if (target) {
+            this._box.x = target.x - monitor.x;
+            this._box.ease({
+                y: target.y - monitor.y,
+                duration: PAGE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        }
         this._list.remove_all_transitions();
         this._list.opacity = 0;
         this._list.translation_x = direction * SLIDE * scaleFactor();
@@ -183,8 +207,11 @@ export class SideMenu {
             duration: PAGE_MS,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             onStopped: finished => {
-                if (finished && this._box)
+                this._turning = false;
+                if (finished && this._box) {
                     this._box.height = -1;
+                    this._place();
+                }
             },
         });
     }
@@ -202,7 +229,11 @@ export class SideMenu {
         this._anchor = anchor;
         // A page turn that was cut short by a close left a height.
         this._box.remove_transition('height');
+        this._box.remove_transition('y');
+        this._turning = false;
         this._box.height = -1;
+        if (this._blocksBanners)
+            Main.messageTray.bannerBlocked = true;
         this._fill(false);
 
         this._overlay.set_position(monitor.x, monitor.y);
@@ -247,6 +278,8 @@ export class SideMenu {
             return;
         this.isOpen = false;
         this._leaveAll();
+        if (this._blocksBanners)
+            Main.messageTray.bannerBlocked = false;
         Main.popModal(this._grab);
         this._grab = null;
         // The pointer is over what is under the menu again at once, and
@@ -278,11 +311,26 @@ export class SideMenu {
     /** Next to the cards as the floating cards are, see besidePlace() in lib/apart.js. */
     _place() {
         const monitor = Main.layoutManager.primaryMonitor;
-        if (!this._box || !this._anchor || !monitor)
+        if (!this._box || !this._anchor || !monitor || this._turning)
             return;
         const [, , width, height] = this._box.get_preferred_size();
-        const {x, y} = besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
+        const {x, y} = this._placeFor(width, height);
         this._box.set_position(x - monitor.x, y - monitor.y);
+    }
+
+    /**
+     * The place on the stage of the menu at width x height: level with
+     * the actor it opened from, or with its row back at the height of what
+     * opened the page on top.
+     */
+    _placeFor(width, height) {
+        const top = this._pages.at(-1)?.top;
+        if (top === undefined)
+            return besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
+        // From the top of the menu to the top of its first row.
+        const node = this._surface.get_theme_node();
+        const inset = node.get_padding(St.Side.TOP) + node.get_border_width(St.Side.TOP);
+        return besidePlace(this._sidebar, width, height, {y: top - inset, height});
     }
 
     /**
@@ -291,7 +339,10 @@ export class SideMenu {
      * chosen one.
      */
     _row(row) {
-        row.actor.connect('clicked', () => row.run());
+        row.actor.connect('clicked', () => {
+            this._pressed = row.actor;
+            row.run();
+        });
         row.actor.connect('motion-event', () => {
             const index = this._rows.indexOf(row);
             if (index >= 0 && index !== this._selected)
@@ -301,9 +352,12 @@ export class SideMenu {
         return row;
     }
 
-    /** Add a row made with menuRow() (lib/ui.js); run(): what a click or Return does. */
-    _add(row, run) {
-        this._list.add_child(row.actor);
+    /**
+     * Add a row made with menuRow() (lib/ui.js); run(): what a click or
+     * Return does. parent: where it goes, the list or a group in it.
+     */
+    _add(row, run, parent = this._list) {
+        parent.add_child(row.actor);
         this._rows.push(this._row({actor: row.actor, run}));
     }
 
@@ -345,6 +399,7 @@ export class SideMenu {
             return Clutter.EVENT_STOP;
         case Clutter.KEY_Return:
         case Clutter.KEY_KP_Enter:
+            this._pressed = this._rows[at]?.actor ?? null;
             this._rows[at]?.run();
             return Clutter.EVENT_STOP;
         default:

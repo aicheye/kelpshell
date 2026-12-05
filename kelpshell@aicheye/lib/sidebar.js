@@ -30,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
 import {SideMenu} from './menu.js';
-import {menuHeading, menuRow, menuSeparator} from './ui.js';
+import {disclosure, menuGroup, menuHeading, menuRow, menuSeparator} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -4402,6 +4402,8 @@ class OutputMenu extends SideMenu {
         // The menus that show the devices: this one, and the sound page of
         // Control Center (lib/control.js) while it is shown.
         this._hosts = new Set([this]);
+        // The AirPods whose settings are shown under their row, by address.
+        this._opened = new Set();
 
         this._control.connectObject(
             'output-added', (_c, id) => {
@@ -4461,31 +4463,40 @@ class OutputMenu extends SideMenu {
      * Adaptive under it while it is in use, Conversation Awareness, and a
      * row for the rest of their settings. A choice leaves the menu open.
      */
+    /**
+     * The settings of AirPods in a group of their own under their row, as
+     * the Sound menu of macOS has them once their row is opened: the
+     * listening modes, each with its glyph in a circle that is filled for
+     * the one in use, the level of Adaptive under it while it is in use,
+     * Conversation Awareness, and a row for the rest of their settings. A
+     * choice leaves the menu open.
+     */
     _addAirPods(pods, menu) {
+        const group = menuGroup();
+        menu._list.add_child(group);
         if (pods.mode !== null && pods.modes.length > 0) {
-            menu._list.add_child(menuHeading('Listening Mode'));
+            group.add_child(menuHeading('Listening Mode'));
             for (const mode of pods.modes) {
                 menu._add(menuRow({
-                    icon: airpodsModeIcon(mode), title: AIRPODS_MODES[mode].name, checked: mode === pods.mode,
-                }), () => pods.setMode(mode));
+                    icon: airpodsModeIcon(mode), title: AIRPODS_MODES[mode].name,
+                    checked: mode === pods.mode, round: true,
+                }), () => pods.setMode(mode), group);
                 if (mode === MODE.ADAPTIVE && mode === pods.mode && pods.settings.has(CONTROL.adaptiveLevel))
-                    menu._list.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
+                    group.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
             }
         }
         if (pods.settings.has(CONTROL.awareness)) {
-            menu._list.add_child(menuHeading('Conversation Awareness'));
             const on = pods.settings.get(CONTROL.awareness) === ON;
-            menu._add(menuRow({icon: null, title: 'Off', checked: !on}),
-                () => pods.setControl(CONTROL.awareness, OFF));
-            menu._add(menuRow({icon: null, title: 'On', checked: on}),
-                () => pods.setControl(CONTROL.awareness, ON));
+            menu._add(menuRow({
+                icon: airpodsSymbol('kelp-airpods-conversation-symbolic'),
+                title: 'Conversation Awareness', checked: on, round: true,
+            }), () => pods.setControl(CONTROL.awareness, on ? OFF : ON), group);
         }
-        menu._list.add_child(menuSeparator());
         const anchor = menu._anchor;
-        menu._add(menuRow({title: `${pods.name} Settings…`}), () => {
+        menu._add(menuRow({title: `${pods.name} Settings…`, styleClass: 'kelp-row-more'}), () => {
             menu.close();
             this._settings.toggle(anchor, pods);
-        });
+        }, group);
     }
 
     open(anchor) {
@@ -4532,6 +4543,7 @@ class OutputMenu extends SideMenu {
      * one stays, with the check mark on the device chosen.
      */
     fillInto(menu) {
+        menu._list.add_child(menuHeading('Output'));
         const control = this._control;
         const sink = control.get_state() === Gvc.MixerControlState.READY
             ? control.get_default_sink() : null;
@@ -4549,9 +4561,24 @@ class OutputMenu extends SideMenu {
                 .filter(b => b).sort((x, y) => x.level - y.level) : [];
             if (worn.length > 0)
                 origin = `${worn[0].level}%`;
+            // AirPods have a › that opens their settings under them.
+            const open = pods ? this._opened.has(pods.address ?? name) : false;
+            let more = null;
+            if (pods) {
+                more = disclosure(open);
+                more.actor.connect('clicked', () => {
+                    const key = pods.address ?? name;
+                    if (this._opened.has(key))
+                        this._opened.delete(key);
+                    else
+                        this._opened.add(key);
+                    menu._rebuild();
+                });
+            }
             const row = menuRow({
                 icon: pods ? airpodsIcon(pods) : outputGicon(device),
-                title: name, detail: origin || null, checked: id === active,
+                title: name, detail: origin || null, checked: id === active, round: true,
+                end: more?.actor ?? null,
             });
             const run = () => {
                 if (menu === this)
@@ -4564,7 +4591,7 @@ class OutputMenu extends SideMenu {
                     pods.claim();
             };
             menu._add(row, run);
-            if (pods)
+            if (pods && open)
                 this._addAirPods(pods, menu);
         }
         if (!menu._list.get_children().some(c => c.has_style_class_name?.('kelp-row') && !c.has_style_class_name('kelp-row-back')))
@@ -5325,19 +5352,23 @@ function airpodsLevelSlider(pods, styleClass) {
     slider.connect('drag-begin', () => (slider.held = true));
     slider.connect('drag-end', () => (slider.held = false));
     let id = 0;
+    const send = () => {
+        id = 0;
+        pods.setControl(CONTROL.adaptiveLevel, Math.round(slider.value * 100));
+        return GLib.SOURCE_REMOVE;
+    };
     slider.connect('notify::value', () => {
         if (id)
             GLib.source_remove(id);
-        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, () => {
-            id = 0;
-            pods.setControl(CONTROL.adaptiveLevel, Math.round(slider.value * 100));
-            return GLib.SOURCE_REMOVE;
-        });
+        id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 150, send);
     });
+    // The menu fills again once the slider is let go, which destroys it
+    // before the wait is over: the last level is sent then, not dropped.
     slider.connect('destroy', () => {
-        if (id)
-            GLib.source_remove(id);
-        id = 0;
+        if (!id)
+            return;
+        GLib.source_remove(id);
+        send();
     });
     return slider;
 }

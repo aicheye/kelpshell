@@ -14,6 +14,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gvc from 'gi://Gvc';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -39,12 +40,29 @@ const SMALL_COLUMNS = 4;
 // have changed. The menus have no one signal for that.
 const PAGE_POLL_S = 1;
 
+// ms after a slider is let go before it follows what it sets again.
+const SETTLE_MS = 400;
+
 function scaleFactor() {
     return St.ThemeContext.get_for_stage(global.stage).scale_factor;
 }
 
 function themed(name) {
     return name ? Gio.ThemedIcon.new(name) : null;
+}
+
+/**
+ * The symbolic form of a themed icon, so that every row of a page is drawn
+ * in one colour: the shell's Bluetooth menu has full colour icons for some
+ * kinds of device (audio-card, a green chip).
+ */
+function symbolic(gicon) {
+    if (!(gicon instanceof Gio.ThemedIcon))
+        return gicon;
+    const names = gicon.get_names();
+    if (names.some(name => name.endsWith('-symbolic')))
+        return gicon;
+    return Gio.ThemedIcon.new_from_names([...names.map(name => `${name}-symbolic`), ...names]);
 }
 
 /** What a shell toggle shows: for tile().sync() and toggleButton().sync(). */
@@ -110,7 +128,7 @@ function itemState(item) {
     return {
         title,
         detail: item._subtitle?.visible !== false ? item._subtitle?.text ?? '' : '',
-        gicon: icon?.gicon ?? themed(icon?.icon_name),
+        gicon: symbolic(icon?.gicon ?? themed(icon?.icon_name)),
         checked,
         sensitive: item.sensitive !== false,
     };
@@ -347,6 +365,7 @@ export class ControlCenter extends SideMenu {
     constructor(sidebar, output) {
         super(sidebar, 'kelp-control-center');
         this._output = output;
+        this._blocksBanners = true;
         this._qs = Main.panel.statusArea.quickSettings ?? null;
         this._actions = SystemActions.getDefault();
         this._control = Volume.getMixerControl();
@@ -425,7 +444,10 @@ export class ControlCenter extends SideMenu {
         const toggles = this._items().filter(item =>
             (item instanceof QuickToggle || item instanceof QuickMenuToggle) &&
             item.visible && !SKIP.has(item.constructor.name));
-        const big = toggles.filter(t => t instanceof QuickMenuToggle && t.menuEnabled);
+        // A tile with a page only for a menu that has rows: the menu of
+        // Keyboard has only a slider.
+        const big = toggles.filter(t => t instanceof QuickMenuToggle && t.menuEnabled &&
+            menuItems(t.menu).some(item => itemState(item)?.title));
         const small = toggles.filter(t => !big.includes(t));
 
         // Tiles: the shell's toggles that have a menu, then Focus.
@@ -558,16 +580,30 @@ export class ControlCenter extends SideMenu {
         const row = sliderRow({more: hasMenu});
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
-            if (!row.slider._held)
+            if (!row.slider._held && !row.slider._settling)
                 row.slider.value = shell.value;
         };
         sync();
+        row.slider._resync = sync;
         this._watch(shell, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
         this._hold(row.slider);
+        // The brightness is set once a frame at most: the shell writes it
+        // to the display, which takes longer than the pointer moves.
+        let later = 0;
         row.slider.connect('notify::value', () => {
-            if (row.slider._held)
+            if (!row.slider._held || later)
+                return;
+            later = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                later = 0;
                 shell.value = row.slider.value;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        row.actor.connect('destroy', () => {
+            if (later)
+                global.compositor.get_laters().remove(later);
+            later = 0;
         });
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
@@ -590,7 +626,7 @@ export class ControlCenter extends SideMenu {
                 return;
             const muted = sink.is_muted;
             const level = muted ? 0 : sink.volume / max();
-            if (!row.slider._held)
+            if (!row.slider._held && !row.slider._settling)
                 row.slider.value = Math.min(1, level);
             const steps = ['low', 'medium', 'high'];
             const step = muted || level === 0 ? 'muted' : steps[Math.min(2, Math.floor(level * 3))];
@@ -607,6 +643,7 @@ export class ControlCenter extends SideMenu {
         this._watch(control, ['active-output-update', follow], ['default-sink-changed', follow]);
         row.actor.connect('destroy', () => watched?.disconnectObject(row));
         follow();
+        row.slider._resync = sync;
         this._hold(row.slider);
         row.slider.connect('notify::value', () => {
             const sink = stream();
@@ -632,6 +669,19 @@ export class ControlCenter extends SideMenu {
     _hold(slider) {
         slider._held = false;
         const hold = held => {
+            // Let go, the slider stays where it was put while the values
+            // set during the drag come back: they are older than it is,
+            // and taking them made the knob jump back and forth.
+            if (slider._held && !held) {
+                slider._settling = true;
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
+                    slider._settling = false;
+                    // A slider of a panel that closed is gone.
+                    if (!slider._held && slider.mapped)
+                        slider._resync?.();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
             slider._held = held;
             this._holding = held;
             if (!held && this._soonAfterHold) {
@@ -658,7 +708,7 @@ export class ControlCenter extends SideMenu {
         });
     }
 
-    /** Screenshot, screen recording, settings, lock and the power page. */
+    /** Screenshot and recording, settings, lock and the power page. */
     _footer() {
         const footer = new St.BoxLayout({style_class: 'kelp-panel-footer', x_expand: true});
         const add = (icon, name, run, end = false) => {
@@ -668,13 +718,11 @@ export class ControlCenter extends SideMenu {
             footer.add_child(button);
             this._rows.push(this._row({actor: button, run}));
         };
-        add('screenshot-recorded-symbolic', 'Take a Screenshot', () => {
+        // One button for both, as on macOS: the screenshot tool has its
+        // own switch to recording.
+        add('screenshot-recorded-symbolic', 'Screenshot or Recording', () => {
             this.close(false);
             Screenshot.showScreenshotUI();
-        });
-        add('media-record-symbolic', 'Record the Screen', () => {
-            this.close(false);
-            Screenshot.showScreenRecordingUI();
         });
         add('emblem-system-symbolic', 'Settings', () => {
             this.close();

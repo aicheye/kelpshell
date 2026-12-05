@@ -9,8 +9,8 @@
 # data/icons. They are Apple's, so they are not in this repository: they go
 # to ~/.local/share/kelpshell/airpods/symbols/, for the user who runs it.
 #
-# Apple's AirPods pages show Noise Cancellation, Transparency and Adaptive
-# as pictures; dev/trace-glyph.py traces them with potracer (in a virtual
+# Apple's AirPods pages show Noise Cancellation, Transparency, Adaptive and
+# Conversation Awareness as pictures; dev/trace-glyph.py traces them with potracer (in a virtual
 # environment in a temporary folder). Off is Noise Cancellation with its
 # ring faint, as macOS draws it.
 set -euo pipefail
@@ -27,7 +27,7 @@ WORK="$(mktemp -d)"
 trap 'rm -r -- "$WORK"' EXIT
 
 for picture in icon_active_noise_cancellation__c088qjvbawqe noise_icon_transparency__d1dhhpawnbe6 \
-        noise_icon_adaptive__ct3673vuo3ue; do
+        noise_icon_adaptive__ct3673vuo3ue noise_icon_conversation__bcpzy5p2tj5e; do
     curl -fsSL -A 'Mozilla/5.0' -o "$WORK/${picture%%__*}.png" "$PAGE/${picture}_large_2x.png"
 done
 
@@ -38,4 +38,5 @@ mkdir -p "$DIR"
     kelp-airpods-off-symbolic="$WORK/icon_active_noise_cancellation.png:faint" \
     kelp-airpods-anc-symbolic="$WORK/icon_active_noise_cancellation.png" \
     kelp-airpods-transparency-symbolic="$WORK/noise_icon_transparency.png" \
-    kelp-airpods-adaptive-symbolic="$WORK/noise_icon_adaptive.png" | sed "s|^|Wrote $DIR/|; s|$|.svg|"
+    kelp-airpods-adaptive-symbolic="$WORK/noise_icon_adaptive.png" \
+    kelp-airpods-conversation-symbolic="$WORK/noise_icon_conversation.png" | sed "s|^|Wrote $DIR/|; s|$|.svg|"

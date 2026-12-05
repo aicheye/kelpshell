@@ -37,6 +37,9 @@ function ellipsized(label) {
  *   detail: the second text, dimmer, or null.
  *   checked: true or false gives the row a check mark at its end, shown
  *     when true; null has none.
+ *   round: the icon in a circle, as macOS draws the devices of its Sound
+ *     menu; checked fills the circle with the accent colour in place of
+ *     the check mark.
  *   end: a widget at the end, in place of the check mark.
  *   styleClass: more style classes of the row.
  *
@@ -45,13 +48,22 @@ function ellipsized(label) {
  */
 export function menuRow({
     icon = false, iconClass = 'kelp-icon', title, detail = null, checked = null, end = null, styleClass = '',
+    round = false,
 }) {
     const box = new St.BoxLayout({style_class: 'kelp-row-box', x_expand: true});
     if (icon !== false) {
         const gicon = typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon;
-        box.add_child(new St.Icon({
-            gicon, style_class: iconClass, opacity: gicon ? 255 : 0, y_align: Clutter.ActorAlign.CENTER,
-        }));
+        const iconActor = new St.Icon({
+            gicon, style_class: round ? 'kelp-tile-glyph' : iconClass, opacity: gicon ? 255 : 0,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        if (round) {
+            const bin = new St.Bin({style_class: 'kelp-row-round', child: iconActor, y_align: CENTER});
+            check(bin, checked === true);
+            box.add_child(bin);
+        } else {
+            box.add_child(iconActor);
+        }
     }
     // The title takes the room that is left when there is no second
     // text, and the second text when there is, so the end of every row
@@ -73,7 +85,7 @@ export function menuRow({
     let mark = null;
     if (end) {
         box.add_child(end);
-    } else if (checked !== null) {
+    } else if (checked !== null && !round) {
         mark = new St.Icon({
             icon_name: 'object-select-symbolic', style_class: 'kelp-row-check',
             opacity: checked ? 255 : 0, y_align: Clutter.ActorAlign.CENTER,
@@ -201,4 +213,31 @@ export function sliderRow({more = false} = {}) {
 /** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
 export function panelGroup(styleClass = '') {
     return new St.BoxLayout({style_class: `kelp-panel-group ${styleClass}`.trim(), orientation: VERTICAL, x_expand: true});
+}
+
+/**
+ * A group of rows on a fill of its own, as macOS sets the settings of the
+ * AirPods apart under them in the Sound menu. Rows go in with
+ * SideMenu._add(row, run, group).
+ */
+export function menuGroup() {
+    return new St.BoxLayout({style_class: 'kelp-row-group', orientation: VERTICAL, x_expand: true});
+}
+
+/**
+ * The › at the end of a row that opens what is under it, turned down
+ * while it is open. Returns {actor, set(open)}.
+ */
+export function disclosure(open = false) {
+    const icon = new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'});
+    const actor = new St.Button({
+        style_class: 'kelp-row-disclosure', child: icon, can_focus: true, accessible_name: 'Show More',
+        y_align: CENTER,
+    });
+    icon.set_pivot_point(0.5, 0.5);
+    const set = on => {
+        icon.rotation_angle_z = on ? 90 : 0;
+    };
+    set(open);
+    return {actor, set};
 }

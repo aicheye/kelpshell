@@ -28,6 +28,8 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The groups of notifications shown before "Show more".
 const GROUPS = 4;
+// ms the panel waits after the events change before it fills again.
+const EVENTS_WAIT_MS = 250;
 
 function label(text, styleClass, props = {}) {
     return new St.Label({text, style_class: styleClass, ...props});
@@ -35,6 +37,10 @@ function label(text, styleClass, props = {}) {
 
 function sameDay(a, b) {
     return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+function sameMonth(a, b) {
+    return !!a && !!b && a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
 }
 
 function startOfDay(date) {
@@ -90,6 +96,7 @@ function notificationText(title, body) {
 export class Today extends SideMenu {
     constructor(sidebar) {
         super(sidebar, 'kelp-control-center kelp-today');
+        this._blocksBanners = true;
         this._focus = sidebar.focus;
         this._dateMenu = Main.panel.statusArea.dateMenu ?? null;
         // The month shown and the day chosen in it.
@@ -130,10 +137,15 @@ export class Today extends SideMenu {
         return this._dateMenu?._eventSource ?? null;
     }
 
-    _soon() {
+    /**
+     * Fill again a little later, once. wait: ms; the events come in
+     * several replies after the source empties itself, and the panel
+     * fills once for all of them.
+     */
+    _soon(wait = 0) {
         if (this._later || !this.isOpen)
             return;
-        this._later = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        this._later = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait, () => {
             this._later = 0;
             this._rebuild();
             return GLib.SOURCE_REMOVE;
@@ -162,12 +174,17 @@ export class Today extends SideMenu {
         this._rows = [];
         this._selected = -1;
 
-        // The events of the weeks shown, loaded by the shell's calendar server.
+        // The events of the month shown. The shell's own calendar, which
+        // is not shown, asks its event source for the weeks of the month it
+        // is at each time the events change, so it is moved to this month:
+        // a range of this panel's own would be swapped for its range at
+        // once, and each swap loads the events again, without end.
         const events = this._events;
         if (events) {
-            const first = this._gridStart();
-            events.requestRange(first, new Date(first.getTime() + 42 * DAY_MS));
-            this._watch(events, ['changed', () => this._soon()]);
+            const calendar = this._dateMenu?._calendar;
+            if (calendar && !sameMonth(calendar._selectedDate, this._month))
+                calendar.setDate(this._month);
+            this._watch(events, ['changed', () => this._soon(EVENTS_WAIT_MS)]);
         }
         const tray = Main.messageTray;
         this._watch(tray, ['source-added', () => this._soon()], ['source-removed', () => this._soon()]);
@@ -219,6 +236,23 @@ export class Today extends SideMenu {
             }));
             head.add_child(button);
         };
+        // Back to today, while another day or month is shown.
+        const now = startOfDay(new Date());
+        if (!sameDay(this._day, now) || !sameMonth(this._month, now)) {
+            const back = new St.Button({
+                label: 'Today', style_class: 'kelp-heading-button', can_focus: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            this._rows.push(this._row({
+                actor: back,
+                run: () => {
+                    this._day = now;
+                    this._month = new Date(now.getFullYear(), now.getMonth(), 1);
+                    this._rebuild();
+                },
+            }));
+            head.add_child(back);
+        }
         step('go-previous-symbolic', -1, 'Previous Month');
         step('go-next-symbolic', 1, 'Next Month');
         group.add_child(head);
