@@ -526,8 +526,7 @@
   font-weight: 600;
 }
 
-.kelp-media-artist,
-.kelp-media-album {
+.kelp-media-artist {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.62);
 }
@@ -631,11 +630,6 @@
 }
 
 .kelp-media-details-artist {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.62);
-}
-
-.kelp-media-details-album {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.62);
 }

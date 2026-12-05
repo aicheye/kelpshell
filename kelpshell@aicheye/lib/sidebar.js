@@ -2532,7 +2532,7 @@ function clockTime(us) {
 
 /**
  * What the collapsed media card has no room for, next to it while the
- * pointer is on it: a large cover, the title, artist and album, and how
+ * pointer is on it: a large cover, the title and artist, and how
  * far the track has played. It is placed and shown as the window preview is.
  */
 class MediaDetails {
@@ -2541,7 +2541,6 @@ class MediaDetails {
         this._cover = new St.Bin({style_class: 'kelp-media-details-cover'});
         this._title = label('', 'kelp-media-details-title');
         this._artist = label('', 'kelp-media-details-artist');
-        this._album = label('', 'kelp-media-details-album');
         this._progress = new FillBar('kelp-media-progress-fill', {
             style_class: 'kelp-media-details-progress',
             x_expand: true,
@@ -2565,7 +2564,6 @@ class MediaDetails {
         });
         text.add_child(this._title);
         text.add_child(this._artist);
-        text.add_child(this._album);
         const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
         column.add_child(text);
         column.add_child(this._timeBox);
@@ -2594,12 +2592,10 @@ class MediaDetails {
     }
 
     /** cover: the media card's cover box, whose picture or icon is shown larger. */
-    setTrack({title, artist, album, cover}) {
+    setTrack({title, artist, cover}) {
         this._title.text = title;
         this._artist.text = artist;
         this._artist.visible = artist !== '';
-        this._album.text = album;
-        this._album.visible = album !== '';
         if (cover.child instanceof St.Icon) {
             this._cover.style = null;
             this._cover.child = new St.Icon({
@@ -2651,7 +2647,6 @@ class MediaCard {
         this._cover = new St.Bin({style_class: 'kelp-media-cover'});
         this._title = label('', 'kelp-media-title');
         this._artist = label('', 'kelp-media-artist');
-        this._album = label('', 'kelp-media-album');
         this._text = new St.BoxLayout({
             orientation: VERTICAL,
             x_expand: true,
@@ -2659,7 +2654,6 @@ class MediaCard {
         });
         this._text.add_child(this._title);
         this._text.add_child(this._artist);
-        this._text.add_child(this._album);
         const head = new St.BoxLayout({style_class: 'kelp-media-head', x_expand: true});
         head.add_child(this._cover);
         head.add_child(this._text);
@@ -2873,15 +2867,6 @@ class MediaCard {
         }
     }
 
-    /** The album of the track, '' when the player does not give one. */
-    _trackAlbum(p) {
-        try {
-            return String(p._playerProxy?.Metadata?.['xesam:album']?.deepUnpack() ?? '');
-        } catch {
-            return '';
-        }
-    }
-
     _syncDetailsTrack() {
         const p = this._player;
         if (!p)
@@ -2889,7 +2874,6 @@ class MediaCard {
         this._details.setTrack({
             title: this._title.text,
             artist: this._artist.text,
-            album: this._trackAlbum(p),
             cover: this._cover,
         });
     }
@@ -2988,8 +2972,6 @@ class MediaCard {
         this._title.text = p.trackTitle || p.app?.get_name() || 'Media';
         this._artist.text = p.trackArtists?.join(', ') ?? '';
         this._artist.visible = this._artist.text !== '';
-        this._album.text = this._trackAlbum(p);
-        this._album.visible = this._album.text !== '';
         this._play.child.icon_name = p.status === 'Playing'
             ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
         this._prev.reactive = p.canGoPrevious;
