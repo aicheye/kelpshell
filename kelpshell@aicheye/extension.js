@@ -97,9 +97,13 @@ export default class Kelpshell extends Extension {
         // In both modes too: AirPods taken out pause the media, and other
         // Apple devices take them, while the screen is locked. Before the
         // sidebar, which has them in its output list.
+        // Not in a test shell of dev/headless.sh: it would scan for, connect
+        // to and take over the user's real AirPods, next to the shell of
+        // the session.
         try {
-            this.airpods = new AirPods(() => (this.config ?? this.lockConfig)?.values.airpods);
-            this.airpods.enable();
+            this.airpods = GLib.getenv('KELP_NO_BLUETOOTH') ? null
+                : new AirPods(() => (this.config ?? this.lockConfig)?.values.airpods);
+            this.airpods?.enable();
         } catch (e) {
             console.warn(`kelpshell: AirPods: ${e.message}`);
             this.airpods = null;
