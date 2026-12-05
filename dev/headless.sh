@@ -93,6 +93,9 @@ start)
     ln -sfn "$REPO/$UUID" "$ROOT/data/gnome-shell/extensions/$UUID"
     session_env
     export KELPSHELL_DEBUG=1 KELP_ROOT="$ROOT" KELP_UUID="$UUID" KELP_SIZE="$size" KELP_EXTRA="$extra"
+    # The test shell leaves the real AirPods alone: the system bus and the
+    # Bluetooth adapter are those of the session. KELP_BLUETOOTH=1 keeps them.
+    if [[ -z "${KELP_BLUETOOTH:-}" ]]; then export KELP_NO_BLUETOOTH=1; fi
     # shellcheck disable=SC2016
     setsid dbus-run-session -- bash -c '
         echo "$DBUS_SESSION_BUS_ADDRESS" > "$KELP_ROOT/bus"
