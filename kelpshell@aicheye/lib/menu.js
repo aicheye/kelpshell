@@ -313,6 +313,15 @@ export class SideMenu {
         this.isOpen = true;
         openMenus.add(this);
         this._anchor = anchor;
+        // A menu is placed beside the card it opened from: when that card
+        // goes (Clear All takes the notifications card), the menu goes
+        // with it, and is not left at the bottom of the screen.
+        const gone = () => {
+            if (!anchor.mapped)
+                this.close();
+        };
+        anchor?.connectObject('notify::mapped', gone, 'destroy', () => this.close(), this);
+        this._watchedAnchor = anchor ?? null;
         // A page turn that was cut short by a close left a height.
         this._box.remove_transition('height');
         this._box.remove_transition('y');
@@ -366,6 +375,8 @@ export class SideMenu {
         this.isOpen = false;
         openMenus.delete(this);
         menusChanged();
+        this._watchedAnchor?.disconnectObject(this);
+        this._watchedAnchor = null;
         this._leaveAll();
         if (this._blocksBanners)
             Main.messageTray.bannerBlocked = false;
