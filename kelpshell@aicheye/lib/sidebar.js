@@ -5622,7 +5622,11 @@ function airpodsTurn(pods, size) {
                 return;
             }
             show(0);
-            timeline.start();
+            // Once the card it is in has been drawn, see settle.js.
+            afterSettle(actor, () => {
+                if (!timeline.is_playing())
+                    timeline.start();
+            });
         },
         destroy: () => {
             timeline.stop();
@@ -5785,11 +5789,17 @@ class AirPodsLevels {
             return;
         }
         rings.forEach(r => r.step(0));
-        this._timeline = new Clutter.Timeline({actor: this.actor, duration: AIRPODS_FILL_MS});
-        this._timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
-        this._timeline.connect('new-frame', tl => rings.forEach(r => r.step(tl.get_progress())));
-        this._timeline.connect('completed', () => rings.forEach(r => r.step(1)));
-        this._timeline.start();
+        const timeline = new Clutter.Timeline({actor: this.actor, duration: AIRPODS_FILL_MS});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        timeline.connect('new-frame', tl => rings.forEach(r => r.step(tl.get_progress())));
+        timeline.connect('completed', () => rings.forEach(r => r.step(1)));
+        this._timeline = timeline;
+        // Once the rings have been drawn, see settle.js: a card that has
+        // just come would lose the start of the fill to its first frame.
+        afterSettle(this.actor, () => {
+            if (this._timeline === timeline)
+                timeline.start();
+        });
     }
 }
 
@@ -5798,8 +5808,8 @@ class AirPodsLevels {
 // beside it, and a Connect button at the right. It comes when the case of the AirPods opens
 // nearby (from their advertisement), and when they connect. AirPods that
 // connect by themselves get no words on it, as on iOS; AirPods another
-// device uses get a Connect button. It goes after a few seconds, or when
-// the lid closes.
+// device uses get a Connect button. It goes after a few seconds, when a bud
+// comes out of the case, or when the lid closes.
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
