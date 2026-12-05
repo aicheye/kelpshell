@@ -20,6 +20,9 @@
 // Trash. Tab goes through them before the next row (Right and Left too,
 // with the text cursor at the end), and Enter does the one chosen.
 //
+// An app, a site or a system action picked for a text moves up the next
+// time that text, or its start, is typed (lib/picks.js).
+//
 // The rows are in three parts, in this order: local results, the web search,
 // provider results. Provider results arrive after the others, and each
 // answer is added at the end, so a row never moves once it is shown.
@@ -43,6 +46,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import {Rates, arithmetic, convertCurrency, convertUnits, currencyQuery, timeAnswer} from './answers.js';
 import {namedSymbols} from './glyphs.js';
 import {History} from './history.js';
+import {Picks} from './picks.js';
 import {easeSettled} from './settle.js';
 import {EXACT, Verbs, bangQuery, bangs} from './verbs.js';
 import {endRehearsal} from './warm.js';
@@ -201,6 +205,7 @@ export class Launcher {
         };
         this._history.refresh();
         this._verbs = new Verbs(this, this._tiling, matchScore);
+        this._picks = new Picks();
         this._rates = new Rates(() => {
             if (this.isOpen && currencyQuery(this._entry?.text ?? ''))
                 this._search();
@@ -313,7 +318,8 @@ export class Launcher {
         this._history = null;
         this._verbs.destroy(lock);
         this._rates.destroy();
-        this._verbs = this._rates = null;
+        this._picks.destroy();
+        this._verbs = this._rates = this._picks = null;
         this.target = null;
         this._cancelRemote();
         this._providers = null;
@@ -829,6 +835,8 @@ export class Launcher {
         }
         if (!result.activate)
             return;
+        if (result.key)
+            this._picks.add(this._entry.text, result.key);
         this.close();
         try {
             result.activate(alternate);
@@ -876,6 +884,7 @@ export class Launcher {
         const app = entry.app;
         const running = app.get_n_windows() > 0;
         return {
+            key: `app:${app.get_id()}`,
             gicon: app.get_icon(),
             title: app.get_name(),
             subtitle: entry.description === app.get_name() ? '' : entry.description,
@@ -1052,6 +1061,7 @@ export class Launcher {
                 continue;
             scored.push({
                 score, result: {
+                    key: `action:${action.title}`,
                     gicon: new Gio.ThemedIcon({name: action.iconName}),
                     title: action.title,
                     subtitle: 'System',
@@ -1071,6 +1081,10 @@ export class Launcher {
             scored.push({score: symbol.score * weight, result: this._glyphResult(symbol, 'Symbol')});
         }
 
+        // What was picked before for this text goes up.
+        const picked = this._picks.scores(raw);
+        for (const s of scored)
+            s.score += picked.get(s.result.key) ?? 0;
         scored.sort((a, b) => b.score - a.score);
         return scored.slice(0, max).map(s => s.result);
     }
@@ -1265,6 +1279,7 @@ export class Launcher {
             .slice(0, HISTORY_ROWS)
             .map(({score, page}) => ({
                 score, result: {
+                    key: `site:${page.host}`,
                     gicon: this._browserIcon(),
                     title: page.title || page.host,
                     subtitle: page.url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''),
