@@ -65,7 +65,7 @@ const STEP_TILT = 5;           // degrees, outwards, for each place back
 const STEP_DROP = 0.03;
 const DIM = [0, 0.28, 0.44, 0.58];  // the darkening of a card 0, 1, 2, 3 places back
 const SHOWN = DIM.length - 1;  // cards further back than this are not shown
-const FAN_MS = 120;            // a card moves to its new place over this long
+const FAN_MS = 150;            // a card moves to its new place over this long
 const HOVER_MS = 90;
 const HOVER_LIFT = 14;         // px, a card under the pointer rises this far,
 const HOVER_GROW = 1.04;       // grows this much,
@@ -400,8 +400,11 @@ const SwitcherList = GObject.registerClass({
             return;
         }
         const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
-        card.ease({...to, duration, mode});
-        card._dim.ease({opacity: dim, duration, mode});
+        // A move starts once the frame it changes has been drawn: a card
+        // that comes into the fan is drawn for the first time, and a move
+        // on the clock that took that frame's time looked too fast.
+        easeSettled(card, {...to, duration, mode});
+        easeSettled(card._dim, {opacity: dim, duration, mode});
     }
 
     highlight(index) {
