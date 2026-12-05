@@ -108,6 +108,8 @@
     "typeToOpen": true,         // a letter or a digit typed on a monitor with no window opens
                                 // the launcher with that character in the search field
     "webSearch": "https://www.google.com/search?q=%s",  // %s is the query; "" turns it off
+    "bangs": {},                // more searches for "!name terms" besides !g, !gh, !yt, !w and the
+                                // others: {"rs": "https://docs.rs/releases/search?query=%s"}
     "swipeLog": false           // a line in the journal for each step of a four-finger swipe
   },
 

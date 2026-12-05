@@ -87,6 +87,84 @@ const SYMBOLS = [
         'à á â ã ä å æ ç è é ê ë ì í î ï ñ ò ó ô õ ö ø ù ú û ü ÿ œ Œ'],
 ];
 
+// Symbols by name, for the launcher: the symbol, its name and more words.
+const NAMED = [
+    ['—', 'em dash', 'long dash mdash'], ['–', 'en dash', 'ndash range'], ['…', 'ellipsis', 'dots three'],
+    ['•', 'bullet', 'dot point'], ['·', 'middle dot', 'interpunct'], ['°', 'degree', 'degrees temperature'],
+    ['℃', 'degree celsius', 'celsius'], ['℉', 'degree fahrenheit', 'fahrenheit'],
+    ['©', 'copyright', ''], ['®', 'registered', 'trademark'], ['™', 'trademark', 'tm'],
+    ['§', 'section', 'paragraph law'], ['¶', 'pilcrow', 'paragraph'], ['†', 'dagger', 'cross obelisk'],
+    ['‡', 'double dagger', ''], ['‰', 'per mille', 'permille thousand'], ['′', 'prime', 'minute foot'],
+    ['″', 'double prime', 'second inch'], ['№', 'numero', 'number'], ['‽', 'interrobang', ''],
+    ['¡', 'inverted exclamation', ''], ['¿', 'inverted question', ''],
+    ['«', 'left guillemet', 'quote angle'], ['»', 'right guillemet', 'quote angle'],
+    ['“', 'left double quote', 'quotation curly'], ['”', 'right double quote', 'quotation curly'],
+    ['‘', 'left single quote', 'quotation curly'], ['’', 'right single quote', 'apostrophe curly'],
+    ['„', 'low double quote', 'quotation german'], [' ', 'non breaking space', 'nbsp no break'],
+    ['​', 'zero width space', 'zwsp invisible'], [' ', 'thin space', ''],
+    ['←', 'left arrow', 'leftwards'], ['→', 'right arrow', 'rightwards'], ['↑', 'up arrow', 'upwards'],
+    ['↓', 'down arrow', 'downwards'], ['↔', 'left right arrow', 'both'], ['↕', 'up down arrow', 'both'],
+    ['⇐', 'left double arrow', 'implied'], ['⇒', 'right double arrow', 'implies'],
+    ['⇔', 'left right double arrow', 'iff equivalent'], ['↩', 'return arrow', 'back hook'],
+    ['↵', 'enter arrow', 'return carriage'], ['➜', 'heavy right arrow', 'bold'], ['⟶', 'long right arrow', ''],
+    ['±', 'plus minus', 'plusminus'], ['×', 'multiplication', 'times multiply'], ['÷', 'division', 'divide obelus'],
+    ['≠', 'not equal', 'unequal'], ['≈', 'approximately', 'almost equal'], ['≡', 'identical', 'equivalent'],
+    ['≤', 'less than or equal', 'leq'], ['≥', 'greater than or equal', 'geq'], ['∞', 'infinity', ''],
+    ['√', 'square root', 'sqrt radical'], ['∑', 'sum', 'sigma summation'], ['∏', 'product', 'pi'],
+    ['∫', 'integral', ''], ['∂', 'partial', 'derivative'], ['∆', 'delta', 'increment change'],
+    ['∇', 'nabla', 'del gradient'], ['∈', 'element of', 'in member'], ['∉', 'not element of', ''],
+    ['∩', 'intersection', 'cap'], ['∪', 'union', 'cup'], ['⊂', 'subset', ''], ['∀', 'for all', 'forall'],
+    ['∃', 'exists', 'there is'], ['∅', 'empty set', 'null'], ['∴', 'therefore', ''], ['¬', 'not', 'negation'],
+    ['∧', 'and', 'logical wedge'], ['∨', 'or', 'logical vee'], ['½', 'one half', 'fraction'],
+    ['⅓', 'one third', 'fraction'], ['¼', 'one quarter', 'fraction'], ['¾', 'three quarters', 'fraction'],
+    ['²', 'superscript two', 'squared'], ['³', 'superscript three', 'cubed'],
+    ['π', 'pi', 'greek'], ['µ', 'micro', 'mu greek'], ['Ω', 'omega', 'ohm greek'], ['λ', 'lambda', 'greek'],
+    ['α', 'alpha', 'greek'], ['β', 'beta', 'greek'], ['θ', 'theta', 'greek'], ['σ', 'sigma', 'greek'],
+    ['€', 'euro', 'currency'], ['£', 'pound', 'sterling currency'], ['¥', 'yen', 'yuan currency'],
+    ['¢', 'cent', 'currency'], ['₹', 'rupee', 'currency'], ['₿', 'bitcoin', 'currency'], ['₩', 'won', 'currency'],
+    ['✓', 'check mark', 'tick checkmark yes'], ['✗', 'ballot x', 'cross no'], ['★', 'black star', 'star filled'],
+    ['☆', 'white star', 'star outline'], ['♥', 'heart', 'suit'], ['♪', 'eighth note', 'music'],
+    ['♫', 'beamed notes', 'music'], ['■', 'black square', 'box'], ['●', 'black circle', 'dot'],
+    ['▶', 'play', 'triangle right'], ['⌘', 'command', 'cmd mac key'], ['⌥', 'option', 'alt mac key'],
+    ['⇧', 'shift', 'key'], ['⌃', 'control', 'ctrl key'], ['⏎', 'return', 'enter key'], ['⌫', 'backspace', 'delete key'],
+    ['⌦', 'forward delete', 'key'], ['⎋', 'escape', 'esc key'], ['⇥', 'tab', 'key'], ['⇪', 'caps lock', 'key'],
+    ['⏏', 'eject', 'key'], ['¯\\_(ツ)_/¯', 'shrug', 'dunno'], ['(╯°□°）╯︵ ┻━┻', 'table flip', 'flip angry'],
+    ['ಠ_ಠ', 'look of disapproval', 'disapproval'],
+];
+
+/**
+ * The symbols whose name fits every typed word (see fit), as {text, name,
+ * score}, the best first. The score is 110 for a word of the name, 150 and
+ * more for the whole name.
+ */
+export function namedSymbols(query, max = 8) {
+    const typed = wordsOf(query);
+    if (typed.length === 0)
+        return [];
+    const found = [];
+    NAMED.forEach(([text, name, more], order) => {
+        const named = wordsOf(name);
+        const words = [...named, ...wordsOf(more)];
+        let score = 0;
+        for (const t of typed) {
+            const best = Math.max(0, ...words.map((w, i) => {
+                const f = fit(t, w);
+                return f > 0 ? f + (i < named.length ? 10 : 0) : 0;
+            }));
+            if (best < IN_A_ROW)
+                return;
+            score += best;
+        }
+        // The mean fit, and 50 more for the whole name.
+        score /= typed.length;
+        if (named.join(' ') === typed.join(' '))
+            score += 50;
+        found.push({text, name, score, order});
+    });
+    return found.sort((a, b) => b.score - a.score || a.order - b.order).slice(0, max)
+        .map(({text, name, score}) => ({text, name, score}));
+}
+
 /** The words of a text, in lower case and without accents. */
 function wordsOf(text) {
     return text.toLowerCase().normalize('NFD').replace(/[\p{M}'\u2019]/gu, '')

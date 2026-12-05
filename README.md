@@ -12,7 +12,7 @@ Kelpshell changes how the GNOME desktop is laid out and keeps GNOME's apps, sett
 
 - **Sidebar**: clock, workspaces, media, notifications, downloads, privacy and status, as cards on the left edge
 - **Scrolling window manager**: every window is a column, new windows open beside the focused one, and the view scrolls to it
-- **Launcher**: apps, windows, browser history, files, settings, arithmetic and commands from one search field
+- **Launcher**: apps, windows, browser history, files, settings, answers, verbs and commands from one search field
 - **Clipboard history and emoji picker**: opened at the text cursor
 - **Window switcher**: live thumbnails of every window on every workspace
 - **Workspace overview**: every workspace as a row of its columns, to pick a window or move one to another place
@@ -77,7 +77,11 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 - Searches apps, open windows and system actions (lock, blank screen, suspend, log out, restart, power off). Blank Screen, also in the power menu of quick settings, turns the displays off without a lock; any input turns them on again.
 - Finds the sites you visit most in Firefox's history from the first letter: `x` gives x.com.
 - Lists what GNOME's search providers find: files, settings panels and whatever else is turned on, except GNOME Software, in Settings > Search.
-- Evaluates arithmetic as you type. Enter copies the result.
+- Answers as you type, and Enter copies the answer: arithmetic, units (`5 km in mi`, `70f`, `3gb in mb`), currencies (`100 usd to cad`, with rates from open.er-api.com fetched at most once a day, only for such a query), times and dates (`now + 3h`, `time in tokyo`, `3pm est in london`, `days until dec 25`, `2026-12-25 - today`).
+- Does what a verb says: to the window that had the focus (`close window`, `minimize`, `fullscreen`, `float`, `move to workspace 2`), to apps (`quit firefox`, `kill steam`), to settings (`wifi off`, `toggle bluetooth`, `dark mode`, `night light`, `volume 40`, `mute`, `brightness 60`), and `workspace 2`, `timer 10m tea` (a notification when it is up), `lock`, `sleep`, `screenshot`.
+- `v ` searches the clipboard history and `:` emoji and symbols (`:fire`); a symbol is also found by its name (`em dash`, `degree`). Enter pastes it into the window, as the picker does.
+- `!gh terms` searches a site: `!g`, `!gh`, `!yt`, `!w`, `!r`, `!a`, `!maps`, `!wa` and more; `!` lists them, `launcher.bangs` adds your own.
+- A file found has Open With, Copy Path, Show in Folder and Move to Trash at its end: Tab goes through them.
 - A query that starts with `>` runs a command. A typed web address opens in the browser.
 - Enter opens the selected result. Ctrl+Enter opens a new window of an app that is already running.
 
