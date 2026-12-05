@@ -223,7 +223,8 @@
     "move-to-workspace-8": ["<Super><Control>8"],
     "move-to-workspace-9": ["<Super><Control>9"],
 
-    "launcher": ["<Super>space"],             // tapping Super alone also opens it
+    "launcher": [],                           // tapping Super alone opens it
+    "overview": ["<Super>space", "<Super>o"],  // the workspace overview
     "clipboard": ["<Super>v"],                // the list of what was copied lately
     "emoji": ["<Super>period"],               // emoji, emoticons and symbols, in the same picker
     "terminal": ["<Super>Return"],

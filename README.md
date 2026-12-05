@@ -70,7 +70,7 @@ Each workspace is a horizontal strip of columns, in the style of [niri](https://
 
 ### Launcher
 
-Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
+Tap `Super`. On an empty workspace, start typing.
 
 <img src="docs/screenshots/launcher.png" width="640" alt="The launcher with results for the query cal">
 
@@ -94,11 +94,11 @@ Tap `Super`, or press `Super+Space`. On an empty workspace, start typing.
 
 ### Workspace overview
 
-`Super+O`, or the grid button between the collapse and search buttons at the bottom of the sidebar, zooms out to every workspace at once, one row each, with the columns of its strip in their order and at their widths, stacked windows still stacked. The row of the current workspace is lit, and an empty workspace is an empty row.
+`Super+Space` or `Super+O`, or the grid button between the collapse and search buttons at the bottom of the sidebar, zooms out to every workspace at once, one row each, with the columns of its strip in their order and at their widths, stacked windows still stacked. The row of the current workspace is lit, and an empty workspace is an empty row.
 
 - Click a window to focus it, on its workspace and with its column in view. Click elsewhere in a row to go to that workspace.
 - Drag a window between two columns of any row to move it there. The other windows make room while it is held.
-- Escape, a click outside the rows or `Super+O` again goes back. More rows than fit scroll with the wheel.
+- Escape, a click outside the rows or the key again goes back. More rows than fit scroll with the wheel.
 
 ### Clipboard, emoji and symbols
 
@@ -183,8 +183,8 @@ Every key is set in the config file. These are the defaults.
 | `Super+1` to `9` | Go to a workspace |
 | `Super+Ctrl+1` to `9` | Move the window to a workspace |
 | `Super+Ctrl+Page Up` / `Page Down` | Move the window to the previous or next workspace |
-| `Super+O` | Workspace overview |
-| `Super` or `Super+Space` | Launcher |
+| `Super+Space`, `Super+O` | Workspace overview |
+| `Super` | Launcher |
 | `Super+V` | Clipboard history |
 | `Super+.` | Emoji and symbols |
 | `Super+Return` | Terminal |
