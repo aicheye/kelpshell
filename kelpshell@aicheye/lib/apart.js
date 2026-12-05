@@ -92,3 +92,12 @@ export function besidePlace(sidebar, width, height, anchor) {
     });
     return {x: Math.round(x), y: Math.round(y)};
 }
+
+/** The place of an actor on the stage, {y, height}, or null when it is not shown. */
+export function anchorRect(actor) {
+    if (!actor?.mapped)
+        return null;
+    const [, y] = actor.get_transformed_position();
+    const [, height] = actor.get_transformed_size();
+    return {y, height};
+}

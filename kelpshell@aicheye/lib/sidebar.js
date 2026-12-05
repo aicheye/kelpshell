@@ -26,7 +26,9 @@ import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
-import {besidePlace} from './apart.js';
+import {anchorRect, besidePlace} from './apart.js';
+import {ControlCenter} from './control.js';
+import {SideMenu} from './menu.js';
 import {menuHeading, menuRow, menuSeparator} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
@@ -37,7 +39,6 @@ import {EDGE} from './edgefade.js';
 import {comeOut, goIn, isLeaving} from './motion.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
-import {endRehearsal} from './warm.js';
 import {Spring} from './spring.js';
 import {steadyLine} from './text.js';
 
@@ -1204,15 +1205,6 @@ class ClockCard {
 }
 
 // ---------------------------------------------------------------- preview
-
-/** The place of an actor on the stage, {y, height}, or null when it is not shown. */
-function anchorRect(actor) {
-    if (!actor?.mapped)
-        return null;
-    const [, y] = actor.get_transformed_position();
-    const [, height] = actor.get_transformed_size();
-    return {y, height};
-}
 
 /** Put a floating card next to the sidebar, see besidePlace() in lib/apart.js. */
 function placeBeside(sidebar, actor, anchor) {
@@ -3916,7 +3908,7 @@ class ControlsCard {
                 icon_name: 'emblem-system-symbolic', style_class: 'kelp-icon',
             }));
         }
-        this._status.connect('clicked', () => sidebar.tweaks.toggleQuickSettings(this.actor));
+        this._status.connect('clicked', () => this.toggleControlCenter());
 
         // The icons that fill the row, see _syncStatus().
         this._fills = new Map();
@@ -3984,6 +3976,8 @@ class ControlsCard {
         // only while that row is hidden.
         this._volume = new VolumeRow(sidebar);
         this._volume.actor.connect('notify::visible', () => this._syncStatus());
+        // The system controls, in place of the shell's quick settings.
+        this._center = new ControlCenter(sidebar, this._volume.output);
         this._background = new TrayRow(sidebar, background);
         // After the battery group and the volume row exist: the count of
         // the places looks at both.
@@ -4151,6 +4145,15 @@ class ControlsCard {
         return this._volume.rehearse();
     }
 
+    /** Open or close Control Center, level with this card. */
+    toggleControlCenter() {
+        this._center.toggle(this.actor);
+    }
+
+    rehearseControlCenter() {
+        return this._center.rehearse(this.actor);
+    }
+
     rehearseBackground() {
         return this._background.rehearse();
     }
@@ -4243,6 +4246,7 @@ class ControlsCard {
             if (box)
                 box.visible = box.get_children().some(c => c.visible);
         }
+        this._center.destroy();
         this._volume.destroy();
         this._background.destroy();
         // Give the status icons back before the card is destroyed.
@@ -4358,240 +4362,6 @@ function outputNames(device, stream) {
 }
 
 /**
- * A list shown next to the sidebar, level with the actor it was opened
- * from. A press outside it or Escape closes it. A subclass fills this._list
- * in _fill(), and keeps the rows that can be chosen in this._rows, each
- * made with _row().
- */
-class SideMenu {
-    constructor(sidebar, styleClass) {
-        this._sidebar = sidebar;
-        this._rows = [];
-        this._selected = -1;
-        this._anchor = null;
-        this.isOpen = false;
-
-        this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
-        // As in lib/downloads.js: a press outside closes the menu, the
-        // focus goes to what was pressed, and the event is not stopped.
-        this._overlay.connect('button-press-event', (_a, event) => {
-            if (!this._box.contains(global.stage.get_event_actor(event))) {
-                const [x, y] = event.get_coords();
-                this.close();
-                this._sidebar.tiling.focusAt(x, y);
-            }
-            return Clutter.EVENT_PROPAGATE;
-        });
-        this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
-
-        this._list = new St.BoxLayout({style_class: 'kelp-side-list', orientation: VERTICAL});
-        this._surface = new St.BoxLayout({
-            style_class: `kelp-card kelp-side-menu ${styleClass}`,
-            orientation: VERTICAL,
-            reactive: true,
-        });
-        this._surface.add_child(this._list);
-        this._box = sidebar.backdrop.wrap(this._surface, 'kelp-shadow-float', {}, true);
-        this._overlay.add_child(this._box);
-        // The height is only right once the list has been laid out, and a
-        // row that comes or goes changes it.
-        this._box.connect('notify::height', () => this._place());
-        Main.layoutManager.addTopChrome(this._overlay);
-    }
-
-    destroy() {
-        this.close(false);
-        Main.layoutManager.removeChrome(this._overlay);
-        this._overlay.destroy();
-        this._overlay = this._box = this._surface = this._list = null;
-    }
-
-    /** anchor: the actor the menu is level with. */
-    toggle(anchor) {
-        if (this.isOpen)
-            this.close();
-        else
-            this.open(anchor);
-    }
-
-    /**
-     * For lib/warm.js: the menu with its rows, at the place it opens at
-     * from anchor, not shown. null while it is open.
-     */
-    rehearse(anchor) {
-        const monitor = Main.layoutManager.primaryMonitor;
-        // Visible after a close for as long as it fades.
-        if (this.isOpen || !monitor || !this._overlay || this._overlay.visible)
-            return null;
-        this._anchor = anchor;
-        this._fill(true);
-        this._overlay.set_position(monitor.x, monitor.y);
-        this._overlay.set_size(monitor.width, monitor.height);
-        this._place();
-        // Drawn at all only when it is not see-through, see lib/warm.js.
-        this._box.opacity = 255;
-        this._box.translation_x = 0;
-        return {actor: this._overlay, isOpen: () => this.isOpen};
-    }
-
-    /** The list has changed: the rows of an open menu follow it. */
-    _rebuild() {
-        if (this.isOpen)
-            this._fill(false);
-    }
-
-    open(anchor) {
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (this.isOpen || !monitor)
-            return;
-        endRehearsal(this._overlay);
-        const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
-        if (!grab)
-            return;
-        this._grab = grab;
-        this.isOpen = true;
-        this._anchor = anchor;
-        this._fill(false);
-
-        this._overlay.set_position(monitor.x, monitor.y);
-        this._overlay.set_size(monitor.width, monitor.height);
-        this._overlay.reactive = true;
-        // Shown before it is placed: hidden, the list reports a wrong
-        // height until it has been shown once.
-        this._overlay.show();
-        this._place();
-        this._overlay.grab_key_focus();
-
-        const entrance = this._entrance();
-        if (!entrance) {
-            // Out of the sidebar as the floating cards come (lib/motion.js).
-            comeOut(this._box, 0, {fresh: true});
-            return;
-        }
-        this._box.remove_all_transitions();
-        this._box.opacity = 0;
-        const [property, offset, duration] = entrance;
-        this._box[property] = offset * scaleFactor();
-        // Once the first frame is drawn, see settle.js.
-        easeSettled(this._box, {
-            opacity: 255,
-            [property]: 0,
-            duration,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
-    }
-
-    /**
-     * How the menu comes in: [the translation it moves along, where it
-     * starts in logical px, ms], or null to come out of the sidebar and go
-     * back into it as the floating cards do (lib/motion.js).
-     */
-    _entrance() {
-        return null;
-    }
-
-    close(animate = true) {
-        if (!this.isOpen)
-            return;
-        this.isOpen = false;
-        Main.popModal(this._grab);
-        this._grab = null;
-        // The pointer is over what is under the menu again at once, and
-        // not only when the menu has faded.
-        this._overlay.reactive = false;
-        if (!this._entrance()) {
-            goIn(this._box, {
-                animate,
-                onStopped: finished => {
-                    if (finished)
-                        this._overlay.hide();
-                },
-            });
-            return;
-        }
-        this._box.remove_all_transitions();
-        if (!animate) {
-            this._overlay.hide();
-            return;
-        }
-        this._box.ease({
-            opacity: 0,
-            duration: 100,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._overlay.hide(),
-        });
-    }
-
-    /** Next to the cards as the floating cards are, see besidePlace() in lib/apart.js. */
-    _place() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!this._box || !this._anchor || !monitor)
-            return;
-        const [, , width, height] = this._box.get_preferred_size();
-        const {x, y} = besidePlace(this._sidebar, width, height, anchorRect(this._anchor));
-        this._box.set_position(x - monitor.x, y - monitor.y);
-    }
-
-    /**
-     * A row that can be chosen: row.actor is the button, row.run() is what
-     * a click on it or Return does. The row under the pointer is the
-     * chosen one.
-     */
-    _row(row) {
-        row.actor.connect('clicked', () => row.run());
-        row.actor.connect('motion-event', () => {
-            const index = this._rows.indexOf(row);
-            if (index >= 0 && index !== this._selected)
-                this._select(index);
-            return Clutter.EVENT_PROPAGATE;
-        });
-        return row;
-    }
-
-    /** Add a row made with menuRow() (lib/ui.js); run(): what a click or Return does. */
-    _add(row, run) {
-        this._list.add_child(row.actor);
-        this._rows.push(this._row({actor: row.actor, run}));
-    }
-
-    _select(index) {
-        const n = this._rows.length;
-        if (n === 0)
-            return;
-        this._selected = (index + n) % n;
-        this._rows.forEach((row, i) => {
-            if (i === this._selected)
-                row.actor.add_style_pseudo_class('selected');
-            else
-                row.actor.remove_style_pseudo_class('selected');
-        });
-    }
-
-    _onKey(event) {
-        const at = this._selected;
-        switch (event.get_key_symbol()) {
-        case Clutter.KEY_Escape:
-            this.close();
-            return Clutter.EVENT_STOP;
-        case Clutter.KEY_Down:
-        case Clutter.KEY_Tab:
-            this._select(at + 1);
-            return Clutter.EVENT_STOP;
-        case Clutter.KEY_Up:
-        case Clutter.KEY_ISO_Left_Tab:
-            this._select(at < 0 ? -1 : at - 1);
-            return Clutter.EVENT_STOP;
-        case Clutter.KEY_Return:
-        case Clutter.KEY_KP_Enter:
-            this._rows[at]?.run();
-            return Clutter.EVENT_STOP;
-        default:
-            return Clutter.EVENT_PROPAGATE;
-        }
-    }
-}
-
-/**
  * The output devices, shown next to the sidebar on a secondary click on the
  * speaker icon. A click on one makes it the output.
  */
@@ -4614,11 +4384,11 @@ class OutputMenu extends SideMenu {
                     this._rebuildId = 0;
                     // A slider that is dragged would be taken from under
                     // the pointer: the rows follow once it is let go.
-                    const held = this._list.get_children().find(c => c.held);
+                    const held = [...this._hosts].flatMap(m => m._list.get_children()).find(c => c.held);
                     if (held)
-                        held.connectObject('drag-end', () => this._rebuild(), this);
+                        held.connectObject('drag-end', () => this._rebuildAll(), this);
                     else
-                        this._rebuild();
+                        this._rebuildAll();
                     return GLib.SOURCE_REMOVE;
                 });
             }
@@ -4628,17 +4398,20 @@ class OutputMenu extends SideMenu {
         // for each one that comes and goes. Those that were there before
         // this was made are read in open(), see _known().
         this._ids = new Set();
+        // The menus that show the devices: this one, and the sound page of
+        // Control Center (lib/control.js) while it is shown.
+        this._hosts = new Set([this]);
 
         this._control.connectObject(
             'output-added', (_c, id) => {
                 this._ids.add(id);
-                this._rebuild();
+                this._rebuildAll();
             },
             'output-removed', (_c, id) => {
                 this._ids.delete(id);
-                this._rebuild();
+                this._rebuildAll();
             },
-            'active-output-update', () => this._rebuild(),
+            'active-output-update', () => this._rebuildAll(),
             this);
     }
 
@@ -4653,6 +4426,29 @@ class OutputMenu extends SideMenu {
         super.destroy();
     }
 
+    _rebuildAll() {
+        for (const menu of this._hosts)
+            menu._rebuild();
+    }
+
+    /**
+     * The devices as a page of another menu (lib/menu.js), for the sound
+     * row of Control Center: its rows follow the devices while it is shown.
+     */
+    page(title) {
+        let host = null;
+        return {
+            title,
+            enter: () => this._known(),
+            fill: menu => {
+                host = menu;
+                this._hosts.add(menu);
+                this.fillInto(menu);
+            },
+            leave: () => this._hosts.delete(host),
+        };
+    }
+
     /** The AirPods whose audio is connected that are this device, or null. */
     _podsOf(device, stream) {
         return airpodsOf(this._airpods, device, stream);
@@ -4664,29 +4460,29 @@ class OutputMenu extends SideMenu {
      * Adaptive under it while it is in use, Conversation Awareness, and a
      * row for the rest of their settings. A choice leaves the menu open.
      */
-    _addAirPods(pods) {
+    _addAirPods(pods, menu) {
         if (pods.mode !== null && pods.modes.length > 0) {
-            this._list.add_child(menuHeading('Listening Mode'));
+            menu._list.add_child(menuHeading('Listening Mode'));
             for (const mode of pods.modes) {
-                this._add(menuRow({
+                menu._add(menuRow({
                     icon: airpodsModeIcon(mode), title: AIRPODS_MODES[mode].name, checked: mode === pods.mode,
                 }), () => pods.setMode(mode));
                 if (mode === MODE.ADAPTIVE && mode === pods.mode && pods.settings.has(CONTROL.adaptiveLevel))
-                    this._list.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
+                    menu._list.add_child(airpodsLevelSlider(pods, 'kelp-row-slider'));
             }
         }
         if (pods.settings.has(CONTROL.awareness)) {
-            this._list.add_child(menuHeading('Conversation Awareness'));
+            menu._list.add_child(menuHeading('Conversation Awareness'));
             const on = pods.settings.get(CONTROL.awareness) === ON;
-            this._add(menuRow({icon: null, title: 'Off', checked: !on}),
+            menu._add(menuRow({icon: null, title: 'Off', checked: !on}),
                 () => pods.setControl(CONTROL.awareness, OFF));
-            this._add(menuRow({icon: null, title: 'On', checked: on}),
+            menu._add(menuRow({icon: null, title: 'On', checked: on}),
                 () => pods.setControl(CONTROL.awareness, ON));
         }
-        this._list.add_child(menuSeparator());
-        const anchor = this._anchor;
-        this._add(menuRow({title: `${pods.name} Settings…`}), () => {
-            this.close();
+        menu._list.add_child(menuSeparator());
+        const anchor = menu._anchor;
+        menu._add(menuRow({title: `${pods.name} Settings…`}), () => {
+            menu.close();
             this._settings.toggle(anchor, pods);
         });
     }
@@ -4726,6 +4522,15 @@ class OutputMenu extends SideMenu {
         this._list.destroy_all_children();
         this._rows = [];
         this._selected = -1;
+        this.fillInto(this);
+    }
+
+    /**
+     * Add a row for each device to menu, with the listening modes of
+     * AirPods under theirs. A choice closes this menu; a page of another
+     * one stays, with the check mark on the device chosen.
+     */
+    fillInto(menu) {
         const control = this._control;
         const sink = control.get_state() === Gvc.MixerControlState.READY
             ? control.get_default_sink() : null;
@@ -4748,7 +4553,8 @@ class OutputMenu extends SideMenu {
                 title: name, detail: origin || null, checked: id === active,
             });
             const run = () => {
-                this.close();
+                if (menu === this)
+                    this.close();
                 const now = control.lookup_output_id(id);
                 if (now)
                     control.change_output(now);
@@ -4756,12 +4562,12 @@ class OutputMenu extends SideMenu {
                 if (pods?.source === 'other')
                     pods.claim();
             };
-            this._add(row, run);
+            menu._add(row, run);
             if (pods)
-                this._addAirPods(pods);
+                this._addAirPods(pods, menu);
         }
-        if (this._rows.length === 0)
-            this._list.add_child(label('No output devices', 'kelp-row-empty'));
+        if (!menu._list.get_children().some(c => c.has_style_class_name?.('kelp-row') && !c.has_style_class_name('kelp-row-back')))
+            menu._list.add_child(label('No output devices', 'kelp-row-empty'));
     }
 }
 
@@ -5366,6 +5172,7 @@ class VolumeRow {
         this._airpodsVolumeId = this._airpods?.connect('volume',
             (pods, level) => this._airpodsVolume(pods, level)) ?? 0;
         this.rehearse = () => this._menu.rehearse(this._mute);
+        this.output = this._menu;
         this._mute.connect('clicked', (_b, button) => {
             if (button !== 1)
                 this._menu.toggle(this._mute);
@@ -6913,6 +6720,14 @@ export class Sidebar {
 
     rehearseBackground() {
         return this._controls?.rehearseBackground() ?? null;
+    }
+
+    toggleControlCenter() {
+        this._controls?.toggleControlCenter();
+    }
+
+    rehearseControlCenter() {
+        return this._controls?.rehearseControlCenter() ?? null;
     }
 
     toggleCollapsed() {

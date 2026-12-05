@@ -957,7 +957,8 @@
   padding: 6px 8px;
 }
 
-.kelp-volume-slider {
+.kelp-volume-slider,
+.kelp-slider {
   color: #101114;
   -barlevel-height: 4px;
   -barlevel-background-color: rgba(0, 0, 0, 0.14);
@@ -1143,6 +1144,165 @@
    under the titles. */
 .kelp-row-slider {
   margin: 2px 12px 6px 36px;
+}
+
+/* ---------- panels: Control Center (lib/control.js) ---------- */
+.kelp-control-center {
+  width: 340px;
+  max-width: 340px;
+}
+
+/* Room between the groups of a panel: the tiles, the toggles, the sliders,
+   the buttons. */
+.kelp-panel-group {
+  padding-bottom: 6px;
+}
+
+.kelp-tile {
+  border-radius: 7px;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.kelp-tile-main,
+.kelp-tile-more {
+  border-radius: 7px;
+  transition-duration: 80ms;
+}
+
+.kelp-tile-main {
+  padding: 6px;
+}
+
+.kelp-tile-more {
+  padding: 0 6px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-tile-main:hover,
+.kelp-tile-main:selected,
+.kelp-tile-more:hover,
+.kelp-tile-more:selected,
+.kelp-toggle:hover .kelp-tile-icon,
+.kelp-toggle:selected .kelp-tile-icon {
+  background-color: rgba(0, 0, 0, 0.07);
+}
+
+.kelp-tile-main:active,
+.kelp-tile-more:active,
+.kelp-toggle:active .kelp-tile-icon {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+.kelp-tile-box {
+  spacing: 8px;
+}
+
+.kelp-tile-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  background-color: rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.8);
+}
+
+.kelp-tile:checked .kelp-tile-icon,
+.kelp-toggle:checked .kelp-tile-icon {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+
+.kelp-tile-glyph {
+  icon-size: 16px;
+}
+
+.kelp-tile-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1c1e22;
+}
+
+.kelp-tile-detail {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-tile-more-glyph {
+  icon-size: 14px;
+}
+
+/* A small toggle: the round icon over its name. */
+.kelp-toggle {
+  padding: 4px 0;
+  border-radius: 7px;
+}
+
+.kelp-toggle-box {
+  spacing: 4px;
+}
+
+.kelp-toggle-name {
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-toggle:checked .kelp-toggle-name {
+  color: #1c1e22;
+}
+
+.kelp-panel-sliders {
+  spacing: 2px;
+}
+
+.kelp-slider-row {
+  spacing: 4px;
+}
+
+.kelp-slider-icon {
+  padding: 6px;
+  border-radius: 99px;
+  color: rgba(0, 0, 0, 0.8);
+  transition-duration: 80ms;
+}
+
+.kelp-slider-icon:hover {
+  background-color: rgba(0, 0, 0, 0.07);
+}
+
+.kelp-slider-row .kelp-tile-more {
+  padding: 6px;
+}
+
+.kelp-panel-footer {
+  spacing: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(0, 0, 0, 0.1);
+}
+
+.kelp-panel-button {
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  background-color: rgba(0, 0, 0, 0.05);
+  color: rgba(0, 0, 0, 0.8);
+  transition-duration: 80ms;
+}
+
+.kelp-panel-button:hover,
+.kelp-panel-button:selected {
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.kelp-panel-button:active {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+.kelp-panel-button-icon {
+  icon-size: 16px;
+}
+
+/* The row that leads back from a page. */
+.kelp-row-back .kelp-row-title {
+  font-weight: 700;
 }
 
 /* ---------- menus beside the sidebar ---------- */

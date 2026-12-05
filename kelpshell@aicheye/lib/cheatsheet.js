@@ -81,6 +81,7 @@ const COLUMNS = [
                 {label: 'Terminal', actions: ['terminal']},
                 {label: 'Files', actions: ['files']},
                 {label: 'Sidebar', actions: ['toggle-sidebar']},
+                {label: 'Control Center', actions: ['control-center']},
                 {label: 'Shortcuts', actions: ['shortcuts']},
             ],
         },

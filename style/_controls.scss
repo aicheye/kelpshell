@@ -52,7 +52,8 @@
 .kelp-volume-mute {
   padding: $space-3 $space-4;
 }
-.kelp-volume-slider {
+.kelp-volume-slider,
+.kelp-slider {
   color: $text-strong;
   -barlevel-height: 4px;
   -barlevel-background-color: $track;
