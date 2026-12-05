@@ -5405,6 +5405,9 @@ class VolumeRow {
         });
         this._menu = new OutputMenu(sidebar, this._control);
         this._airpods = sidebar.airpods;
+        // The AirPods are known as such once their channel opens, after
+        // their output came: the icon changes then.
+        this._airpodsId = this._airpods?.connect('changed', () => this._sync()) ?? 0;
         this.rehearse = () => this._menu.rehearse(this._mute);
         this._mute.connect('clicked', (_b, button) => {
             if (button !== 1)
@@ -5492,6 +5495,8 @@ class VolumeRow {
     }
 
     destroy() {
+        if (this._airpodsId)
+            this._airpods.disconnect(this._airpodsId);
         this._menu.destroy();
         this._stream?.disconnectObject(this);
         this._control.disconnectObject(this);
