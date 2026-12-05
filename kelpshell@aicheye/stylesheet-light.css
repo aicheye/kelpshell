@@ -52,7 +52,7 @@
 }
 
 .kelp-shadow-float {
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
 }
 
@@ -466,7 +466,7 @@
 .kelp-preview {
   padding: 8px;
   spacing: 6px;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .kelp-preview-title {
@@ -587,7 +587,7 @@
 .kelp-media-details {
   padding: 12px;
   spacing: 12px;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 .kelp-media-details-cover {
@@ -1088,7 +1088,7 @@
 /* ---------- parts of menus and popups (lib/ui.js) ---------- */
 .kelp-row {
   border-radius: 7px;
-  padding: 6px 12px;
+  padding: 8px 12px;
   transition-duration: 80ms;
 }
 
@@ -1136,7 +1136,7 @@
 }
 
 .kelp-row-empty {
-  padding: 6px 12px;
+  padding: 8px 12px;
   color: rgba(0, 0, 0, 0.62);
 }
 
@@ -1148,14 +1148,14 @@
 
 /* ---------- panels: Control Center (lib/control.js) ---------- */
 .kelp-control-center {
-  width: 340px;
-  max-width: 340px;
+  width: 372px;
+  max-width: 372px;
 }
 
 /* Room between the groups of a panel: the tiles, the toggles, the sliders,
    the buttons. */
 .kelp-panel-group {
-  padding-bottom: 6px;
+  padding-bottom: 12px;
 }
 
 /* The last group is as far from the panel's edge as the padding, so its
@@ -1176,7 +1176,7 @@
 }
 
 .kelp-tile-main {
-  padding: 6px;
+  padding: 8px;
 }
 
 .kelp-tile-more {
@@ -1204,8 +1204,8 @@
 }
 
 .kelp-tile-icon {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
@@ -1256,7 +1256,7 @@
 }
 
 .kelp-panel-sliders {
-  spacing: 2px;
+  spacing: 4px;
 }
 
 .kelp-slider-row {
@@ -1280,13 +1280,13 @@
 
 .kelp-panel-footer {
   spacing: 4px;
-  padding-top: 6px;
+  padding-top: 12px;
   border-top: 1px solid rgba(0, 0, 0, 0.1);
 }
 
 .kelp-panel-button {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.05);
   color: rgba(0, 0, 0, 0.8);
@@ -1347,7 +1347,7 @@
 
 /* A day is a capsule as high as a row, its dot under the number. */
 .kelp-day {
-  height: 36px;
+  height: 40px;
   border-radius: 7px;
   transition-duration: 80ms;
 }
@@ -1398,21 +1398,6 @@
 
 .kelp-panel-list {
   spacing: 2px;
-}
-
-.kelp-note-title {
-  font-size: 13px;
-  font-weight: 700;
-  color: #1c1e22;
-}
-
-.kelp-note-body {
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.62);
-}
-
-.kelp-note-icon {
-  icon-size: 24px;
 }
 
 .kelp-event-past {
@@ -1481,8 +1466,8 @@
 
 /* ---------- menus beside the sidebar ---------- */
 .kelp-side-menu {
-  padding: 6px;
-  border-radius: 14px;
+  padding: 8px;
+  border-radius: 16px;
   min-width: 190px;
   max-width: 340px;
 }
@@ -1723,12 +1708,12 @@
 
 .kelp-downloads-popup {
   padding: 8px;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 /* Concentric with the popup: behind its border and padding. */
 .kelp-download-tile {
-  border-radius: 6px;
+  border-radius: 7px;
   padding: 12px 6px 8px 6px;
   transition-duration: 80ms;
 }
@@ -2123,7 +2108,7 @@
 .kelp-shadow-popup,
 .kelp-menu.popup-menu-content,
 .kelp-menu.candidate-popup-content {
-  border-radius: 14px;
+  border-radius: 16px;
 }
 
 /* The OSD is a pill in the shell. The material's corners are drawn one
@@ -2417,7 +2402,12 @@
   border: 0 transparent;
 }
 
-/* ---------- notification banners ---------- */
+/* ---------- notifications: the banners, and the cards of Today ---------- */
+/* One look for a notification wherever it is: a line with the app's icon,
+   its name, the time and a round button that clears it, then the picture
+   of the notification beside its title and text. The banner is the
+   shell's (lib/tweaks.js moves it beside the sidebar), the card in Today
+   is lib/today.js; the rules below give both the same sizes. */
 /* Same radius as .notification-banner in the shell theme. lib/tweaks.js sets
  * the margin of the banner and of this shadow to the layout gap plus 12px. */
 .kelp-shadow-banner {
@@ -2427,9 +2417,158 @@
 }
 
 .kelp-banner {
+  padding: 6px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 16px;
   box-shadow: none;
+}
+
+/* The card in Today: a row of the panel, so its corners are the panel's
+   less its padding. */
+.kelp-note {
+  padding: 8px;
+  border-radius: 7px;
+  background-color: rgba(0, 0, 0, 0.05);
+  transition-duration: 80ms;
+}
+
+.kelp-note:hover,
+.kelp-note:selected {
+  background-color: rgba(0, 0, 0, 0.07);
+}
+
+.kelp-note:active {
+  background-color: rgba(0, 0, 0, 0.16);
+}
+
+/* The cards under the first in a stack of one app: their lower edges. */
+.kelp-note-under {
+  height: 4px;
+  border-radius: 0 0 6px 6px;
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.kelp-note-under-1 {
+  margin: 0 8px;
+}
+
+.kelp-note-under-2 {
+  margin: 0 16px;
+}
+
+/* The line over the notification. */
+.kelp-banner .message-header {
+  padding: 0;
+  spacing: 6px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-banner .message-header .message-header-content {
+  spacing: 6px;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.kelp-note-card {
+  spacing: 6px;
+}
+
+.kelp-note-head {
+  spacing: 6px;
+}
+
+.kelp-banner .message-header .message-source-icon,
+.kelp-note-app-icon {
+  icon-size: 14px;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-banner .message-header .message-source-title,
+.kelp-note-app {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(0, 0, 0, 0.62);
+}
+
+.kelp-banner .message-header .event-time,
+.kelp-note-time {
+  font-size: 11px;
+  color: rgba(0, 0, 0, 0.42);
+}
+
+.kelp-banner .message-header .message-close-button,
+.kelp-banner .message-header .message-expand-button,
+.kelp-note-close {
+  margin: 0;
+  padding: 2px;
+  border-radius: 99px;
+  color: rgba(0, 0, 0, 0.62);
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.kelp-banner .message-header .message-close-button:hover,
+.kelp-banner .message-header .message-expand-button:hover,
+.kelp-note-close:hover {
+  color: #1c1e22;
+  background-color: rgba(0, 0, 0, 0.1);
+}
+
+.kelp-banner .message-header .message-close-button StIcon,
+.kelp-banner .message-header .message-expand-button StIcon,
+.kelp-note-close-glyph {
+  icon-size: 14px;
+}
+
+/* The picture and the text. */
+.kelp-banner .message-box,
+.kelp-banner .message-box:first-child {
+  margin-top: 0;
+  padding: 0;
+  spacing: 8px;
+}
+
+.kelp-note-box {
+  spacing: 8px;
+}
+
+.kelp-banner .message-box .message-icon,
+.kelp-note-picture {
+  icon-size: 32px;
+  margin: 0;
+}
+
+/* An icon of the theme in place of a picture: on a round fill, as the
+   shell has it, the size of a picture. */
+.kelp-banner .message-box .message-icon.message-themed-icon,
+.kelp-note-picture-themed {
+  icon-size: 16px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 99px;
+  background-color: rgba(0, 0, 0, 0.1);
+  color: rgba(0, 0, 0, 0.8);
+}
+
+.kelp-note-picture-themed {
+  padding: 8px;
+}
+
+.kelp-banner .message-box .message-content,
+.kelp-note-text {
+  spacing: 0;
+}
+
+.kelp-banner .message-box .message-content .message-title,
+.kelp-note-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1c1e22;
+}
+
+.kelp-banner .message-body,
+.kelp-note-body {
+  font-size: 12px;
+  color: rgba(0, 0, 0, 0.62);
 }
 
 /* ---------- prompts ---------- */

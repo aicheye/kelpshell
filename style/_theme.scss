@@ -68,7 +68,7 @@ $space-7: 24px;
 // shapes that stand alone take a radius of their own; everything inside
 // them takes inset() of what it is in.
 $radius-card: 16px;         // a card of the sidebar, a banner
-$radius-popup: 14px;        // a menu, a preview, a popup beside the sidebar
+$radius-popup: 16px;        // a menu, a preview, a popup beside the sidebar
 $radius-panel: 20px;        // the launcher, a dialog, the screenshot panel
 $radius-control: 10px;      // a button or a field that stands alone
 $radius-tooltip: 8px;
@@ -90,7 +90,7 @@ $radius-least: 6px;
 // The paddings of the cards, and what sits behind them.
 $card-padding: $space-3;            // the notifications and controls cards
 $card-padding-collapsed: $space-2;  // a collapsed card
-$popup-padding: $space-3;
+$popup-padding: $space-4;
 $panel-padding: $space-5;
 $radius-card-row: inset($radius-card, $card-padding, $border);                      // 9
 $radius-card-row-collapsed: inset($radius-card, $card-padding-collapsed, $border);  // 11
@@ -111,8 +111,8 @@ $motion: 120ms;
 
 // Rows of a menu or a popup (lib/ui.js menuRow()). As libadwaita's: 32px
 // high whatever their text, 12px of room at the sides.
-$row-height: 32px;
-$row-padding-y: $space-3;
+$row-height: 36px;
+$row-padding-y: $space-4;
 $row-padding-x: $space-5;
 $row-spacing: $space-4;     // between the icon, the title and the rest
 // Where the title of a row starts, from the row's edge: a row part that
@@ -135,7 +135,12 @@ $text-selection: fg(0.30);
 
 // Control Center (lib/control.js): its tiles are rows of the popup, and the
 // round icon in a tile is a capsule, so it needs no radius of its own.
-$panel-width: 340px;
+$panel-width: 372px;
 $tile-icon: $row-height;
 $tile-radius: $radius-popup-row;
-$tile-padding: $space-3;
+$tile-padding: $space-4;
+
+// A notification, in a banner and in Today (style/_notification-banners.scss):
+// the room inside its card and the size of its picture.
+$note-padding: $space-4;
+$note-picture: $icon-huge;

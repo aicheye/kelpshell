@@ -411,21 +411,69 @@ export class Today extends SideMenu {
     }
 
     /**
-     * A row of a notification, or of an app with its newest one: the time
-     * at the right edge.
+     * A notification as a card, laid out as the banners are (see
+     * style/_notification-banners.scss): a line with the app's icon, its
+     * name, the time and a button that clears it, then the picture of the
+     * notification beside its title and text. count: more than one shows
+     * the edges of the cards under it, as a stack on macOS.
      */
-    _noteRow(n, source, text) {
-        const row = menuRow({
-            icon: n.gicon ?? source.icon ?? Gio.ThemedIcon.new('dialog-information-symbolic'),
-            iconClass: 'kelp-note-icon',
-            title: text,
-            detail: ago(n.datetime),
-            styleClass: 'kelp-note',
+    _noteCard(n, app, {count = 1, wrap = false, onClose}) {
+        const source = n.source ?? app.sources[0];
+        const card = new St.BoxLayout({style_class: 'kelp-note-card', orientation: VERTICAL, x_expand: true});
+
+        const head = new St.BoxLayout({style_class: 'kelp-note-head', x_expand: true});
+        head.add_child(new St.Icon({
+            gicon: source?.icon ?? Gio.ThemedIcon.new('dialog-information-symbolic'),
+            style_class: 'kelp-note-app-icon', y_align: Clutter.ActorAlign.CENTER,
+        }));
+        const name = count > 1 ? `${app.title} · ${count}` : app.title;
+        const appLabel = label(name, 'kelp-note-app', {x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        appLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        head.add_child(appLabel);
+        head.add_child(label(ago(n.datetime), 'kelp-note-time', {y_align: Clutter.ActorAlign.CENTER}));
+        const close = new St.Button({
+            style_class: 'kelp-note-close', can_focus: true, accessible_name: 'Clear',
+            child: new St.Icon({icon_name: 'window-close-symbolic', style_class: 'kelp-note-close-glyph'}),
         });
-        row.title.x_expand = true;
-        row.detail.x_expand = false;
-        row.detail.y_align = Clutter.ActorAlign.START;
-        return row;
+        close.connect('clicked', () => onClose());
+        head.add_child(close);
+        card.add_child(head);
+
+        const box = new St.BoxLayout({style_class: 'kelp-note-box', x_expand: true});
+        const picture = n.gicon ?? null;
+        if (picture) {
+            const themed = picture instanceof Gio.ThemedIcon && picture.get_names()[0]?.endsWith('-symbolic');
+            box.add_child(new St.Icon({
+                gicon: picture,
+                style_class: themed ? 'kelp-note-picture kelp-note-picture-themed' : 'kelp-note-picture',
+                y_align: Clutter.ActorAlign.START,
+            }));
+        }
+        const text = new St.BoxLayout({orientation: VERTICAL, x_expand: true, style_class: 'kelp-note-text'});
+        const title = label(n.title || app.title, 'kelp-note-title');
+        title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        text.add_child(title);
+        if (n.body) {
+            const body = label(wrap ? n.body : n.body.replace(/\s+/g, ' '), 'kelp-note-body');
+            if (wrap)
+                body.clutter_text.line_wrap = true;
+            else
+                body.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            text.add_child(body);
+        }
+        box.add_child(text);
+        card.add_child(box);
+
+        const button = new St.Button({style_class: 'kelp-note', child: card, x_expand: true, can_focus: true});
+        if (count <= 1)
+            return button;
+        // The edges of the next two cards under this one.
+        const stack = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        stack.add_child(button);
+        for (let i = 1; i <= Math.min(2, count - 1); i++)
+            stack.add_child(new St.Widget({style_class: `kelp-note-under kelp-note-under-${i}`, x_expand: true}));
+        stack._button = button;
+        return stack;
     }
 
     /**
@@ -458,11 +506,10 @@ export class Today extends SideMenu {
         for (const app of shown) {
             const newest = app.notes[0];
             const count = app.notes.length;
-            const row = this._noteRow(newest, newest.source ?? app.sources[0], notificationText(
-                newest.title || app.title, count > 1 ? `${app.title} · ${count} notifications` : newest.body));
-            group.add_child(row.actor);
+            const card = this._noteCard(newest, app, {count, onClose: () => this._clear(app)});
+            group.add_child(card);
             this._rows.push(this._row({
-                actor: row.actor,
+                actor: card._button ?? card,
                 run: () => {
                     if (count > 1) {
                         this.push(this._appPage(app.title));
@@ -501,7 +548,8 @@ export class Today extends SideMenu {
             fill: menu => {
                 const app = this._apps().find(a => a.title === title) ?? {title, sources: [], notes: []};
                 for (const n of app.notes) {
-                    menu._add(this._noteRow(n, n.source ?? app.sources[0], notificationText(n.title, n.body)), () => {
+                    const card = this._noteCard(n, app, {wrap: true, onClose: () => n.destroy()});
+                    menu._add({actor: card}, () => {
                         menu.close();
                         n.activate();
                     });
