@@ -45,8 +45,7 @@
 //     notification read aloud on the iPhone, a call), the players play
 //     again;
 //   - dropped while the pods switched which one is primary, they are
-//     connected again; alone after connecting, they are connected once more
-//     so that the other device can join.
+//     connected again.
 //
 // The case (EarPort's ble_proximity.c)
 //
@@ -231,10 +230,6 @@ const TIPI_SWAP_WINDOW_MS = 10000;
 const TIPI_AGAIN_MS = 10000;
 const TIPI_LIST_REPEAT_MS = 2000;
 const TIPI_LISTS_MAX = 8;
-const TIPI_ALONE_CHECK_MS = 3000;
-// Disconnected for this long before connecting again, to read this
-// computer's identity again.
-const RELINK_PAUSE_MS = 1500;
 
 // In the hosts table.
 const HOST_CONNECTED = 0x02;   // status
@@ -536,24 +531,19 @@ class Handoff {
 
 /**
  * Keeping the AirPods shared with another Apple device (EarPort's tipi.c).
- * callbacks: send(list), reconnect(), relink().
+ * callbacks: send(list), reconnect().
  */
 class Tipi {
     constructor(callbacks) {
         this._cb = callbacks;
         this._reconnectId = 0;
-        this._aloneId = 0;
         this._tries = 0;
         this._reconnecting = false;
-        this._relinked = false;
         this._backAt = 0;
         this._reset();
     }
 
     _reset() {
-        if (this._aloneId)
-            GLib.source_remove(this._aloneId);
-        this._aloneId = 0;
         this._playingHere = false;
         this._known = false;
         this._myFlags = 0;
@@ -568,7 +558,6 @@ class Tipi {
         this._secondaryIn = false;
         this._primaryOutAt = 0;
         this._inCase = false;
-        this._aloneWaiting = false;
     }
 
     _cancelReconnect() {
@@ -589,32 +578,10 @@ class Tipi {
         return this._other;
     }
 
-    _aloneCheck() {
-        this._aloneId = 0;
-        if (this._partner || this._relinked || this._playingHere)
-            return;
-        // Still in the case: once a pod is worn, not to cut them for nothing.
-        if (this._inCase && !this._primaryIn && !this._secondaryIn) {
-            this._aloneWaiting = true;
-            return;
-        }
-        this._relinked = true;
-        log('alone with this computer: connecting again so another device can join');
-        this._cb.relink();
-    }
-
-    _startAloneCheck() {
-        this._aloneId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TIPI_ALONE_CHECK_MS, () => {
-            this._aloneCheck();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
     linkOpened() {
         this._backAt = this._reconnecting ? GLib.get_monotonic_time() : 0;
         this._cancelReconnect();
         this._reset();
-        this._startAloneCheck();
     }
 
     /** hosts: [{address, status, flags}]; me: this computer's address. */
@@ -631,10 +598,9 @@ class Tipi {
                 this._otherConnected = host.status === HOST_CONNECTED;
             }
         }
-        if (this._otherConnected) {
+        if (this._otherConnected)
             this._partner = this._other;
-            this._relinked = false;
-        }
+
         if (this._known && this._partner)
             this._updateList(me);
     }
@@ -663,10 +629,6 @@ class Tipi {
 
     earsChanged(primaryIn, secondaryIn, inCase) {
         this._inCase = inCase;
-        if (this._aloneWaiting && (primaryIn || secondaryIn) && !this._aloneId) {
-            this._aloneWaiting = false;
-            this._startAloneCheck();
-        }
         if (this._primaryIn && !primaryIn)
             this._primaryOutAt = GLib.get_monotonic_time();
         else if (primaryIn)
@@ -695,8 +657,6 @@ class Tipi {
         const again = this._backAt > 0 && now - this._backAt < TIPI_AGAIN_MS * 1000;
         const dropped = left && this._known && this._other && !(this._myFlags & HOST_PLAYS) &&
             swapping && !again;
-        if (left)
-            this._relinked = !this._inCase;
         this._reset();
         if (!dropped || this._reconnectId)
             return;
@@ -756,7 +716,6 @@ class Pods {
         this._tipi = new Tipi({
             send: list => this._send(list),
             reconnect: () => this.connect(),
-            relink: () => this.relink(),
         });
     }
 
@@ -873,19 +832,6 @@ class Pods {
     /** ms since connect() was last called. */
     get sinceConnect() {
         return this._connectedAt ? (GLib.get_monotonic_time() - this._connectedAt) / 1000 : Infinity;
-    }
-
-    /** Disconnect and connect again, so the AirPods read this computer's identity. */
-    relink() {
-        this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
-            try {
-                proxy.call_finish(result);
-            } catch {}
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELINK_PAUSE_MS, () => {
-                this.connect();
-                return GLib.SOURCE_REMOVE;
-            });
-        });
     }
 
     /** The audio connected or went: open the control channel, or forget it. */
