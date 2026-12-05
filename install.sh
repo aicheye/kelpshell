@@ -50,6 +50,12 @@ else
     echo "Native modules not built: gcc or the GLib headers are missing."
 fi
 
+# Bluetooth headphones never in the hands-free profile, see the file.
+WIREPLUMBER_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d"
+mkdir -p "$WIREPLUMBER_DIR"
+ln -sfn "$REPO/extras/wireplumber/51-kelpshell-no-handsfree.conf" "$WIREPLUMBER_DIR/"
+echo "Linked $WIREPLUMBER_DIR/51-kelpshell-no-handsfree.conf"
+
 # Apple's pictures of the AirPods, see dev/airpods-pictures.sh.
 if command -v curl > /dev/null; then
     "$REPO/dev/airpods-pictures.sh" | sed 's/^/Downloaded /' || true
