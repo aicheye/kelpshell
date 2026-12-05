@@ -18,6 +18,10 @@
 // workspace that was picked fly to their real places and sizes, the other
 // rows go back out, and the sidebar slides back in.
 //
+// A window under the pointer grows a little and has a close and a minimize
+// button on its top right corner. Minimized windows are at the end of the
+// row of their workspace, faded; a click brings one back.
+//
 // A click on a window focuses it, on its workspace, with its column in
 // view. A click on a row elsewhere goes to that workspace, a click outside
 // the rows, Escape or the key again goes back. A window dragged to a place
@@ -67,6 +71,9 @@ const FLOAT_MS = 200;          // a window on no strip fades where it is
 const SIDEBAR_MS = 320;        // the sidebar out and back
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
+const HOVER_GROW = 0.05;       // a window under the pointer grows by this share of its size
+const HOVER_MS = 140;          // to that size and back, and its buttons in and out
+const MINIMIZED_OPACITY = 140; // a minimized window, at the end of its row
 const SCROLL_MS = 120;
 // A workspace that goes away, as a row of the sidebar's list does: its row
 // slides REMOVE_SHIFT of its width to the left and fades over
@@ -159,6 +166,30 @@ export class Overview {
         this._overlay.add_child(this._veil);
         this._overlay.add_child(this._rowLayer);
         this._overlay.add_child(this._windowLayer);
+        // Close and minimize, over the window under the pointer.
+        this._controls = new St.BoxLayout({style_class: 'kelp-overview-controls', opacity: 0, visible: false});
+        const button = (icon, name, fn) => {
+            const b = new St.Button({
+                style_class: 'kelp-overview-button',
+                child: new St.Icon({icon_name: icon}),
+                accessible_name: name,
+            });
+            b.connect('clicked', () => {
+                const win = this._hover?.win;
+                if (win && this.isOpen && !this._closing)
+                    fn(win);
+            });
+            return b;
+        };
+        this._controls.add_child(button('window-minimize-symbolic', 'Minimize', win => win.minimize()));
+        this._controls.add_child(button('window-close-symbolic', 'Close',
+            win => win.delete(global.get_current_time())));
+        this._controls.connect('leave-event', (_a, event) => {
+            if (!this._isHoverActor(event.get_related()))
+                this._setHover(null);
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._overlay.add_child(this._controls);
 
         this._overlay.connect('button-press-event', (_a, event) => this._onPress(event));
         this._overlay.connect('motion-event', (_a, event) => this._onMotion(event));
@@ -185,7 +216,8 @@ export class Overview {
             global.compositor.get_laters().remove(this._syncId);
         this._syncId = 0;
         this._overlay.destroy();
-        this._overlay = this._veil = null;
+        this._overlay = this._veil = this._controls = null;
+        this._hover = null;
         this.sidebar = null;
         this._rowLayer = this._windowLayer = null;
         this._rows.clear();
@@ -287,6 +319,10 @@ export class Overview {
             if (node.kind === 'veil') {
                 node.now = {...to, o: 0};
                 node.timing = {ms: DIM_MS};
+            } else if (node.kind === 'thumb' && node.win.minimized) {
+                // Not on the screen: it fades in at its place.
+                node.now = {...to, o: 0};
+                node.timing = rowTiming(node.ws);
             } else if (node.kind === 'thumb' && (node.ws === active || node.ws?.monitor !== undefined)) {
                 // Of another monitor: from where it is there, off this one.
                 node.now = this._drawnRect(node.win, to.o) ?? {...to, o: 0};
@@ -338,6 +374,7 @@ export class Overview {
             return;
         this.isOpen = false;
         this._endDrag(false);
+        this._setHover(null);
         Main.popModal(this._grab);
         this._grab = null;
         this._overlay.reactive = false;
@@ -395,6 +432,9 @@ export class Overview {
                 // Once the windows are nearly at their places.
                 node.timing = node.ws === target
                     ? {delay: BACK_MS - FLOAT_MS, ms: FLOAT_MS} : {ms: FLOAT_MS};
+            } else if (node.kind === 'thumb' && node.win.minimized) {
+                node.to = {...now, o: 0};
+                node.timing = leave;
             } else if (node.kind === 'thumb' && (node.ws === target || node.ws?.monitor !== undefined)) {
                 const shown = node.win;
                 node.to = () => this._drawnRect(shown, 255) ?? {...now, o: 0};
@@ -544,6 +584,18 @@ export class Overview {
                     .map(t => ({win: t.win, weight: t.weight || 1})),
             }))
             .filter(col => col.tiles.length > 0);
+        // Minimized windows at the end of the row of their workspace and
+        // monitor, faded, each as wide as it was. ws null: any workspace.
+        const minimizedOn = (monitor, ws) => global.display.list_all_windows()
+            .filter(win => win.minimized && WINDOW_TYPES.has(win.get_window_type()) &&
+                !win.skip_taskbar && win.get_monitor() === monitor &&
+                (!ws || win.located_on_workspace(ws)) && win.get_compositor_private())
+            .sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence())
+            .map(win => ({
+                width: Math.max(1, visibleRect(this._config, win).width),
+                tiles: [{win, weight: 1}],
+                minimized: true,
+            }));
         const wm = global.workspace_manager;
         const primary = global.display.get_primary_monitor();
         const strips = [...this._tiling.strips.values()];
@@ -551,7 +603,7 @@ export class Overview {
         for (let i = 0; i < wm.get_n_workspaces(); i++) {
             const ws = wm.get_workspace_by_index(i);
             const strip = strips.find(st => st.workspace === ws && st.monitor === primary);
-            const columns = columnsOf(strip);
+            const columns = [...columnsOf(strip), ...minimizedOn(primary, ws)];
             rows.push({ws, monitor: primary, columns});
         }
         // Each other monitor is one row more, under the workspaces: its
@@ -564,7 +616,10 @@ export class Overview {
                 continue;
             const strip = strips.find(st => st.monitor === m &&
                 (perMonitor ? st.workspace === null : st.workspace === active));
-            rows.push({ws: this._monitorRow(m), monitor: m, columns: columnsOf(strip)});
+            rows.push({
+                ws: this._monitorRow(m), monitor: m,
+                columns: [...columnsOf(strip), ...minimizedOn(m, perMonitor ? null : active)],
+            });
         }
         return rows;
     }
@@ -590,7 +645,7 @@ export class Overview {
     _signatureOf(model) {
         const tiles = col => col.tiles.map(t => `${t.win.get_stable_sequence()}*${t.weight}`).join(',');
         return model.map(row => {
-            const columns = row.columns.map(col => `${col.width}/${tiles(col)}`).join('|');
+            const columns = row.columns.map(col => `${col.minimized ? 'm' : ''}${col.width}/${tiles(col)}`).join('|');
             const id = row.ws.monitor !== undefined ? `m${row.ws.monitor}` : this._tiling.workspaceId(row.ws);
             return `${id}:${columns}`;
         }).join(';');
@@ -681,7 +736,8 @@ export class Overview {
                     wsOf.set(t.win, row.ws);
                     wins.set(t.win, {
                         x: cx, y: y0 + ty * k,
-                        w: col.width * k, h: Math.max(1, h * k), o: 255,
+                        w: col.width * k, h: Math.max(1, h * k),
+                        o: col.minimized ? MINIMIZED_OPACITY : 255,
                     });
                     ty += h + gap;
                 }
@@ -874,6 +930,18 @@ export class Overview {
         box.add_child(clone);
         const node = {kind, actor: box, clone, win};
         box._kelpNode = node;
+        if (kind === 'thumb') {
+            box.connect('enter-event', () => {
+                if (this.isOpen && !this._drag && !this._closing)
+                    this._setHover(node);
+                return Clutter.EVENT_PROPAGATE;
+            });
+            box.connect('leave-event', (_a, event) => {
+                if (this._hover === node && !this._isHoverActor(event.get_related()))
+                    this._setHover(null);
+                return Clutter.EVENT_PROPAGATE;
+            });
+        }
         this._refit(node);
         const values = this._config.values;
         if (HAVE_SNIPPETS && (values.windows.clipCorners || values.windows.outline)) {
@@ -938,6 +1006,9 @@ export class Overview {
 
     _drop(node) {
         this._nodes.delete(node);
+        node.hoverTimeline?.stop();
+        if (node === this._hover)
+            this._setHover(null);
         if (node.kind === 'row') {
             node.actor.hide();
             node.actor._kelpNode = null;
@@ -995,8 +1066,90 @@ export class Overview {
             actor.set_scale(s, s);
             return;
         }
-        actor.set_translation(Math.round(r.x), Math.round(r.y), 0);
-        actor.set_scale(r.w / node.fw, r.h / node.fh);
+        // Grown around its middle while the pointer is on it.
+        const g = 1 + HOVER_GROW * (node.hover ?? 0);
+        const w = r.w * g;
+        const h = r.h * g;
+        const x = r.x - (w - r.w) / 2;
+        const y = r.y - (h - r.h) / 2;
+        actor.set_translation(Math.round(x), Math.round(y), 0);
+        actor.set_scale(w / node.fw, h / node.fh);
+        if (node === this._hover)
+            this._placeControls(x, y, w);
+    }
+
+    /** Whether actor is the window under the pointer or its buttons. */
+    _isHoverActor(actor) {
+        for (let a = actor; a; a = a.get_parent()) {
+            if (a === this._controls || (this._hover && a === this._hover.actor))
+                return true;
+        }
+        return false;
+    }
+
+    /** The window under the pointer: it grows a little and shows its buttons. */
+    _setHover(node) {
+        if (node === this._hover)
+            return;
+        const old = this._hover;
+        this._hover = node;
+        if (old)
+            this._easeHover(old, 0);
+        const controls = this._controls;
+        controls.remove_transition('opacity');
+        if (node) {
+            this._easeHover(node, 1);
+            controls.show();
+            this._overlay.set_child_above_sibling(controls, null);
+            this._apply(node, node.now);
+            controls.ease({opacity: 255, duration: HOVER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        } else {
+            controls.ease({
+                opacity: 0, duration: HOVER_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    if (!this._hover)
+                        controls.hide();
+                },
+            });
+        }
+    }
+
+    /** node.hover, from 0 to 1, eased to value over HOVER_MS. */
+    _easeHover(node, value) {
+        node.hoverTimeline?.stop();
+        const from = node.hover ?? 0;
+        if (from === value)
+            return;
+        const timeline = new Clutter.Timeline({actor: this._overlay, duration: adjustAnimationTime(HOVER_MS)});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
+        timeline.connect('new-frame', () => {
+            node.hover = from + (value - from) * timeline.get_progress();
+            if (node.now && this._nodes.has(node))
+                this._apply(node, node.now);
+        });
+        timeline.connect('stopped', (_t, finished) => {
+            if (finished) {
+                node.hover = value;
+                if (node.now && this._nodes.has(node))
+                    this._apply(node, node.now);
+            }
+            if (node.hoverTimeline === timeline)
+                node.hoverTimeline = null;
+        });
+        node.hoverTimeline = timeline;
+        timeline.start();
+    }
+
+    /**
+     * The buttons on the top right corner of the window, half out of it,
+     * as in the shell's overview: in the window they lay over its own
+     * title bar buttons.
+     */
+    _placeControls(x, y, w) {
+        const controls = this._controls;
+        const [, natW] = controls.get_preferred_width(-1);
+        const [, natH] = controls.get_preferred_height(-1);
+        controls.set_position(Math.round(x + w - natW + natH / 2), Math.round(y - natH / 2));
     }
 
     // ---- motion ----
@@ -1138,7 +1291,7 @@ export class Overview {
         }
         const node = this._press.node;
         const threshold = DRAG_THRESHOLD * scaleFactor();
-        if (node?.kind === 'thumb' && !this._closing &&
+        if (node?.kind === 'thumb' && !node.win.minimized && !this._closing &&
             Math.hypot(x - this._press.x, y - this._press.y) >= threshold)
             this._startDrag(node, this._press.x, this._press.y, x, y);
         return Clutter.EVENT_STOP;
@@ -1212,6 +1365,7 @@ export class Overview {
     // ---- dragging a window ----
 
     _startDrag(node, px, py, x, y) {
+        this._setHover(null);
         const r = node.now;
         this._drag = {
             node,
