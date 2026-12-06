@@ -30,6 +30,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {durationSeconds, durationText, parseDuration, secondsText} from './answers.js';
+import {kept} from './kept.js';
 
 // The score of a verb typed whole: over arithmetic (200) and apps.
 export const EXACT = 205;
@@ -107,7 +108,7 @@ const WINDOW_VERBS = [
 
 // Timers that run, kept across a lock: {id, end, label, text}. end is in
 // µs of the monotonic clock.
-let timers = [];
+const timerStore = kept('verbs', () => ({timers: []}));
 
 function themed(name) {
     return new Gio.ThemedIcon({name});
@@ -503,7 +504,7 @@ export class Verbs {
         }
         if (m) {
             const now = GLib.get_monotonic_time();
-            for (const timer of timers) {
+            for (const timer of timerStore.timers) {
                 add(EXACT - 1, {
                     gicon: themed('alarm-symbolic'),
                     title: `${secondsText((timer.end - now) / 1e6)} left`,
@@ -519,7 +520,7 @@ export class Verbs {
             add(m ? EXACT : score, {
                 gicon: themed('alarm-symbolic'),
                 title: 'Timer…',
-                subtitle: timers.length > 0 ? `${plural(timers.length, 'timer')} running` : 'A notification when the time is up',
+                subtitle: timerStore.timers.length > 0 ? `${plural(timerStore.timers.length, 'timer')} running` : 'A notification when the time is up',
                 kind: 'Timer',
                 hint: 'Enter, then a time: 10m, 1h 30m, 90s tea',
                 fill: 'timer ',
@@ -548,7 +549,7 @@ function startTimer(seconds, label, text) {
     const timer = {id: 0, end: GLib.get_monotonic_time() + seconds * 1e6, label, text};
     timer.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, Math.round(seconds * 1000), () => {
         timer.id = 0;
-        timers = timers.filter(t => t !== timer);
+        timerStore.timers = timerStore.timers.filter(t => t !== timer);
         const title = label || 'Timer';
         Main.notify(title, `${capital(text)} ${/^1 [a-z]+$/.test(text) ? 'is' : 'are'} up`);
         try {
@@ -557,17 +558,17 @@ function startTimer(seconds, label, text) {
         }
         return GLib.SOURCE_REMOVE;
     });
-    timers = [...timers, timer].sort((a, b) => a.end - b.end);
+    timerStore.timers = [...timerStore.timers, timer].sort((a, b) => a.end - b.end);
 }
 
 /** Stop one timer, or all of them. */
 function stopTimers(which = null) {
-    for (const timer of timers) {
+    for (const timer of timerStore.timers) {
         if (which && timer !== which)
             continue;
         if (timer.id)
             GLib.source_remove(timer.id);
         timer.id = 0;
     }
-    timers = which ? timers.filter(t => t !== which) : [];
+    timerStore.timers = which ? timerStore.timers.filter(t => t !== which) : [];
 }

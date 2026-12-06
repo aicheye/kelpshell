@@ -273,7 +273,7 @@ export class Privacy {
     constructor(config) {
         this._config = config;
         this._listeners = [];
-        this.tiling = null;   // set by extension.js
+        this.tiling = null;   // set by lib/kelpshell.js
     }
 
     enable() {

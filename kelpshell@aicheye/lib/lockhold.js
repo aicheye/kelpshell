@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 /**
  * Keeps the work areas as they are while the screen is locked.
  *
- * A lock takes the sidebar and the tweaks down (extension.js). Left at
+ * A lock takes the sidebar and the tweaks down (lib/kelpshell.js). Left at
  * that, the sidebar's strut goes with it, and the top bar reserves its edge
  * of the screen again. Mutter then makes every window fit the new work
  * area: on a 1920x1080 monitor a tile goes from y 10 and 1060 px high to

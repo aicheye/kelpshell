@@ -7748,7 +7748,7 @@ export class Sidebar {
 
     /**
      * The tiling has given the open windows their tiles, which it does
-     * after this is enabled (extension.js). The minimap shows them in its
+     * after this is enabled (lib/kelpshell.js). The minimap shows them in its
      * first frame.
      */
     windowsAdopted() {
