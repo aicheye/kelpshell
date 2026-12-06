@@ -72,6 +72,21 @@ function appNames(win) {
 // every window on the strip would move over and return.
 const HELPER_CLASSES = ['io.github.bugaevc.wl-clipboard'];
 
+// Clutter recomputes the transform and queues a redraw at every write of
+// these, also of the value the actor has. A tile is synced every frame.
+function setTranslation(actor, x, y) {
+    if (actor.translation_x !== x)
+        actor.translation_x = x;
+    if (actor.translation_y !== y)
+        actor.translation_y = y;
+}
+
+function setPivot(actor, x, y) {
+    const [px, py] = actor.get_pivot_point();
+    if (px !== x || py !== y)
+        actor.set_pivot_point(x, y);
+}
+
 export function isHelper(win) {
     const cls = (win.get_wm_class() ?? '').toLowerCase();
     return HELPER_CLASSES.includes(cls);
@@ -231,7 +246,9 @@ function setClip(actor, clip, top, height) {
         return;
     }
     if (clip) {
-        actor.set_clip(clip[0], top, clip[1], height - top);
+        const [x, y, w, h] = actor.get_clip();
+        if (!actor.has_clip || x !== clip[0] || y !== top || w !== clip[1] || h !== height - top)
+            actor.set_clip(clip[0], top, clip[1], height - top);
         if (!actor.get_effect(CLIP_EFFECT))
             actor.add_effect_with_name(CLIP_EFFECT, new PassEffect());
     } else if (actor.has_clip) {
@@ -886,7 +903,7 @@ class Tile {
             return false;
         }
         if ((kx !== 1 || ky !== 1) && buffer.width > 0 && buffer.height > 0) {
-            actor.set_pivot_point(
+            setPivot(actor,
                 (frame.x - buffer.x) / buffer.width,
                 (frame.y - buffer.y) / buffer.height);
         }
@@ -1066,8 +1083,9 @@ class Tile {
         const buffer = this.win.get_buffer_rect();
         if (this.grabbed || this.fullscreen || !this.target) {
             this._parked = null;
-            actor.translation_x = this.fullscreen ? Math.round(this.nudge.value) : 0;
-            actor.translation_y = this.fullscreen ? Math.round(this.nudgeY.value) : 0;
+            setTranslation(actor,
+                this.fullscreen ? Math.round(this.nudge.value) : 0,
+                this.fullscreen ? Math.round(this.nudgeY.value) : 0);
             this._setScale(1, 1, frame, buffer);
             // A dragged edge that asks for a larger frame, see holdResize.
             this._fillHeld();
@@ -1111,8 +1129,7 @@ class Tile {
             [w, h] = [frame.width, frame.height];
             k = kx = ky = 1;
         }
-        actor.translation_x = vx + w * (1 - k) / 2 - frame.x;
-        actor.translation_y = vy + h * (1 - k) / 2 - frame.y;
+        setTranslation(actor, vx + w * (1 - k) / 2 - frame.x, vy + h * (1 - k) / 2 - frame.y);
 
         // Clip to the strip's view, so a column that is partly out of view
         // does not draw on the next monitor. The buffer
@@ -1470,14 +1487,13 @@ class Floater {
         const kx = frame.width > 0 ? this.w.value / frame.width : 1;
         const ky = frame.height > 0 ? this.h.value / frame.height : 1;
         if ((kx !== 1 || ky !== 1) && buffer.width > 0 && buffer.height > 0) {
-            actor.set_pivot_point(
+            setPivot(actor,
                 (frame.x - buffer.x) / buffer.width,
                 (frame.y - buffer.y) / buffer.height);
         }
         if (actor.scale_x !== kx || actor.scale_y !== ky)
             actor.set_scale(kx, ky);
-        actor.translation_x = d.x - frame.x;
-        actor.translation_y = d.y - frame.y;
+        setTranslation(actor, d.x - frame.x, d.y - frame.y);
         if (this.wm.ring.win === this.win)
             this.wm.ring.place(d.x, d.y, d.width, d.height);
     }
@@ -3978,18 +3994,18 @@ class FocusRing {
             // and its corners shrink with the window's.
             const kx = drawn.width / width;
             const ky = drawn.height / height;
-            this.actor.set_pivot_point(0, 0);
-            this.actor.set_scale(kx, ky);
-            this.actor.translation_x = drawn.x - w * kx - (x - w);
-            this.actor.translation_y = drawn.y - w * ky - (y - w);
+            setPivot(this.actor, 0, 0);
+            if (this.actor.scale_x !== kx || this.actor.scale_y !== ky)
+                this.actor.set_scale(kx, ky);
+            setTranslation(this.actor, drawn.x - w * kx - (x - w), drawn.y - w * ky - (y - w));
             if (this.actor.has_clip)
                 this.actor.remove_clip();
             this.actor.show();
             return;
         }
-        this.actor.set_scale(1, 1);
-        this.actor.translation_x = 0;
-        this.actor.translation_y = 0;
+        if (this.actor.scale_x !== 1 || this.actor.scale_y !== 1)
+            this.actor.set_scale(1, 1);
+        setTranslation(this.actor, 0, 0);
         const strip = (this.wm.tiles.get(this.win) ?? this.wm.hostOf(this.win))?.strip;
         const clip = strip?.clipFor(x - w, width + 2 * w);
         // Nothing of the window is in the view. St asks for a redraw of the
@@ -4085,7 +4101,8 @@ class FocusRing {
 
     restack() {
         const actor = this.win?.get_compositor_private();
-        if (actor && actor.get_parent() === global.window_group)
+        if (actor && actor.get_parent() === global.window_group &&
+            this.actor.get_previous_sibling() !== actor)
             global.window_group.set_child_above_sibling(this.actor, actor);
     }
 
@@ -4921,7 +4938,11 @@ export class Tiling {
      * then, so it leaves the strip here.
      */
     _onTitle(win) {
-        this._changed();
+        // The lists of windows only read the title of a window with no
+        // class (_listed). A terminal changes its title many times a
+        // second, and each change would make the minimap check its rows.
+        if (!win.get_wm_class())
+            this._changed();
         const born = this._born.get(win);
         const tile = this.tiles.get(win);
         if (!tile || born === undefined ||

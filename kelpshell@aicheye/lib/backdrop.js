@@ -318,7 +318,7 @@ class KelpShadowBin extends St.Widget {
         const r = radius / scale;
         const corners = [`${r}px 0 0 0`, `0 ${r}px 0 0`, `0 0 ${r}px 0`, `0 0 0 ${r}px`];
         this._pieces.forEach((piece, i) =>
-            this._backdrop.attach(piece, i < 4 ? `border-radius: ${corners[i]}; ` : ''));
+            this._backdrop.attach(piece, i < 4 ? `border-radius: ${corners[i]}; ` : '', true));
     }
 
     get child() {
@@ -416,7 +416,13 @@ class KelpShadowBin extends St.Widget {
                 x1: 0, y1: 0, x2: box.get_width(), y2: box.get_height(),
             }));
             // The bin may have moved on the stage with its size unchanged.
-            this._glass.moved();
+            // A move of an actor above it is followed by the glass itself
+            // (Glass._watchAbove).
+            const key = `${box.x1},${box.y1},${box.x2},${box.y2}`;
+            if (key !== this._glassBox) {
+                this._glassBox = key;
+                this._glass.moved();
+            }
         }
         if (this._soft) {
             const pad = this._soft.pad;
@@ -908,11 +914,19 @@ export class Backdrop {
     /**
      * Keep actor's inline style showing the material at its screen position.
      * baseStyle is extra inline CSS kept in front of the generated part.
+     * later: an actor already attached gets its new style before the next
+     * frame, not now. A caller in a handler of 'style-changed' asks for
+     * that: the position is read from the allocations, and reading one
+     * while the restyle has the layout out of date lays the whole stage
+     * out again, once for each actor.
      */
-    attach(actor, baseStyle = '') {
+    attach(actor, baseStyle = '', later = false) {
         if (this._attached.has(actor)) {
             this._attached.get(actor).base = baseStyle;
-            this._apply(actor);
+            if (later)
+                this._queue(actor);
+            else
+                this._apply(actor);
             return;
         }
         this._attached.set(actor, {base: baseStyle, laterId: 0, last: null});

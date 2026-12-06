@@ -360,7 +360,12 @@ class Mirrors {
         });
         for (const gone of have.values())
             gone.clone.destroy();
-        this._clones.forEach(({clone}, i) => this.actor.set_child_at_index(clone, i));
+        // Clutter takes a child out and puts it back at every call, and
+        // lays the picture out again: only the clones out of their place.
+        this._clones.forEach(({clone}, i) => {
+            if (this.actor.get_child_at_index(i) !== clone)
+                this.actor.set_child_at_index(clone, i);
+        });
     }
 
     /**
@@ -368,22 +373,14 @@ class Mirrors {
      * stage where the picture is shown, [{x1, y1, x2, y2}], and frameOf
      * gives the frame of a window's actor there. A window whose frame is
      * under none of them is left out. Without the two, every source is in.
+     * readings: a Map that keeps what was read of each source in this
+     * frame, shared by the pictures, which hold clones of the same windows.
      */
-    sync(under = null, frameOf = null) {
+    sync(under = null, frameOf = null, readings = new Map()) {
         for (const c of this._clones) {
             const {source, clone} = c;
-            // This runs before the stage lays its actors out for the
-            // frame. A window whose client has just drawn a new size has
-            // its new place, and the scale and translation the tile gave
-            // it for that, but still the box of the old one. Reading the
-            // box makes the stage lay out now if this actor waits for it.
-            //
-            // With the clone placed from the old box and the new scale, a
-            // window that leaves the full width (maximize-column, or
-            // cycle-width from 2/3) would be drawn across the whole width
-            // under the sidebar for one frame.
-            source.get_allocation_box();
-            let shown = source.visible;
+            const read = this._read(source, readings);
+            let shown = read.visible;
             if (shown && under && frameOf) {
                 const frame = frameOf(source);
                 shown = !frame || under.some(place => overlap(frame, place));
@@ -396,33 +393,57 @@ class Mirrors {
             if (!clone.visible)
                 clone.show();
             // A clone draws its source into its own size.
-            const [width, height] = source.get_size();
+            const {width, height, matrix, opacity} = read;
             const size = `${width}x${height}`;
             if (size !== c.size) {
                 c.size = size;
                 clone.set_size(width, height);
             }
-            // From the source's own coordinates to those of the stage: its
-            // place, scale and translation, and those of its parents.
-            let matrix = source.get_transform();
-            if (this._nested) {
-                const stage = source.get_stage();
-                for (let p = source.get_parent(); p && p !== stage; p = p.get_parent()) {
-                    const above = p.get_transform();
-                    if (!above.is_identity())
-                        matrix = matrix.multiply(above);
-                }
-            }
             if (!c.matrix || !matrix.equal(c.matrix)) {
                 c.matrix = matrix;
                 clone.set_transform(matrix);
             }
-            const opacity = source.opacity;
             if (opacity !== c.opacity) {
                 c.opacity = opacity;
                 clone.opacity = opacity;
             }
         }
+    }
+
+    /** What a clone of source takes from it, read once in a frame. */
+    _read(source, readings) {
+        const key = this._nested ? 'nested' : 'own';
+        let read = readings.get(source)?.[key];
+        if (read)
+            return read;
+        // This runs before the stage lays its actors out for the
+        // frame. A window whose client has just drawn a new size has
+        // its new place, and the scale and translation the tile gave
+        // it for that, but still the box of the old one. Reading the
+        // box makes the stage lay out now if this actor waits for it.
+        //
+        // With the clone placed from the old box and the new scale, a
+        // window that leaves the full width (maximize-column, or
+        // cycle-width from 2/3) would be drawn across the whole width
+        // under the sidebar for one frame.
+        source.get_allocation_box();
+        const [width, height] = source.get_size();
+        // From the source's own coordinates to those of the stage: its
+        // place, scale and translation, and those of its parents.
+        let matrix = source.get_transform();
+        if (this._nested) {
+            const stage = source.get_stage();
+            for (let p = source.get_parent(); p && p !== stage; p = p.get_parent()) {
+                const above = p.get_transform();
+                if (!above.is_identity())
+                    matrix = matrix.multiply(above);
+            }
+        }
+        read = {visible: source.visible, width, height, matrix, opacity: source.opacity};
+        const both = readings.get(source) ?? {};
+        both[key] = read;
+        readings.set(source, both);
+        return read;
     }
 }
 
@@ -480,11 +501,11 @@ class Picture {
     }
 
     /** frameOf: see Mirrors.sync(). */
-    sync(frameOf) {
+    sync(frameOf, readings) {
         if (this.windows.actor.visible)
-            this.windows.sync(this.under, frameOf);
+            this.windows.sync(this.under, frameOf, readings);
         if (this.sliding.actor.visible)
-            this.sliding.sync();
+            this.sliding.sync(null, null, readings);
     }
 
     destroy() {
@@ -929,7 +950,8 @@ export class Glass {
             }
             return frame;
         };
+        const readings = new Map();
         for (const picture of this._used)
-            picture.sync(frameOf);
+            picture.sync(frameOf, readings);
     }
 }
