@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import GLib from 'gi://GLib';
-import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -171,14 +170,14 @@ export default class Kelpshell extends Extension {
             // away: it keeps its look.
             this._disableLock(false);
             this._enableUser();
-            // It slides up, and the desktop comes in under it as at a
-            // login. The sidebar is placed in the first frame.
+            // It slides up once the parts have started (lib/lockmotion.js),
+            // and the desktop comes in under it as at a login.
             if (unlocking && this._userOn) {
-                windowsIn();
-                this._unlockLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
-                    this._unlockLater = 0;
+                this.lockMotion.onSlide(() => {
+                    if (!this._userOn)
+                        return;
+                    windowsIn();
                     this._stopSidebarIn = sidebarIn(this.sidebar);
-                    return GLib.SOURCE_REMOVE;
                 });
             }
         }
@@ -453,9 +452,6 @@ export default class Kelpshell extends Extension {
         if (!this._userOn)
             return;
         this._userOn = false;
-        if (this._unlockLater)
-            global.compositor.get_laters().remove(this._unlockLater);
-        this._unlockLater = 0;
         this._stopSidebarIn?.();
         this._stopSidebarIn = null;
         const kept = lock && this.sidebar

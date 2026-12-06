@@ -32,6 +32,7 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {ShadowBin} from './backdrop.js';
+import {FingerprintIcon} from './fingerprint.js';
 import {holdTransitions} from './settle.js';
 
 // How far the screen under a prompt is darkened towards black: the value
@@ -144,8 +145,53 @@ export class Dialogs {
         if (!this._wrapped.has(modal.dialogLayout))
             return;
         modal._lightbox?.get_effect('radial')?.set({brightness: 1 - DIM, sharpness: 0});
+        this._addFingerprint(modal);
         // The fade starts once the first frame of the prompt is drawn, see
         // settle.js.
         holdTransitions(modal, ['opacity']);
+    }
+
+    /**
+     * The authentication prompt (ui/components/polkitAgent.js) asks for a
+     * finger with a line of text from the login service, and shows the
+     * password field only once the reader has given up. While that line
+     * asks for a finger, the fingerprint icon of the lock screen is in the
+     * place of the field, traced in (lib/fingerprint.js), and an error
+     * about the finger traces it again. The prompt's signal handlers are
+     * bound when it starts the service, so its lines are watched, not its
+     * methods.
+     */
+    _addFingerprint(modal) {
+        const entry = modal._passwordEntry;
+        const info = modal._infoMessageLabel;
+        const error = modal._errorMessageLabel;
+        const box = entry?.get_parent();
+        if (!box || !info || !error || modal._kelpFingerprint)
+            return;
+        const icon = new FingerprintIcon({
+            style_class: 'kelp-dialog-fingerprint',
+            x_align: Clutter.ActorAlign.CENTER,
+        });
+        modal._kelpFingerprint = icon;
+        box.insert_child_below(icon, entry);
+        const finger = label => label.visible && /finger/i.test(label.text ?? '');
+        const sync = () => {
+            // Asked for, or not matched and asked for again in a moment.
+            const shown = !entry.visible &&
+                (finger(info) || (icon.shown && finger(error)));
+            icon.visible = shown;
+            icon.setShown(shown);
+        };
+        info.connectObject('notify::visible', sync, 'notify::text', sync, icon);
+        entry.connectObject('notify::visible', sync, icon);
+        error.connectObject('notify::visible', () => {
+            if (finger(error))
+                icon.retrace();
+            sync();
+        }, 'notify::text', () => {
+            if (finger(error))
+                icon.retrace();
+        }, icon);
+        sync();
     }
 }

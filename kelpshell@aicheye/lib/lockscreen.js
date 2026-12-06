@@ -38,6 +38,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Backdrop} from './backdrop.js';
 import {CaretBlink} from './caret.js';
+import {FingerprintIcon} from './fingerprint.js';
 
 // The shell draws its own blurred wallpaper at this share of its brightness.
 // It shows until the picture made here is ready, under a scrim of theme.tint
@@ -432,9 +433,14 @@ export class LockScreen {
         const slot = prompt._mainBox?.get_last_child();
         if (!slot || slot instanceof St.Widget || slot.get_n_children() > 0)
             return;
-        const icon = new St.Icon({
+        // Always laid out, shown and hidden by its opacity, traced in as it
+        // comes (lib/fingerprint.js). Hidden, the slot asked for no width,
+        // so the entry was 22px longer than with the icon. The shell also
+        // empties and fills its list again while it starts the reader,
+        // which showed and hid the icon in a few frames and drew its
+        // shadow again each time.
+        const icon = new FingerprintIcon({
             style_class: 'kelp-lock-method',
-            visible: false,
             x_expand: true, y_expand: true,
             // At the far side of the 30px: 8px from the entry.
             x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
@@ -461,7 +467,7 @@ export class LockScreen {
         const first = this._methods?.get_children().find(child => child.icon_name);
         if (first)
             icon.icon_name = first.icon_name;
-        icon.visible = !!first;
+        icon.setShown(!!first);
     }
 
     /**
@@ -493,6 +499,10 @@ export class LockScreen {
         verifier._queueMessage = args => {
             if (args?.messageType === MessageType.HINT)
                 return;
+            // A finger that did not match: the icon by the entry is traced
+            // again.
+            if (args?.serviceName === 'gdm-fingerprint' && args.messageType === MessageType.ERROR)
+                this._methodIcon?.retrace();
             Object.getPrototypeOf(verifier)._queueMessage.call(verifier, args);
         };
         const id = prompt.connect('verification-complete', () => {
