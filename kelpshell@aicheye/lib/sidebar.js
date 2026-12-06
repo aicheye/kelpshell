@@ -3062,9 +3062,13 @@ class MediaCard {
         inner.add_child(this._bar);
         inner.add_child(this._controls);
         this._inner = inner;
+        // Reactive, so a click anywhere on the card stays on it: a button
+        // that is turned off is not picked, and the card behind, which is
+        // as large as this one, would take the click and switch players.
         const surface = new St.Bin({
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(inner, true),
+            reactive: true,
         });
         const card = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
         card.set_pivot_point(0.5, 1);
