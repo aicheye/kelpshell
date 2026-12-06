@@ -2973,13 +2973,22 @@ const SnapshotEffect = GObject.registerClass(
 class SnapshotEffect extends Clutter.OffscreenEffect {});
 
 // px of a smooth scroll over the media card that goes to the next player.
-const MEDIA_SCROLL = 30;
+const MEDIA_SCROLL = 60;
+// ms with no scroll after a step of the media card before a scroll counts
+// again, see MediaCard._onScroll().
+const MEDIA_SCROLL_QUIET_MS = 300;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
-const MEDIA_SWAP_MS = 300;
-const MEDIA_SWAP_DIP = 18;
-const MEDIA_SWAP_RISE = 6;
+const MEDIA_SWAP_MS = 260;
+const MEDIA_SWAP_DIP = 26;
+const MEDIA_SWAP_RISE = 8;
+// The share of the switch, to each side of its middle, over which what the
+// cards show goes out and comes in again.
+const MEDIA_SWAP_BLINK = 0.08;
+// Paintings of the stage, of one monitor each, that the picture of the
+// media card waits for at most, see MediaCard._snapshot().
+const SNAPSHOT_TRIES = 5;
 // ms the next card waits for its cover at most, see MediaCard._choose().
 const MEDIA_COVER_WAIT_MS = 400;
 // Covers kept on disk: those of the open players, and at least this many.
@@ -3117,7 +3126,9 @@ class MediaCard {
         this._chosen = null;
         this._chosenAt = 0;
         this._wheel = 0;
-        this._queued = 0;      // a step that waits for the switch on its way, see _step()
+        this._queued = 0;
+        this._wheelAt = 0;     // µs of the last smooth scroll, see _onScroll()
+        this._wheelHeld = false;      // a step that waits for the switch on its way, see _step()
         // Covers saved to disk by address, the newest last, and the fetches
         // on their way, see _fetchCover().
         this._covers = new Map();
@@ -3277,9 +3288,9 @@ class MediaCard {
      * forward dips down out of the stack and over, while the shown card
      * goes back. The card that goes back is a copy of the shown card with
      * a picture of what it showed (_swapGhost); the card itself shows the
-     * player that comes forward. What each shows fades out as it passes
-     * the other, so the two are bare cards at the moment the one in front
-     * changes, and the cover of the next is waited for, see _afterCover().
+     * player that comes forward. What each shows fades out just before the
+     * one in front changes and in just after, and the cover of the next is
+     * waited for, see _afterCover().
      */
     _choose(p, direction = 1) {
         if (p === this._player)
@@ -3318,17 +3329,24 @@ class MediaCard {
         const effect = new SnapshotEffect();
         inner.add_effect(effect);
         inner.queue_redraw();
+        // The stage paints each monitor on its own and tells each: the card
+        // is in the picture once the monitor it is on has been painted.
+        // That is the next painting, or one of the few after it.
+        let tries = SNAPSHOT_TRIES;
         const id = global.stage.connect('after-paint', () => {
-            global.stage.disconnect(id);
-            this._snapshotId = 0;
-            let content = null;
+            let texture = null;
             try {
-                const texture = effect.get_texture();
-                if (texture)
-                    content = Clutter.TextureContent.new_from_texture(texture, null);
+                texture = effect.get_texture();
             } catch (e) {
                 console.warn(`kelpshell: media card picture: ${e.message}`);
             }
+            if (!texture && --tries > 0) {
+                inner.queue_redraw();
+                return;
+            }
+            global.stage.disconnect(id);
+            this._snapshotId = 0;
+            const content = texture ? Clutter.TextureContent.new_from_texture(texture, null) : null;
             inner.remove_effect(effect);
             fn(content);
         });
@@ -3389,8 +3407,10 @@ class MediaCard {
     _swapPose(t, direction, ghost) {
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const peek = MEDIA_STACK_PEEK * s;
-        const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-        const arc = Math.sin(Math.PI * t);
+        // Eased out: the cards move at once and pass each other early,
+        // when e is 0.5, then settle.
+        const e = 1 - (1 - t) ** 3;
+        const arc = Math.sin(Math.PI * e);
         const lerp = (a, b) => a + (b - a) * e;
         // To the next the card that goes back dips under; to the one before
         // the card that comes forward dips out from under it.
@@ -3405,13 +3425,16 @@ class MediaCard {
         card.set_scale(comeScale, comeScale);
         card.translation_y = lerp(peek, 0) + comeDip * s * arc;
         card.opacity = Math.round(lerp(MEDIA_STACK_OPACITY, 255));
-        // What each card shows: out as they meet, in after.
-        const fade = (a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
-        ghost.image.opacity = Math.round(255 * (1 - fade(0.1, 0.45)));
-        this._inner.opacity = Math.round(255 * fade(0.55, 0.9));
+        // Only the card in front shows what it has: the cards are glass, and
+        // what the one under it shows would be seen through it. It goes out
+        // and in again around the moment the card in front changes,
+        // MEDIA_SWAP_BLINK of the way to each side of it.
+        const shown = Math.round(255 * Math.min(1, Math.abs(e - 0.5) / MEDIA_SWAP_BLINK));
+        ghost.image.opacity = e < 0.5 ? shown : 0;
+        this._inner.opacity = e < 0.5 ? 0 : shown;
         // The one going back is in front until they meet.
         const column = card.get_parent();
-        if (t < 0.5)
+        if (e < 0.5)
             this._stackBox.set_child_above_sibling(ghost, column);
         else
             this._stackBox.set_child_below_sibling(ghost, column);
@@ -3447,14 +3470,28 @@ class MediaCard {
         this._syncHover();
     }
 
-    /** Hold the buttons of the stack without hover (true), or let them have it again. */
+    /**
+     * Hold the buttons of the stack without hover, press or key focus
+     * (true), or let them have those again. The fill of a hover fades out
+     * over the theme's transition, so it was still in the picture of the
+     * card and on the moving cards: while held, the change has no
+     * transition.
+     */
     _holdHover(hold) {
         for (const button of [this._stackEdge, this._head, this._prev, this._play, this._next]) {
             if (!button)
                 continue;
             button.track_hover = !hold;
-            if (hold)
-                button.hover = false;
+            if (!hold) {
+                button.style = null;
+                continue;
+            }
+            button.style = 'transition-duration: 0ms;';
+            if (button.pressed)
+                button.fake_release();
+            button.hover = false;
+            if (button.has_key_focus())
+                global.stage.set_key_focus(null);
         }
     }
 
@@ -3532,15 +3569,28 @@ class MediaCard {
             this._step(-1);
             return Clutter.EVENT_STOP;
         case Clutter.ScrollDirection.SMOOTH: {
-            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
-                this._wheel = 0;
+            // One player for one swipe of a touchpad. After a step, the
+            // scroll moves nothing until none has come for MEDIA_SCROLL_QUIET_MS:
+            // the scroll goes on after the fingers lift, and with the count
+            // started again there it went to a second player.
+            const now = GLib.get_monotonic_time();
+            const quiet = now - this._wheelAt >= MEDIA_SCROLL_QUIET_MS * 1000;
+            this._wheelAt = now;
+            if (this._wheelHeld && !quiet)
                 return Clutter.EVENT_STOP;
-            }
-            this._wheel += event.get_scroll_delta()[1];
-            if (Number.isFinite(this._wheel) && Math.abs(this._wheel) >= MEDIA_SCROLL) {
+            this._wheelHeld = false;
+            if (quiet)
+                this._wheel = 0;
+            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
+                return Clutter.EVENT_STOP;
+            // Up and down only: the sideways part of a swipe moves nothing.
+            const [dx, dy] = event.get_scroll_delta();
+            if (Math.abs(dy) > Math.abs(dx))
+                this._wheel += dy;
+            if (Math.abs(this._wheel) >= MEDIA_SCROLL) {
                 const step = Math.sign(this._wheel);
-                // One player for one scroll: the rest of it moves nothing.
-                this._wheel = Infinity * step;
+                this._wheel = 0;
+                this._wheelHeld = true;
                 this._step(step);
             }
             return Clutter.EVENT_STOP;
