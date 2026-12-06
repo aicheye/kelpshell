@@ -47,8 +47,11 @@ const DIM = 0.36;
 const CLOSE_MS = 200;
 const CLOSE_SCALE = 0.96;
 // The row of messages under the fingerprint or the password field opens to
-// its height and closes to none over ROW_MS.
+// its height and closes to none over ROW_MS. Its text fades in over
+// ROW_FADE_MS once it is open, and out before it closes: the row's layout
+// squeezes what is in it, and a squeezed line of text is cut through.
 const ROW_MS = 200;
+const ROW_FADE_MS = 120;
 // ms a finger that did not match stays written there. The reader asks for
 // a finger again at once, and the shell then hides the error.
 const ERROR_HOLD_MS = 2000;
@@ -270,10 +273,15 @@ export class Dialogs {
         error.show = () => {
             errorWanted = true;
             clearHold();
-            // Already shown, held: no notify::visible, so the miss is
-            // traced here.
-            if (error.visible && finger(error))
-                icon.retrace();
+            if (error.visible) {
+                // Held: no notify::visible, so the miss is traced here,
+                // and the text comes back if it was fading out.
+                if (finger(error))
+                    icon.retrace();
+                if (rowOpen && row.opacity < 255)
+                    easeRow({opacity: 255, duration: ROW_FADE_MS});
+                return;
+            }
             error.visible = true;
         };
         error.hide = () => {
@@ -281,8 +289,10 @@ export class Dialogs {
             if (finger(error) && wanted && asks(info.text) && !entry.visible) {
                 errorHold ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, ERROR_HOLD_MS, () => {
                     errorHold = 0;
-                    if (!errorWanted)
-                        error.visible = false;
+                    fadeRowOut(() => {
+                        if (!errorWanted)
+                            error.visible = false;
+                    });
                     return GLib.SOURCE_REMOVE;
                 });
                 return;
@@ -302,33 +312,65 @@ export class Dialogs {
             syncRow(true);
         };
         // The shell keeps the row of the two messages at its height when
-        // both are hidden. Here it has no height then.
+        // both are hidden, with an empty line that it shows in their place.
+        // Here the row has no height then, and the empty line is not shown.
         const row = info.get_parent();
+        const blank = modal._nullMessageLabel;
+        if (blank) {
+            blank.visible = false;
+            blank.show = () => {};
+        }
         let rowOpen = null;
+        const animated = () => row.mapped && St.Settings.get().enable_animations;
+        const easeRow = (params, then) => {
+            for (const name of Object.keys(params))
+                row.remove_transition(name);
+            row.ease({
+                ...params,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onStopped: finished => {
+                    if (finished)
+                        then?.();
+                },
+            });
+        };
+        /** The text of the row fades out, then done(). */
+        const fadeRowOut = done => {
+            if (!animated() || row.opacity === 0) {
+                done();
+                return;
+            }
+            easeRow({opacity: 0, duration: ROW_FADE_MS}, done);
+        };
         const syncRow = animate => {
             const open = info.visible || error.visible;
             if (!row || open === rowOpen)
                 return;
             rowOpen = open;
             const from = row.height;
-            row.remove_transition('height');
+            row.remove_all_transitions();
             row.clip_to_allocation = true;
             row.set_height(-1);
             const [, natural] = row.get_preferred_height(row.width);
-            if (!animate || !row.mapped || !St.Settings.get().enable_animations) {
+            if (!animate || !animated()) {
                 row.set_height(open ? -1 : 0);
+                row.opacity = 255;
                 return;
             }
             row.set_height(from);
-            row.ease({
-                height: open ? natural : 0,
-                duration: ROW_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                onStopped: finished => {
-                    if (finished && open)
-                        row.set_height(-1);
-                },
-            });
+            if (open) {
+                // Open: it grows with nothing drawn, then the text fades in.
+                if (from < natural)
+                    row.opacity = 0;
+                easeRow({height: natural, duration: ROW_MS}, () => {
+                    row.set_height(-1);
+                    easeRow({opacity: 255, duration: ROW_FADE_MS});
+                });
+            } else {
+                // What it showed is hidden already, or faded out first.
+                row.opacity = 0;
+                easeRow({height: 0, duration: ROW_MS});
+            }
         };
         // A match: the prompt is done and not dismissed, and closes next
         // (_close()) once the check mark is drawn. The shell's agent closes
