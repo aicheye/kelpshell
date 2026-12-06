@@ -1371,6 +1371,22 @@ class Minimap {
             x_expand: true,
         });
         this._marked = new MarkedList(this._rows);
+        // A workspace row dragged to another place, see _makeMovable(). The
+        // rows take only dragged windows and pass a row on to here.
+        this._rows._delegate = {
+            handleDragOver: (source, _actor, _x, y) => {
+                if (!source?.workspaceRow)
+                    return DND.DragMotionResult.CONTINUE;
+                this._moveOver(source.workspaceRow, y);
+                return DND.DragMotionResult.MOVE_DROP;
+            },
+            acceptDrop: source => {
+                if (!source?.workspaceRow)
+                    return false;
+                this._moveDrop(source.workspaceRow);
+                return true;
+            },
+        };
         this._scroll = new St.ScrollView({
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.EXTERNAL,
@@ -1662,7 +1678,12 @@ class Minimap {
         // they start in the order of the windows from the lowest up.
         const stack = global.display.sort_windows_by_stacking(flights.map(f => f.win));
         flights.sort((a, b) => stack.indexOf(a.win) - stack.indexOf(b.win));
-        for (const {cell, was, opacity} of flights)
+        // Not after a workspace row was dropped in another place: the rows
+        // were drawn there already, and the icons were drawn where the
+        // rows had been laid out.
+        const still = this._stillIcons;
+        this._stillIcons = false;
+        for (const {cell, was, opacity} of still ? [] : flights)
             this._marked.fly(cell, was.box, [was.opacity, opacity]);
         const focused = focus ? cellOf(focus.get_id()) : null;
         // By its workspace: the row of a workspace that has another
@@ -2090,7 +2111,178 @@ class Minimap {
         row._number = grid ? box.first_child : null;
         row._restCaption = restCaption;
         row._restReveal = restReveal;
+        // The empty workspace at the end of dynamic workspaces stays there.
+        const wm = global.workspace_manager;
+        const spare = Meta.prefs_get_dynamic_workspaces() &&
+            index === wm.get_n_workspaces() - 1 && wins.length === 0;
+        if (!spare)
+            this._makeMovable(row, index);
         return row;
+    }
+
+    /**
+     * A workspace row is dragged up or down by any part of it that is not
+     * an icon (the icons drag their windows): the rows between move to
+     * make room for it, and the drop puts the workspace there, its windows
+     * with it. The marks of the active workspace and the focused window,
+     * which stay where the rows were laid out, fade out meanwhile.
+     */
+    _makeMovable(row, index) {
+        row._movable = true;
+        row._index = index;
+        Object.assign(row._delegate, {
+            workspaceRow: row,
+            getDragActor: () => this._rowPicture(row),
+            getDragActorSource: () => row,
+        });
+        let gone = false;
+        row.connect('destroy', () => (gone = true));
+        const draggable = DND.makeDraggable(row, {dragActorOpacity: 230});
+        draggable.connect('drag-begin', () => {
+            this._dragging = true;
+            this._moveTo = this._movableRows().indexOf(row);
+            this._hidePreview();
+            row.opacity = 0;
+            // At once: they would fade where the row was while it moves.
+            for (const mark of [this._marked.rowMark, this._marked.cellMark]) {
+                mark.remove_transition('opacity');
+                mark.opacity = 0;
+            }
+        });
+        draggable.connect('drag-end', () => {
+            this._dragging = false;
+            this._moveTo = null;
+            if (this._destroyed)
+                return;
+            // Not dropped, or dropped where it was: back in place. Dropped
+            // in another place, the rows are already where the rebuild puts
+            // them, with their new numbers: it builds them there at once,
+            // with no icons flying from where they were and no heights
+            // easing from the old order.
+            const dropped = this._reordered;
+            this._reordered = false;
+            const fadeIn = () => {
+                for (const mark of [this._marked.rowMark, this._marked.cellMark]) {
+                    mark.ease({
+                        opacity: mark.key !== null ? 255 : 0,
+                        duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                }
+            };
+            if (dropped) {
+                this._pending = false;
+                this._stillIcons = true;
+                this.rebuildNow();
+                fadeIn();
+                return;
+            }
+            fadeIn();
+            if (!gone) {
+                row.opacity = 255;
+                this._renumber(this._movableRows(), -1, null);
+                for (const other of this._rows.rows) {
+                    other.ease({
+                        translation_y: 0, duration: ROW_MS,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    });
+                }
+            }
+            if (this._pending) {
+                this._pending = false;
+                this.queueRebuild();
+            }
+        });
+    }
+
+    /**
+     * What follows the pointer while a row is dragged: its number and the
+     * icons of its windows on a small tile. Not a copy of the row, which
+     * changes under it while the other rows move.
+     */
+    _rowPicture(row) {
+        const box = new St.BoxLayout({
+            style_class: 'kelp-ws-drag',
+            orientation: this._collapsed ? VERTICAL : Clutter.Orientation.HORIZONTAL,
+        });
+        if (row._number) {
+            row._dragNumber = new St.Label({
+                text: row._number.text,
+                style_class: 'kelp-ws-number',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            box.add_child(row._dragNumber);
+            box.connect('destroy', () => (row._dragNumber = null));
+        }
+        for (const {win} of row._slots ?? []) {
+            const app = this._tracker.get_window_app(win);
+            box.add_child(app
+                ? app.create_icon_texture(DRAG_ICON / 2)
+                : new St.Icon({icon_name: 'application-x-executable', icon_size: DRAG_ICON / 2}));
+        }
+        return box;
+    }
+
+    /** The rows that can move, in order. */
+    _movableRows() {
+        return this._rows.rows.filter(r => r._movable);
+    }
+
+    /** row is dragged with the pointer at y in the list: the others make room. */
+    _moveOver(row, y) {
+        const rows = this._movableRows();
+        const from = rows.indexOf(row);
+        if (from < 0)
+            return;
+        // Where the rows are laid out, not where they are drawn.
+        const to = rows.filter(r => r !== row && r.y + r.height / 2 < y).length;
+        if (to === this._moveTo)
+            return;
+        this._moveTo = to;
+        const spacing = this._rows.layout_manager?.spacing ?? 0;
+        const shift = row.height + spacing;
+        rows.forEach((r, i) => {
+            if (r === row)
+                return;
+            let dy = 0;
+            if (from < to && i > from && i <= to)
+                dy = -shift;
+            else if (to < from && i >= to && i < from)
+                dy = shift;
+            r.ease({translation_y: dy, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        });
+        this._renumber(rows, from, to);
+    }
+
+    /**
+     * The numbers of the rows as they will be after the drop, while they
+     * move there, so none changes at the drop. to null: as they are.
+     */
+    _renumber(rows, from, to) {
+        const order = [...rows];
+        if (to !== null && from >= 0) {
+            const [moved] = order.splice(from, 1);
+            order.splice(to, 0, moved);
+        }
+        order.forEach((r, k) => {
+            if (r._number)
+                r._number.text = `${k + 1}`;
+            if (r._dragNumber)
+                r._dragNumber.text = `${k + 1}`;
+        });
+    }
+
+    _moveDrop(row) {
+        const rows = this._movableRows();
+        const from = rows.indexOf(row);
+        const to = this._moveTo;
+        if (from < 0 || to === null || to === from)
+            return;
+        const ws = global.workspace_manager.get_workspace_by_index(rows[from]._index);
+        const index = rows[to]._index;
+        if (ws) {
+            this._reordered = true;
+            global.workspace_manager.reorder_workspace(ws, index);
+        }
     }
 
     /**

@@ -274,7 +274,7 @@
 /* Collapsed, each workspace is a column of icons with no number, so each
    one has a faint fill of its own, and more room between them: with the
    same 4px as between the icons, the columns read as one. The active one
-   has the mark in place of it. */
+   has the mark over it too. */
 .collapsed .kelp-ws-list {
   spacing: 6px;
 }
@@ -287,6 +287,14 @@
 .collapsed .kelp-ws:hover,
 .collapsed .kelp-ws:focus {
   background-color: rgba(0, 0, 0, 0.07);
+}
+
+/* The active one keeps its fill under the mark: when the workspace
+   changes, only the mark moves, and no fill goes and comes back. */
+.collapsed .kelp-ws-list .kelp-ws:checked,
+.collapsed .kelp-ws-list .kelp-ws:checked:hover,
+.collapsed .kelp-ws-list .kelp-ws:checked:focus {
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-ws-list .kelp-ws:checked,
@@ -441,6 +449,17 @@
   width: 34px;
   height: 34px;
   border-radius: 7px;
+}
+
+/* A workspace row while it is dragged (_rowPicture in lib/sidebar.js): its
+   number and icons on a small opaque tile, as the overview's buttons are. */
+.kelp-ws-drag {
+  background-color: rgba(241, 242, 244, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 9px;
+  padding: 4px 6px;
+  spacing: 6px;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.16);
 }
 
 /* ---------- title bar of a cropped window ---------- */
