@@ -30,7 +30,7 @@ import {Rehearsal} from './lib/warm.js';
 import {Scroll} from './lib/scroll.js';
 import {LockPower} from './lib/lockpower.js';
 import {LockMotion} from './lib/lockmotion.js';
-import {PEEL_MS, sidebarIn, sidebarOut, windowsIn, windowsOut} from './lib/peel.js';
+import {PEEL_MS, sidebarAway, sidebarIn, sidebarOut, windowsIn, windowsOut} from './lib/peel.js';
 import {Blank} from './lib/blank.js';
 import {LockHold} from './lib/lockhold.js';
 import {LidLock} from './lib/lidlock.js';
@@ -172,6 +172,10 @@ export default class Kelpshell extends Extension {
             // away: it keeps its look.
             this._disableLock(false);
             this._enableUser();
+            // The sidebar starts where its slide in starts, off the left
+            // edge, so that it is not seen in its place first.
+            if (unlocking && this._userOn)
+                sidebarAway(this.sidebar);
             // It slides up once the parts have started (lib/lockmotion.js),
             // and the desktop comes in under it as at a login.
             if (unlocking && this._userOn) {

@@ -80,6 +80,17 @@ export function sidebarOut(sidebar, ms = PEEL_MS) {
     };
 }
 
+/** The sidebar off the left edge and clear at once, as sidebarIn() starts it. */
+export function sidebarAway(sidebar) {
+    const actor = sidebar?.actor;
+    if (!actor || !animated())
+        return;
+    actor.remove_all_transitions();
+    actor.translation_x = -(actor.x + actor.width);
+    actor.opacity = 0;
+    sidebar.tiling?.fade?.fadeTo(0);
+}
+
 /**
  * The sidebar slides in from off the left edge, from delay ms on. Returns
  * what stops the darkening from coming in, for a sidebar that is taken
