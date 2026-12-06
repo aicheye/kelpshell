@@ -465,7 +465,13 @@ export class SideMenu {
         const n = this._rows.length;
         if (n === 0)
             return;
-        this._selected = (index + n) % n;
+        // Past rows that are not shown, as of a closed group, the way the
+        // keys go.
+        const step = index < this._selected ? -1 : 1;
+        let at = (index + n) % n;
+        for (let i = 0; i < n && !this._rows[at].actor.is_mapped(); i++)
+            at = (at + step + n) % n;
+        this._selected = at;
         this._rows.forEach((row, i) => {
             if (i === this._selected)
                 row.actor.add_style_pseudo_class('selected');

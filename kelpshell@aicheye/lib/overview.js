@@ -70,10 +70,11 @@ const BACK_MS = 360;           // the closing: a window to its real place and si
 const DIM_MS = 300;            // the darkening of the wallpaper, in and out
 const FLOAT_MS = 200;          // a window on no strip fades where it is
 const SIDEBAR_MS = 320;        // the sidebar out and back
-const FROST_MS = 150;          // the blur under the sidebar out as it opens, back as the windows land
+const FROST_MS = 150;          // the blur under the sidebar out as it opens
 const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
-const HOVER_GROW = 0.05;       // a window under the pointer grows by this share of its size
+const HOVER_GROW = 8;          // px a window under the pointer grows by at its widest side, each way
+const WINDOW_GAP = 24;         // px between two windows of a row: a grown one keeps 8 px from the next
 const HOVER_MS = 140;          // to that size and back, and its buttons in and out
 const CONTROLS_OUT = 0.35;     // share of the buttons' height they stand out of the window's corner
 const CONTROLS_FROM = 0.85;    // the scale the buttons come in from
@@ -517,11 +518,13 @@ export class Overview {
         const fade = this._tiling.fade;
         const shift = this.sidebar?.awayShift?.() ?? 0;
         // The blur is of the real windows, which are covered: it goes at
-        // once, and is back over the last FROST_MS of the windows' way.
+        // once, and comes back across the whole way of the windows, slowly
+        // at first, so it is faint while they are far from their places
+        // and full as they land.
         if (away)
             fade?.frostTo(0, FROST_MS);
         else
-            fade?.frostTo(1, ms > 0 ? FROST_MS : 0, ms > 0 ? Math.max(0, BACK_MS - FROST_MS) : 0);
+            fade?.frostTo(1, ms > 0 ? BACK_MS : 0, 0, Clutter.AnimationMode.EASE_IN_QUAD);
         if (!away) {
             fade?.slideTo(0, ms);
             fade?.fadeTo(1, ms);
@@ -751,24 +754,29 @@ export class Overview {
         const wins = new Map();
         const wsOf = new Map();
         const monitorOf = new Map();
-        // A row at rect, with its strip of windows rowStripH high.
-        const place = (row, rect, rowStripH, gap) => {
+        // A row at rect, with its strip of windows rowStripH high. The
+        // windows are WINDOW_GAP apart on the screen, not the strip's gap
+        // made smaller: a window under the pointer grows into that room
+        // and still stays apart from the next.
+        const between = WINDOW_GAP * s;
+        const place = (row, rect, rowStripH) => {
             const innerX = rect.x + GUTTER * s;
             const innerW = Math.max(1, rect.w - 2 * GUTTER * s);
             const innerH = rect.h - 2 * ROW_PAD * s;
-            const stripW = row.columns.reduce((sum, col) => sum + col.width, 0) +
-                Math.max(0, row.columns.length - 1) * gap;
-            const k = Math.min(innerH / rowStripH, stripW > 0 ? innerW / stripW : Infinity);
-            const left = innerX + (innerW - stripW * k) / 2;
+            const widths = row.columns.reduce((sum, col) => sum + col.width, 0);
+            const room = Math.max(1, innerW - Math.max(0, row.columns.length - 1) * between);
+            const k = Math.min(innerH / rowStripH, widths > 0 ? room / widths : Infinity);
+            const stripW = widths * k + Math.max(0, row.columns.length - 1) * between;
+            const left = innerX + (innerW - stripW) / 2;
             const y0 = rect.y + (rect.h - rowStripH * k) / 2;
             const columns = [];
-            let x = 0;
+            let cx = left;
             for (const col of row.columns) {
-                const cx = left + x * k;
                 columns.push({x: cx, width: col.width * k, wins: col.tiles.map(t => t.win)});
-                // The heights the strip gives the windows of a column.
+                // The heights the strip gives the windows of a column, with
+                // the same room between them.
                 const n = col.tiles.length;
-                const avail = rowStripH - (n - 1) * gap;
+                const avail = rowStripH * k - (n - 1) * between;
                 const total = col.tiles.reduce((sum, t) => sum + t.weight, 0);
                 let ty = 0;
                 let used = 0;
@@ -779,13 +787,13 @@ export class Overview {
                     wsOf.set(t.win, row.ws);
                     monitorOf.set(t.win, row.monitor);
                     wins.set(t.win, {
-                        x: cx, y: y0 + ty * k,
-                        w: col.width * k, h: Math.max(1, h * k),
+                        x: cx, y: y0 + ty,
+                        w: col.width * k, h: Math.max(1, h),
                         o: col.minimized ? MINIMIZED_OPACITY : 255,
                     });
-                    ty += h + gap;
+                    ty += h + between;
                 }
-                x += col.width + gap;
+                cx += col.width * k + between;
             }
             rows.push({ws: row.ws, monitor: row.monitor, rect, columns});
         };
@@ -796,7 +804,7 @@ export class Overview {
                 const y = Math.round(p.y + metrics.top + i * (metrics.rowH + ROW_GAP * s) - this._scrollY);
                 place(row, {
                     x: p.x + OUTER * s, y, w: p.width - 2 * OUTER * s, h: metrics.rowH, o: 255,
-                }, metrics.stripH, metrics.gap);
+                }, metrics.stripH);
                 i++;
             } else {
                 // Its one row in the middle of its monitor.
@@ -805,7 +813,7 @@ export class Overview {
                 place(row, {
                     x: m.x + OUTER * s, y: Math.round(m.y + mm.top),
                     w: m.width - 2 * OUTER * s, h: mm.rowH, o: 255,
-                }, mm.stripH, mm.gap);
+                }, mm.stripH);
             }
         }
         return {rows, wins, wsOf, monitorOf};
@@ -1139,8 +1147,10 @@ export class Overview {
         // another shape (a column of its own for a window of a stack, a
         // width the client has not taken yet) does not squeeze it. Grown
         // around its middle while the pointer is on it.
-        const g = 1 + HOVER_GROW * (node.hover ?? 0);
-        const k = Math.min(r.w / node.fw, r.h / node.fh) * g;
+        const fit = Math.min(r.w / node.fw, r.h / node.fh);
+        const longest = Math.max(1, node.fw * fit, node.fh * fit);
+        const g = 1 + 2 * HOVER_GROW * scaleFactor() * (node.hover ?? 0) / longest;
+        const k = fit * g;
         const w = node.fw * k;
         const h = node.fh * k;
         const x = r.x + (r.w - w) / 2;
