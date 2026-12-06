@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The fingerprint of the lock screen and the authentication prompt, drawn
-// here with Cairo: seven ridges, nested loops around a core, each one a
+// here with Cairo: the ridges of Adwaita's fingerprint icon, each one a
 // line with round ends. Drawn as lines, each ridge can be drawn along its
 // length, which is what the motions are made of:
 //
@@ -16,49 +16,45 @@
 //     -kelp-check-color is drawn on it, over DONE_MS,
 //   - it goes: it fades out.
 //
-// With Apple's touchid symbol written by dev/fingerprint-symbol.sh, that is
-// what is drawn, filled, and it comes from the core outwards as a circle
-// that grows with a soft edge (REVEAL_EDGE) in place of ridges drawn
-// along their length. A miss and a match are the same for both.
-//
 // The colours are the node's: color for the ridges, -kelp-fail-color for a
 // miss, -kelp-done-color and -kelp-check-color for a match, and -kelp-shadow-color, if it has
 // one, for a soft shadow under what is drawn (see the stylesheet). Its size
 // is its width and height.
 
-import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
-// The ridges, in a box of 1 by 1, as lines through points. Clock degrees:
-// 0 is the top, and they turn clockwise.
-const MIDDLE = [0.5, 0.53];
+// The ridges, in a box of 1 by 1, as lines through points: the middle
+// lines of Adwaita's auth-fingerprint-symbolic, whose box is 16 by 16 and
+// whose lines are 2 wide with round ends. Clock degrees: 0 is the top, and
+// they turn clockwise.
+const BOX = 16;
+const MIDDLE = [8, 7];
+
+function at(x, y) {
+    return [x / BOX, y / BOX];
+}
 
 function arc(r, from, to) {
     const points = [];
     const n = Math.max(4, Math.ceil(Math.abs(to - from) / 6));
     for (let i = 0; i <= n; i++) {
         const a = (from + (to - from) * i / n) * Math.PI / 180;
-        points.push([MIDDLE[0] + r * Math.sin(a), MIDDLE[1] - r * Math.cos(a)]);
+        points.push(at(MIDDLE[0] + r * Math.sin(a), MIDDLE[1] - r * Math.cos(a)));
     }
     return points;
 }
 
-function leg(r, side, y) {
-    return [[MIDDLE[0] + side * r, MIDDLE[1] + y]];
-}
-
 // [ring, points]: the ring says when a ridge is drawn, the core first.
 const RIDGES = [
-    [0, [...leg(0.075, -1, 0.14), ...arc(0.075, -90, 90), ...leg(0.075, 1, 0.26)]],
-    [1, [...leg(0.19, -1, 0.30), ...arc(0.19, -90, -12)]],
-    [1, [...arc(0.19, 14, 90), ...leg(0.19, 1, 0.12)]],
-    [2, [...leg(0.305, -1, 0.10), ...arc(0.305, -90, 58)]],
-    [2, [...arc(0.305, 82, 90), ...leg(0.305, 1, 0.28)]],
-    [3, arc(0.42, -118, -56)],
-    [3, arc(0.42, -38, 96)],
+    [0, [at(8, 7), at(8, 12), at(8.14, 13.3), at(8.5, 14.3), at(9, 15)]],
+    [1, [at(5, 8), ...arc(3, -90, 90), at(11, 12), at(11.1, 12.6), at(11.4, 13.1), at(12, 13.7)]],
+    [1, [at(5, 11), at(5, 14)]],
+    [2, [...arc(6, -58, -90), at(2, 12.06)]],
+    [2, [...arc(6, -29, 90), at(14, 8)]],
+    [2, [at(14, 11), at(14, 11.01)]],
 ].map(([ring, points]) => {
     const lengths = [0];
     for (let i = 1; i < points.length; i++) {
@@ -68,49 +64,8 @@ const RIDGES = [
     return {ring, points, lengths};
 });
 
-// Apple's touchid symbol, if the user has written it (its licence keeps it
-// out of this repository): path commands in a box of 1 by 1, see
-// dev/sf-path.py. It is drawn GLYPH_SCALE of the size, in the middle, and
-// comes from CORE, the middle of its loops, out to REVEAL_REACH.
-const GLYPH_FILE = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'symbols', 'touchid.json']);
-const GLYPH_SCALE = 0.88;
-const CORE = [0.52, 0.56];
-const REVEAL_REACH = 0.85;
-const REVEAL_EDGE = 0.14;
-// undefined: not read yet, null: there is none.
-let glyph;
-
-function touchGlyph() {
-    if (glyph !== undefined)
-        return glyph;
-    glyph = null;
-    try {
-        const [ok, bytes] = GLib.file_get_contents(GLYPH_FILE);
-        if (ok)
-            glyph = JSON.parse(new TextDecoder().decode(bytes)).commands ?? null;
-    } catch (e) {
-        if (!e.matches?.(GLib.FileError, GLib.FileError.NOENT))
-            console.warn(`kelpshell: ${GLYPH_FILE}: ${e.message}`);
-    }
-    return glyph;
-}
-
-function glyphPath(cr, commands) {
-    cr.newPath();
-    for (const [op, ...v] of commands) {
-        if (op === 'M')
-            cr.moveTo(v[0], v[1]);
-        else if (op === 'L')
-            cr.lineTo(v[0], v[1]);
-        else if (op === 'C')
-            cr.curveTo(v[0], v[1], v[2], v[3], v[4], v[5]);
-        else if (op === 'Z')
-            cr.closePath();
-    }
-}
-
 // The width of a ridge, as a share of the size, and at least this many px.
-const WIDTH = 0.05;
+const WIDTH = 0.125;
 const MIN_WIDTH = 1.5;
 // The faint copy under the ridges that are not drawn yet.
 const GHOST = 0.2;
@@ -335,14 +290,6 @@ class KelpFingerprintIcon extends St.DrawingArea {
         return easeOut(clamp(ms / layer.draw));
     }
 
-    /** The share of the glyph's reach that is drawn. */
-    _reveal(layer, now) {
-        if (!layer.draw)
-            return 1;
-        const ms = (now - layer.start) / 1000;
-        return easeOut(clamp(ms / (layer.draw + 3 * layer.stagger)));
-    }
-
     _alpha(layer, now) {
         if (!layer.fade)
             return 1;
@@ -392,60 +339,15 @@ class KelpFingerprintIcon extends St.DrawingArea {
             });
             cr.restore();
         };
-        const commands = touchGlyph();
-        // Apple's glyph: what is drawn of it is a group, laid on with a
-        // mask that is reveal of the way out from the core.
-        const paint = (c, alpha, reveal, grow = 0, drop = 0) => {
-            alpha *= ridgesAlpha;
-            if (alpha <= 0 || reveal <= 0)
-                return;
-            cr.save();
-            cr.translate(0, drop / size);
-            cr.pushGroup();
-            cr.translate(0.5 * (1 - GLYPH_SCALE), 0.5 * (1 - GLYPH_SCALE));
-            cr.scale(GLYPH_SCALE, GLYPH_SCALE);
-            rgba(c, 1);
-            glyphPath(cr, commands);
-            if (grow > 0) {
-                cr.setLineWidth(2 * grow / size / GLYPH_SCALE);
-                cr.strokePreserve();
-            }
-            cr.fill();
-            cr.popGroupToSource();
-            if (reveal >= 1) {
-                cr.paintWithAlpha(alpha);
-            } else {
-                // Whole inside r less the edge, none from r out.
-                const r = reveal * REVEAL_REACH;
-                const mask = new Cairo.RadialGradient(CORE[0], CORE[1], 0, CORE[0], CORE[1], r);
-                mask.addColorStopRGBA(0, 0, 0, 0, alpha);
-                mask.addColorStopRGBA(Math.max(0, 1 - REVEAL_EDGE / r), 0, 0, 0, alpha);
-                mask.addColorStopRGBA(1, 0, 0, 0, 0);
-                cr.mask(mask);
-            }
-            cr.restore();
-        };
-        if (commands) {
-            if (hasShadow) {
-                const drawn = Math.max(0, ...this._layers.map(layer => this._reveal(layer, now)));
-                paint(shadow, 1, drawn, SHADOW_SPREAD, SHADOW_DROP);
-            }
-            paint(colors.ridge, GHOST, 1);
-            for (const layer of this._layers)
-                paint(colors[layer.color], this._alpha(layer, now), this._reveal(layer, now));
-        }
-
         // The shadow is under the whole of what is drawn, so that it does
         // not darken where two layers are drawn over each other.
-        if (!commands && hasShadow) {
+        if (hasShadow) {
             const drawn = i => Math.max(0, ...this._layers.map(layer => this._progress(layer, i, now)));
             stroke(shadow, 1, drawn, SHADOW_SPREAD, SHADOW_DROP);
         }
-        if (!commands) {
-            stroke(colors.ridge, GHOST, () => 1);
-            for (const layer of this._layers)
-                stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
-        }
+        stroke(colors.ridge, GHOST, () => 1);
+        for (const layer of this._layers)
+            stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
 
         if (done > 0) {
             const disc = clamp((done - DISC_AT) / DISC);
