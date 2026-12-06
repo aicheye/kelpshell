@@ -90,8 +90,7 @@ const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/b
 const MAX_PICTURE = 40 * 1024 * 1024;   // bytes: a larger picture shows the icon of its type
 
 const KEPT = 10;            // files in the fan, which has the folder after them
-const PILE = 5;             // files in the spread pile, when the sidebar has room for them
-const PILE_FEWEST = 3;      // files it spreads at least, with less room
+const PILE = 5;             // files in the spread pile, always all of them
 // The sizes of the pile, in px before scaling, with the sidebar expanded and
 // collapsed.
 //   icon:   a file as it is made, the size of the one under the pointer
@@ -260,7 +259,7 @@ class KelpPile extends St.Widget {
         // For each file of the spread pile, from the newest: {x, y, angle}
         // on top of its place and its angle. Drawn again at every spread.
         this._jitter = Array.from({length: PILE}, () => ({x: 0, y: 0, angle: 0}));
-        // Files that spread, from the newest, see setCount().
+        // Files that spread, from the newest.
         this._count = PILE;
         // The room around the spread files. Without it the pointer leaves
         // the pile between two files, and the pile closes.
@@ -425,19 +424,6 @@ class KelpPile extends St.Widget {
                 this.add_child(button);
             this.set_child_above_sibling(button, null);
         }
-    }
-
-    /**
-     * Spread at most count files (the folder after them): the sidebar has
-     * room over the pile for that many. The others stay under the pile.
-     */
-    setCount(count) {
-        if (count === this._count)
-            return;
-        this._count = count;
-        this.queue_relayout();
-        if (this._spread)
-            this._apply(true);
     }
 
     setSpread(spread) {
@@ -1342,10 +1328,7 @@ export class DownloadsCard {
         });
         button.connect('clicked', (_b, which) => {
             this._tip.hide();
-            // With no room to spread, the pile is a way into the fan.
-            if (which === 1 && this._noRoom && !this._pile.spread)
-                this._fan.toggle();
-            else if (which === 1)
+            if (which === 1)
                 this.open(item.file);
             else
                 this.reveal(item.file);
@@ -1427,7 +1410,7 @@ export class DownloadsCard {
         // The files of a pile that fades out stay where they are.
         if (this._pile.leaving)
             return;
-        const spread = !this._fan?.isOpen && this._pile.hover && !this._dragging && !this._noRoom;
+        const spread = !this._fan?.isOpen && this._pile.hover && !this._dragging;
         this._pile.setSpread(spread);
         if (!spread) {
             this._pile.setHovered(null);
@@ -1586,25 +1569,9 @@ export class DownloadsCard {
         return this.actor.visible ? this._pile.spreadRoom(count) : 0;
     }
 
-    /**
-     * The most files the spread pile has room for, from PILE down to
-     * fewest, with room px over the pile, which it then spreads. Returns
-     * whether fewest fit. With fewest 1 and not even one file and the
-     * folder in the room, the pile does not spread at all: a click on it
-     * opens the fan, which has the room up to the top of the monitor.
-     */
-    fitSpread(room, fewest = PILE_FEWEST) {
-        let count = PILE;
-        while (count > fewest && this.spreadRoom(count) > room)
-            count--;
-        this._pile.setCount(count);
-        const fits = this.spreadRoom(count) <= room;
-        const noRoom = fewest <= 1 && !fits;
-        if (noRoom !== this._noRoom) {
-            this._noRoom = noRoom;
-            this._syncSpread();
-        }
-        return fits;
+    /** Whether the spread pile, all PILE files, fits in room px over the pile. */
+    fitSpread(room) {
+        return this.spreadRoom(PILE) <= room;
     }
 
     /** Open a file, or the folder, with the program for its type. */
