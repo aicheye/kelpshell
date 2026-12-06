@@ -20,7 +20,7 @@ import {apartRect, windowRects} from './apart.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
-import {PEEL_MS, SIDEBAR_AT, sidebarIn, windowsOut} from './peel.js';
+import {PEEL_MS, SIDEBAR_AT, sidebarIn, whenQuiet, windowsOut} from './peel.js';
 import {holdTransitions} from './settle.js';
 
 // The wallpaper, blurred and a little darker, is what a session starts from
@@ -42,17 +42,18 @@ const LOGIN_GREY = new Cogl.Color({red: 0x22, green: 0x22, blue: 0x26, alpha: 25
 // The shell and the session's apps are still starting when the session's
 // first frames are drawn, and the main loop stops for 50 to 200 ms at a
 // time then. The blurred wallpaper stays until 'startup-complete' and then
-// until the main loop has run QUIET_MS without a stop longer than
-// QUIET_GAP_MS, at most QUIET_LIMIT_MS: a fade that runs during the stops
+// until the main loop has run QUIET_MS without a stop (lib/peel.js), at
+// most QUIET_LIMIT_MS: a fade that runs during the stops
 // skips most of its frames.
 const QUIET_MS = 100;
-const QUIET_GAP_MS = 12;
 const QUIET_LIMIT_MS = 1000;
 // The end of a session (_peelSession): the sidebar slides out and the
 // windows shrink to PEEL_SCALE and fade over PEEL_MS, leaving the wallpaper;
 // from PEEL_BLUR_AT ms the wallpaper blurs over ENDING_MS.
 const PEEL_BLUR_AT = 60;
 const ENDING_MS = 500;
+// After that the screen goes black over BLACK_MS.
+const BLACK_MS = 300;
 // ms: the screen comes back if the session still runs this long after: an
 // app held the log out, and the dialog asks about it.
 const ENDING_BACK_MS = 8000;
@@ -436,7 +437,7 @@ export class Tweaks {
                     },
                 });
             };
-            this._fadeWhenQuiet = () => this._whenQuiet(() => {
+            this._fadeWhenQuiet = () => (this._stopQuiet = whenQuiet(() => {
                 grey.ease({
                     opacity: 0,
                     duration: LOGIN_IN_MS,
@@ -446,7 +447,7 @@ export class Tweaks {
                             clear();
                     },
                 });
-            });
+            }, QUIET_MS, QUIET_LIMIT_MS));
             this._stopOverviewOpening();
         } else {
             // The shell fades the group in itself, over the backdrop, now.
@@ -503,7 +504,7 @@ export class Tweaks {
         proto._confirm = async function (signal) {
             this._stopTimer();
             this._fadeOutDialog();
-            await tweaks._peelSession(PEEL_BLUR_AT + ENDING_MS);
+            await tweaks._peelSession(PEEL_BLUR_AT + ENDING_MS + BLACK_MS);
             return confirm.call(this, signal);
         };
     }
@@ -560,7 +561,40 @@ export class Tweaks {
                 duration: animate ? ENDING_MS : 0,
                 mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
             });
-            this._ending = {cover, peeled, windows: windowsPeel};
+            // Then black, which is what the screen shows next, between the
+            // session and the login screen, and the pointer goes.
+            const black = new Clutter.Actor({
+                background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
+                opacity: 0,
+            });
+            black.add_constraint(new Clutter.BindConstraint({
+                source: global.stage,
+                coordinate: Clutter.BindCoordinate.ALL,
+            }));
+            cover.add_child(black);
+            const tracker = global.backend.get_cursor_tracker();
+            let hidden = false;
+            const hidePointer = () => {
+                if (!hidden)
+                    tracker.inhibit_cursor_visibility();
+                hidden = true;
+            };
+            black.ease({
+                opacity: 255,
+                delay: animate ? PEEL_BLUR_AT + ENDING_MS : 0,
+                duration: animate ? BLACK_MS : 0,
+                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+                onStopped: finished => {
+                    if (finished)
+                        hidePointer();
+                },
+            });
+            const showPointer = () => {
+                if (hidden)
+                    tracker.uninhibit_cursor_visibility();
+                hidden = false;
+            };
+            this._ending = {cover, black, showPointer, peeled, windows: windowsPeel};
             console.log('kelpshell: session ending: the desktop peels away');
             global.stage.connectObject('child-added', (_stage, child) => {
                 if (child !== cover)
@@ -599,6 +633,8 @@ export class Tweaks {
         for (const {actor, back} of ending.peeled)
             actor.ease({...back, duration: PEEL_MS, mode});
         ending.windows.back(PEEL_MS);
+        ending.showPointer();
+        ending.black.ease({opacity: 0, duration: PEEL_MS, mode});
         this.sidebar?.tiling?.fade?.fadeTo(1, PEEL_MS);
         ending.cover.ease({
             opacity: 0, duration: ENDING_MS, mode,
@@ -629,28 +665,9 @@ export class Tweaks {
         }
     }
 
-    /** Call fn once the main loop runs without stops, see QUIET_MS. */
-    _whenQuiet(fn) {
-        const start = GLib.get_monotonic_time();
-        let last = start;
-        let quietSince = start;
-        this._quietId = GLib.timeout_add(GLib.PRIORITY_HIGH, 2, () => {
-            const now = GLib.get_monotonic_time();
-            if (now - last > QUIET_GAP_MS * 1000)
-                quietSince = now;
-            last = now;
-            if (now - quietSince < QUIET_MS * 1000 && now - start < QUIET_LIMIT_MS * 1000)
-                return GLib.SOURCE_CONTINUE;
-            this._quietId = 0;
-            fn();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
     _endSessionOpening() {
-        if (this._quietId)
-            GLib.source_remove(this._quietId);
-        this._quietId = 0;
+        this._stopQuiet?.();
+        this._stopQuiet = null;
         this._fadeWhenQuiet = null;
         Main.layoutManager.uiGroup.opacity = 255;
         this._startupBackdrop?.destroy();

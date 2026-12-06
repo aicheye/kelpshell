@@ -22,6 +22,37 @@ export const SIDEBAR_IN_MS = 450;
 const OUT_MODE = Clutter.AnimationMode.EASE_IN_OUT_QUAD;
 const IN_MODE = Clutter.AnimationMode.EASE_OUT_CUBIC;
 
+// A gap between two runs of the main loop longer than this is a stop.
+const QUIET_GAP_MS = 12;
+
+/**
+ * Call fn once the main loop has run quietMs without a stop, or after
+ * limitMs. A motion that starts while the shell is still busy with what
+ * changed (a session or an unlock starting) skips most of its frames.
+ * Returns what cancels it.
+ */
+export function whenQuiet(fn, quietMs, limitMs) {
+    const start = GLib.get_monotonic_time();
+    let last = start;
+    let quietSince = start;
+    let id = GLib.timeout_add(GLib.PRIORITY_HIGH, 2, () => {
+        const now = GLib.get_monotonic_time();
+        if (now - last > QUIET_GAP_MS * 1000)
+            quietSince = now;
+        last = now;
+        if (now - quietSince < quietMs * 1000 && now - start < limitMs * 1000)
+            return GLib.SOURCE_CONTINUE;
+        id = 0;
+        fn();
+        return GLib.SOURCE_REMOVE;
+    });
+    return () => {
+        if (id)
+            GLib.source_remove(id);
+        id = 0;
+    };
+}
+
 function animated() {
     return St.Settings.get().enable_animations;
 }
