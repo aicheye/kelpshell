@@ -80,6 +80,26 @@ export function sidebarOut(sidebar, ms = PEEL_MS) {
     };
 }
 
+// While a session opens, the sidebar is drawn in its place under the cover
+// of the opening until its slide in starts (lib/tweaks.js). Cards beside
+// it wait for it, see sidebarSettled().
+let opening = false;
+
+/** The session opens (true) until the sidebar starts to slide in (false). */
+export function setOpening(value) {
+    opening = value;
+}
+
+/**
+ * Whether the sidebar is where it stays: not under the cover of an opening
+ * session, not off screen, and not on its way in.
+ */
+export function sidebarSettled(sidebar) {
+    const actor = sidebar?.actor;
+    return !opening && !!actor?.mapped && actor.translation_x === 0 &&
+        actor.opacity === 255 && !actor.get_transition('translation-x');
+}
+
 /** The sidebar off the left edge and clear at once, as sidebarIn() starts it. */
 export function sidebarAway(sidebar) {
     const actor = sidebar?.actor;
