@@ -78,6 +78,8 @@ const WINDOW_GAP = 24;         // px between two windows of a row: a grown one k
 const HOVER_MS = 140;          // to that size and back, and its buttons in and out
 const CONTROLS_OUT = 0.35;     // share of the buttons' height they stand out of the window's corner
 const CONTROLS_FROM = 0.85;    // the scale the buttons come in from
+// After Close, how long a window may stay before it is taken to be asking.
+const ASK_MS = 700;
 const MINIMIZED_OPACITY = 140; // a minimized window, at the end of its row
 const SCROLL_MS = 120;
 // A workspace that goes away, as a row of the sidebar's list does: its row
@@ -176,9 +178,9 @@ export class Overview {
             style_class: 'kelp-overview-controls', opacity: 0, visible: false, reactive: true,
             pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
         });
-        const button = (icon, name, fn) => {
+        const button = (icon, name, fn, style = '') => {
             const b = new St.Button({
-                style_class: 'kelp-overview-button',
+                style_class: `kelp-overview-button ${style}`,
                 child: new St.Icon({icon_name: icon}),
                 can_focus: false,
                 accessible_name: name,
@@ -192,7 +194,9 @@ export class Overview {
         };
         this._controls.add_child(button('window-minimize-symbolic', 'Minimize', win => win.minimize()));
         this._controls.add_child(button('window-close-symbolic', 'Close',
-            win => win.delete(global.get_current_time())));
+            win => this._closeWindow(win)));
+        this._controls.add_child(button('application-exit-symbolic', 'Force Quit',
+            win => win.kill(), 'kelp-overview-kill'));
         this._controls.connect('leave-event', (_a, event) => {
             if (!this._isHoverActor(event.get_related()))
                 this._setHover(null);
@@ -404,7 +408,48 @@ export class Overview {
      * Close into a workspace: win gets the focus, or with none the
      * workspace at index is shown. Neither: back to where it opened.
      */
+    /**
+     * Asks win to close. An app that asks first, about unsaved work, opens
+     * a dialog or keeps the window open: the overview then closes onto it,
+     * so the question can be answered.
+     */
+    _closeWindow(win) {
+        this._endAsk();
+        const display = global.display;
+        const ask = shown => {
+            this._endAsk();
+            if (this.isOpen && !this._closing)
+                this.close(shown);
+        };
+        // A dialog can get its parent after it is created, by when it is
+        // shown, and that sends no notify.
+        const created = display.connect('window-created', (_d, w) => {
+            const check = () => {
+                if (w.get_transient_for() === win)
+                    ask(w);
+            };
+            check();
+            w.connectObject('shown', check, this);
+        });
+        const unmanaged = win.connect('unmanaged', () => this._endAsk());
+        const id = setTimeout(() => ask(win), ASK_MS);
+        this._ask = () => {
+            display.disconnect(created);
+            for (const w of display.list_all_windows())
+                w.disconnectObject(this);
+            win.disconnect(unmanaged);
+            clearTimeout(id);
+        };
+        win.delete(global.get_current_time());
+    }
+
+    _endAsk() {
+        this._ask?.();
+        this._ask = null;
+    }
+
     close(win = null, {index = null, animate = true} = {}) {
+        this._endAsk();
         if (!this.isOpen)
             return;
         this.isOpen = false;
