@@ -4849,6 +4849,10 @@ class ControlsCard {
  * (audio-card-analog), which tells them from speakers that are a device of
  * their own.
  */
+// ms the icon of the output row waits for its device to settle, see
+// VolumeRow._showIcon().
+const ICON_SETTLE_MS = 300;
+
 function outputKindIcon(device, stream, pods = null) {
     if (pods)
         return airpodsIcon(pods);
@@ -6008,7 +6012,43 @@ class VolumeRow {
         const kind = level > 0
             ? outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream)) : null;
         const icon = kind ?? `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
-        this._icon.gicon = typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon;
+        this._showIcon(typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon, kind !== null);
+    }
+
+    /**
+     * The icon of the row. A change between the level and the kind of a
+     * device, or between two kinds, waits until nothing has changed for
+     * ICON_SETTLE_MS: as AirPods connect, the output, its volume and the
+     * AirPods' state change a few times within a second, and the icon went
+     * from one to the other with each. A change of the level alone is
+     * shown at once.
+     */
+    _showIcon(gicon, isKind) {
+        const shown = this._icon.gicon;
+        if (shown?.equal(gicon)) {
+            this._cancelIcon();
+            return;
+        }
+        const sameKind = !isKind && !this._iconIsKind;
+        if (!shown || sameKind) {
+            this._cancelIcon();
+            this._icon.gicon = gicon;
+            this._iconIsKind = isKind;
+            return;
+        }
+        this._cancelIcon();
+        this._iconId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ICON_SETTLE_MS, () => {
+            this._iconId = 0;
+            this._icon.gicon = gicon;
+            this._iconIsKind = isKind;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelIcon() {
+        if (this._iconId)
+            GLib.source_remove(this._iconId);
+        this._iconId = 0;
     }
 
     /** The level the AirPods sent, before PipeWire applies it to their output. */
@@ -6089,6 +6129,7 @@ class VolumeRow {
         if (this._airpodsVolumeId)
             this._airpods.disconnect(this._airpodsVolumeId);
         this._menu.destroy();
+        this._cancelIcon();
         this._stream?.disconnectObject(this);
         this._control.disconnectObject(this);
         this._stream = null;
