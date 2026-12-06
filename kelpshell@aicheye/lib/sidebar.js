@@ -2969,14 +2969,16 @@ class MediaDetails {
 // px of a smooth scroll over the media card that goes to the next player.
 const MEDIA_SCROLL = 30;
 // The switch between players, see MediaCard._choose(): ms the shown card
-// takes to go, ms the next takes to settle in front, the delay of the new
-// card behind, px the cards move up or down out of the stack, and the scale
-// a new card behind comes from.
-const MEDIA_AWAY_MS = 120;
-const MEDIA_COME_MS = 340;
-const MEDIA_BEHIND_DELAY_MS = 60;
+// takes to go, ms the next takes to settle in front, and px up and scale
+// of the place above the stack that a card goes to or comes from.
+const MEDIA_AWAY_MS = 140;
+const MEDIA_COME_MS = 320;
 const MEDIA_SWITCH_LIFT = 14;
-const MEDIA_STACK_DEEPER = 0.84;
+const MEDIA_SWITCH_GROW = 1.03;
+// ms the next card waits for its cover at most, see MediaCard._choose().
+const MEDIA_COVER_WAIT_MS = 400;
+// Covers kept on disk: those of the open players, and at least this many.
+const MEDIA_COVERS_KEPT = 4;
 // px, logical: how far the card behind shows under the media card.
 const MEDIA_STACK_PEEK = 8;
 // The card behind: its scale, around its lower edge, and its opacity, 0 to 255.
@@ -3107,6 +3109,13 @@ class MediaCard {
         this._chosen = null;
         this._chosenAt = 0;
         this._wheel = 0;
+        // Covers saved to disk by address, the newest last, and the fetches
+        // on their way, see _fetchCover().
+        this._covers = new Map();
+        this._coverFetches = new Map();
+        this._coverCancel = new Gio.Cancellable();
+        this._coverWait = null;
+        this._coverWaitId = 0;
 
         this.actor = new St.BoxLayout({orientation: VERTICAL, x_expand: true, visible: false, reactive: true});
         this.actor.add_child(this._stackBox);
@@ -3245,17 +3254,20 @@ class MediaCard {
         this._player = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
         this._syncStack();
         this._update();
+        this._fetchCovers();
     }
 
     /**
      * Show player p, chosen here: it stays until a player starts after the
      * choice. direction: 1 for the next player, -1 for the one before.
      *
-     * As a stack of cards. To the next: the shown card is flicked up and
-     * away, the card behind comes forward into its place with the next
-     * player on it, and a new card settles in behind. To the one before,
-     * the other way: the shown card sinks into the stack, the card behind
-     * goes, and the player before comes down onto the front from above.
+     * As a stack of cards, and the two ways are mirrors of each other. To
+     * the next, the shown card is flicked up and away and the next comes
+     * forward out of the stack; to the one before, the shown card sinks
+     * back into the stack and the one before comes down from above. The
+     * card behind stays where it is. The next card waits for its cover,
+     * MEDIA_COVER_WAIT_MS at most, so the cover of the last track is not
+     * seen on it.
      */
     _choose(p, direction = 1) {
         if (p === this._player)
@@ -3263,68 +3275,69 @@ class MediaCard {
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
         const card = this._card;
-        const back = this._back;
         card.remove_all_transitions();
-        back.remove_all_transitions();
+        this._stopCoverWait();
         const front = {scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255};
-        const behind = {
-            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: 0,
-            opacity: this._stackShown ? MEDIA_STACK_OPACITY : 0,
-        };
         if (!this.actor.mapped || !St.Settings.get().enable_animations) {
             card.set(front);
-            back.set(behind);
             this._pick();
             return;
         }
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const peek = MEDIA_STACK_PEEK * s;
-        const lift = MEDIA_SWITCH_LIFT * s;
-        // The place of the card behind, for the front card: its scale and
-        // its lower edge MEDIA_STACK_PEEK lower.
-        const inStack = {scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: peek};
-        // Where a new card behind comes from: smaller still, and clear.
-        const deeper = {scale_x: MEDIA_STACK_DEEPER, scale_y: MEDIA_STACK_DEEPER, opacity: 0};
-        const out = Clutter.AnimationMode.EASE_IN_QUAD;
-        const settle = Clutter.AnimationMode.EASE_OUT_QUINT;
-
-        if (direction > 0) {
-            // The card goes up and away; the card behind starts forward.
-            back.ease({
-                scale_x: 0.97, scale_y: 0.97, translation_y: -peek * 0.5, opacity: 200,
-                duration: MEDIA_AWAY_MS, mode: out,
-            });
-            card.ease({
-                translation_y: -lift, scale_x: 1.02, scale_y: 1.02, opacity: 0,
-                duration: MEDIA_AWAY_MS, mode: out,
-                onStopped: finished => {
-                    if (!finished)
-                        return;
-                    this._pick();
-                    // The front card is now the one that came forward.
-                    card.set({scale_x: 0.97, scale_y: 0.97, translation_y: peek * 0.5, opacity: 200});
-                    card.ease({...front, duration: MEDIA_COME_MS, mode: settle});
-                    back.set(deeper);
-                    back.ease({...behind, delay: MEDIA_BEHIND_DELAY_MS, duration: MEDIA_COME_MS, mode: settle});
-                },
-            });
-            return;
-        }
-        // The card sinks into the stack; the card behind goes deeper.
-        back.ease({...deeper, duration: MEDIA_AWAY_MS, mode: out});
+        const above = {
+            scale_x: MEDIA_SWITCH_GROW, scale_y: MEDIA_SWITCH_GROW,
+            translation_y: -MEDIA_SWITCH_LIFT * s, opacity: 0,
+        };
+        // The place of the card behind: its scale, and its lower edge
+        // MEDIA_STACK_PEEK lower.
+        const behind = {
+            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE,
+            translation_y: MEDIA_STACK_PEEK * s, opacity: 0,
+        };
+        const [to, from] = direction > 0 ? [above, behind] : [behind, above];
         card.ease({
-            ...inStack, opacity: 0,
-            duration: MEDIA_AWAY_MS, mode: out,
+            ...to, duration: MEDIA_AWAY_MS, mode: Clutter.AnimationMode.EASE_IN_QUAD,
             onStopped: finished => {
                 if (!finished)
                     return;
                 this._pick();
-                card.set({scale_x: 1.02, scale_y: 1.02, translation_y: -lift, opacity: 0});
-                card.ease({...front, duration: MEDIA_COME_MS, mode: settle});
-                back.set({...inStack, translation_y: 0, opacity: 0});
-                back.ease({...behind, delay: MEDIA_BEHIND_DELAY_MS, duration: MEDIA_COME_MS, mode: settle});
+                card.set(from);
+                this._afterCover(() => card.ease({
+                    ...front, duration: MEDIA_COME_MS, mode: Clutter.AnimationMode.EASE_OUT_QUINT,
+                }));
             },
         });
+    }
+
+    /** Run fn once the cover of the shown track is on the card, or after MEDIA_COVER_WAIT_MS. */
+    _afterCover(fn) {
+        if (!this._coverPending()) {
+            fn();
+            return;
+        }
+        const done = () => {
+            this._stopCoverWait();
+            fn();
+        };
+        this._coverWait = done;
+        this._coverWaitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, MEDIA_COVER_WAIT_MS, () => {
+            this._coverWaitId = 0;
+            done();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _stopCoverWait() {
+        if (this._coverWaitId)
+            GLib.source_remove(this._coverWaitId);
+        this._coverWaitId = 0;
+        this._coverWait = null;
+    }
+
+    /** Whether the cover of the shown track is still being fetched. */
+    _coverPending() {
+        const url = this._coverUrl;
+        return !!url && !url.startsWith('file://') && !this._covers.has(url);
     }
 
     /** The next player (1) or the one before (-1), in the order of the players. */
@@ -3520,14 +3533,20 @@ class MediaCard {
         const url = p.trackCoverUrl;
         if (url !== this._coverUrl) {
             this._coverUrl = url;
-            this._coverLoad?.cancel();
-            this._coverLoad = null;
-            if (url?.startsWith('file://'))
+            if (url?.startsWith('file://')) {
                 this._showCover(url);
-            else if (url)
-                this._fetchCover(url);
-            else
+            } else if (url) {
+                this._fetchCover(url, file => {
+                    if (this._coverUrl !== url)
+                        return;
+                    if (file)
+                        this._showCover(file.get_uri());
+                    else
+                        this._showCoverIcon();
+                });
+            } else {
                 this._showCoverIcon();
+            }
         }
         this._syncDetailsTrack();
     }
@@ -3537,6 +3556,7 @@ class MediaCard {
         this._cover.child = null;
         this._cover.style = `background-image: url("${uri}"); background-size: cover;`;
         this._syncDetailsTrack();
+        this._coverWait?.();
     }
 
     /** No cover: the icon of the player's app on the grey box. */
@@ -3546,6 +3566,7 @@ class MediaCard {
         this._cover.style = null;
         this._cover.child = new St.Icon({gicon, style_class: 'kelp-media-cover-icon'});
         this._syncDetailsTrack();
+        this._coverWait?.();
     }
 
     /**
@@ -3554,11 +3575,29 @@ class MediaCard {
      * image while the shell waits: with a web address the shell would stop
      * for the time of the download (2167 ms measured with a server that
      * answers after 2 s). The cover of the last track stays until the new
-     * one is there.
+     * one is there. done(file) gets the saved file, or null when it could
+     * not be fetched.
+     *
+     * The covers of every open player are kept, and fetched before their
+     * player is shown (see _fetchCovers), so a switch between players
+     * shows the cover at once.
      */
-    _fetchCover(url) {
-        const cancellable = new Gio.Cancellable();
-        this._coverLoad = cancellable;
+    _fetchCover(url, done) {
+        const kept = this._covers.get(url);
+        if (kept) {
+            // The newest last, see _trimCovers().
+            this._covers.delete(url);
+            this._covers.set(url, kept);
+            done(kept);
+            return;
+        }
+        const waiting = this._coverFetches.get(url);
+        if (waiting) {
+            waiting.push(done);
+            return;
+        }
+        this._coverFetches.set(url, [done]);
+        const cancellable = this._coverCancel;
         const dir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'kelpshell']);
         // The file is named after the address: St keeps a loaded image
         // under its file name, so one name for every cover would show the
@@ -3566,6 +3605,7 @@ class MediaCard {
         const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, url, -1);
         const file = Gio.File.new_for_path(GLib.build_filenamev([dir, `cover-${sum}`]));
         Gio.File.new_for_uri(url).load_contents_async(cancellable, (source, result) => {
+            let saved = file;
             try {
                 const [, bytes] = source.load_contents_finish(result);
                 if (cancellable.is_cancelled())
@@ -3574,25 +3614,48 @@ class MediaCard {
                 file.replace_contents(bytes, null, false,
                     Gio.FileCreateFlags.REPLACE_DESTINATION, null);
             } catch {
-                if (!cancellable.is_cancelled())
-                    this._showCoverIcon();
-                return;
+                if (cancellable.is_cancelled())
+                    return;
+                saved = null;
             }
-            // One cover is kept on disk.
-            if (this._coverFile && !this._coverFile.equal(file))
-                this._deleteCoverFile();
-            this._coverFile = file;
-            this._showCover(file.get_uri());
+            const callbacks = this._coverFetches.get(url) ?? [];
+            this._coverFetches.delete(url);
+            if (saved) {
+                this._covers.set(url, saved);
+                this._trimCovers();
+            }
+            for (const fn of callbacks)
+                fn(saved);
         });
     }
 
-    _deleteCoverFile() {
-        try {
-            this._coverFile?.delete(null);
-        } catch {
-            // Already gone.
+    /** Fetch the covers of the players that are not shown. */
+    _fetchCovers() {
+        for (const p of this._source.players) {
+            const url = p.trackCoverUrl;
+            if (url && !url.startsWith('file://'))
+                this._fetchCover(url, () => {});
         }
-        this._coverFile = null;
+    }
+
+    /**
+     * Delete the oldest covers on disk that no open player shows, down to
+     * MEDIA_COVERS_KEPT.
+     */
+    _trimCovers() {
+        const shown = new Set(this._source.players.map(p => p.trackCoverUrl));
+        for (const [url, file] of this._covers) {
+            if (this._covers.size <= MEDIA_COVERS_KEPT)
+                break;
+            if (shown.has(url))
+                continue;
+            this._covers.delete(url);
+            try {
+                file.delete(null);
+            } catch {
+                // Already gone.
+            }
+        }
     }
 
     destroy() {
@@ -3600,9 +3663,16 @@ class MediaCard {
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;
         this._details.destroy();
-        this._coverLoad?.cancel();
-        this._coverLoad = null;
-        this._deleteCoverFile();
+        this._stopCoverWait();
+        this._coverCancel.cancel();
+        for (const file of this._covers.values()) {
+            try {
+                file.delete(null);
+            } catch {
+                // Already gone.
+            }
+        }
+        this._covers.clear();
         if (this._tickId)
             GLib.source_remove(this._tickId);
         this._tickId = 0;
