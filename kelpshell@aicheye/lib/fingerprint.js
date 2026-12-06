@@ -8,12 +8,18 @@
 //   - it comes: the ridges show faint at once (GHOST of the colour), and
 //     each is drawn over its faint copy, from the core outwards, one ring
 //     after the other (DRAW_MS each, STAGGER_MS apart),
+//   - it waits: the ridges rest at REST of their colour, and a pulse runs
+//     through them from the core outwards every PULSE_EVERY ms, each ring
+//     brighter and a little wider for a moment, as the dwell glow of a
+//     Pixel's fingerprint sensor. Between pulses nothing is drawn,
 //   - a finger that does not match: the ridges turn red, what the
 //     fingerprint is in shakes as the fields of macOS do, and the ridges
 //     are drawn again over the red, which fades,
-//   - a match: the ridges fade, a disc of -kelp-done-color grows in their
-//     place, a little past its size and back, and a check mark of
-//     -kelp-check-color is drawn on it, over DONE_MS,
+//   - a match: the ridges fill with -kelp-done-color from the core
+//     outwards, as Touch ID fills a fingerprint while it reads one, then
+//     fade while a disc of that colour grows in their place, a little past
+//     its size and back, and a check mark of -kelp-check-color is drawn on
+//     it, over DONE_MS,
 //   - it goes: it fades out.
 //
 // The colours are the node's: color for the ridges, -kelp-fail-color for a
@@ -83,15 +89,29 @@ const FAIL_FADE_MS = 900;
 const SHAKE_MS = 420;
 const SHAKES = 3;
 const SHAKE_PX = 6;
-// The match, in shares of DONE_MS: the ridges fade over the first RIDGES_OUT,
+// Waiting, in ms: a pulse every PULSE_EVERY, first PULSE_FIRST after the
+// trace starts. A ring rises over PULSE_RISE and falls over PULSE_FALL,
+// PULSE_STAGGER after the ring inside it, and at its height it is
+// PULSE_GROW px wider. Between pulses the ridges are REST of their colour.
+const REST = 0.55;
+const PULSE_EVERY = 2600;
+const PULSE_FIRST = 260;
+const PULSE_RISE = 200;
+const PULSE_FALL = 650;
+const PULSE_STAGGER = 90;
+const PULSE_GROW = 0.6;
+// The match, in ms from its start: the ridges fill (FILL, a ring drawn in
+// draw ms, stagger apart), then fade over RIDGES_OUT from RIDGES_OUT_AT,
 // the disc grows from DISC_AT over DISC, the check is drawn from CHECK_AT
-// over CHECK.
-export const DONE_MS = 480;
-const RIDGES_OUT = 0.4;
-const DISC_AT = 0.05;
-const DISC = 0.5;
-const CHECK_AT = 0.35;
-const CHECK = 0.5;
+// over CHECK. DONE_MS is the end of the check.
+const FILL = {draw: 200, stagger: 50};
+const RIDGES_OUT_AT = 300;
+const RIDGES_OUT = 140;
+const DISC_AT = 320;
+const DISC = 240;
+const CHECK_AT = 420;
+const CHECK = 220;
+export const DONE_MS = CHECK_AT + CHECK;
 // The check mark, in the box of 1 by 1, and its width.
 const CHECK_POINTS = [[0.31, 0.52], [0.44, 0.65], [0.70, 0.38]];
 const CHECK_WIDTH = 0.085;
@@ -153,6 +173,10 @@ class KelpFingerprintIcon extends St.DrawingArea {
         this._layers = [];
         this._shakeStart = 0;
         this._doneStart = 0;
+        // µs: the start of the pulse of the waiting ridges, the last one or
+        // the next.
+        this._pulseAt = 0;
+        this._pulseWake = 0;
         this._timeline = null;
         this.connect('destroy', () => this._stop());
     }
@@ -166,6 +190,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
             this.remove_transition('opacity');
             this._layers = [];
             this._draw('ridge', TRACE);
+            this._pulseAt = GLib.get_monotonic_time() + PULSE_FIRST * 1000;
             this.ease({opacity: 255, duration: animated() ? FADE_MS : 0, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         } else {
             this.ease({
@@ -187,6 +212,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
         const now = GLib.get_monotonic_time();
         this._layers = [{color: 'fail', start: now, draw: 0, stagger: 0, fade: FAIL_FADE_MS}];
         this._draw('ridge', RETRACE);
+        this._pulseAt = now + PULSE_FIRST * 1000;
         this._shakeStart = now;
         this._run();
     }
@@ -200,6 +226,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
             return 0;
         // Without animations it is drawn at its end.
         this._doneStart = GLib.get_monotonic_time() - (animated() ? 0 : DONE_MS * 1000);
+        this._draw('done', FILL);
         this._run();
         return animated() ? DONE_MS : 0;
     }
@@ -219,6 +246,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
         this._stop();
         this._layers = [];
         this._doneStart = 0;
+        this._pulseAt = 0;
         this._shakeTarget().translation_x = 0;
         this.queue_repaint();
     }
@@ -242,6 +270,55 @@ class KelpFingerprintIcon extends St.DrawingArea {
     _stop() {
         this._timeline?.stop();
         this._timeline = null;
+        if (this._pulseWake)
+            GLib.source_remove(this._pulseWake);
+        this._pulseWake = 0;
+    }
+
+    /** Whether the ridges wait for a finger, and pulse. */
+    _waiting() {
+        return this.shown && !this._doneStart && this._pulseAt > 0 && animated() &&
+            !this._layers.some(layer => layer.color !== 'ridge');
+    }
+
+    /** How lit ring is in the pulse, 0 to 1. */
+    _glow(ring, now) {
+        if (!this._waiting())
+            return 1;
+        const ms = (now - this._pulseAt) / 1000 - ring * PULSE_STAGGER;
+        if (ms < 0)
+            return 0;
+        if (ms < PULSE_RISE)
+            return easeOut(ms / PULSE_RISE);
+        const t = clamp((ms - PULSE_RISE) / PULSE_FALL);
+        // Ease in and out.
+        return 1 - t * t * (3 - 2 * t);
+    }
+
+    /**
+     * The pulse while waiting: true while it runs. After it, the frames
+     * stop until the next one.
+     */
+    _pulse(now) {
+        if (!this._waiting())
+            return false;
+        const length = 3 * PULSE_STAGGER + PULSE_RISE + PULSE_FALL;
+        if (now < this._pulseAt)
+            return true;
+        if (now < this._pulseAt + length * 1000)
+            return true;
+        this._pulseAt += PULSE_EVERY * 1000;
+        if (this._pulseAt <= now)
+            this._pulseAt = now;
+        const wait = Math.max(0, Math.round((this._pulseAt - now) / 1000));
+        if (!this._pulseWake) {
+            this._pulseWake = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait, () => {
+                this._pulseWake = 0;
+                this._run();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        return false;
     }
 
     _frame() {
@@ -262,6 +339,8 @@ class KelpFingerprintIcon extends St.DrawingArea {
 
         if (this._doneStart && (now - this._doneStart) / 1000 < DONE_MS)
             moving = true;
+        if (this._pulse(now))
+            moving = true;
 
         // A layer drawn whole covers the ones under it, which are dropped.
         let covering = -1;
@@ -276,8 +355,10 @@ class KelpFingerprintIcon extends St.DrawingArea {
         this._layers = this._layers.filter(layer => this._alpha(layer, now) > 0);
 
         this.queue_repaint();
-        if (!moving)
-            this._stop();
+        if (!moving) {
+            this._timeline?.stop();
+            this._timeline = null;
+        }
     }
 
     /** The share of a ridge that is drawn. */
@@ -314,28 +395,38 @@ class KelpFingerprintIcon extends St.DrawingArea {
         cr.setLineCap(1);   // round
         cr.setLineJoin(1);  // round
 
-        // The match: where it is, 0 to 1.
-        const done = this._doneStart ? clamp((now - this._doneStart) / 1000 / DONE_MS) : 0;
-        const ridgesAlpha = 1 - easeOut(clamp(done / RIDGES_OUT));
+        // The match: ms since it started, or -1.
+        const done = this._doneStart ? (now - this._doneStart) / 1000 : -1;
+        const ridgesAlpha = 1 - easeOut(clamp((done - RIDGES_OUT_AT) / RIDGES_OUT));
         const rgba = (c, alpha) =>
             cr.setSourceRGBA(c.red / 255, c.green / 255, c.blue / 255, c.alpha / 255 * alpha);
 
-        const stroke = (c, alpha, f, grow = 0, drop = 0) => {
+        // lit(i): [share of alpha, px wider] of ridge i, for the pulse.
+        const stroke = (c, alpha, f, grow = 0, drop = 0, lit = null) => {
             alpha *= ridgesAlpha;
             if (alpha <= 0)
                 return;
-            rgba(c, alpha);
-            cr.setLineWidth(width + 2 * grow / size);
             cr.save();
             cr.translate(0, drop / size);
             RIDGES.forEach((ridge, i) => {
                 const share = f(i);
                 if (share <= 0)
                     return;
+                const [light, wider] = lit ? lit(i) : [1, 0];
+                rgba(c, alpha * light);
+                cr.setLineWidth(width + 2 * (grow + wider) / size);
                 strokeRidge(cr, ridge, share);
                 cr.stroke();
             });
             cr.restore();
+        };
+        // Once shown with animations the ridges are at REST outside the
+        // pulse, also over a miss and a match, so nothing jumps to full.
+        const lit = i => {
+            if (!this._pulseAt || !animated())
+                return [1, 0];
+            const glow = this._waiting() ? this._glow(RIDGES[i].ring, now) : 0;
+            return [REST + (1 - REST) * glow, PULSE_GROW * glow / 2];
         };
         // The shadow is under the whole of what is drawn, so that it does
         // not darken where two layers are drawn over each other.
@@ -344,8 +435,10 @@ class KelpFingerprintIcon extends St.DrawingArea {
             stroke(shadow, 1, drawn, SHADOW_SPREAD, SHADOW_DROP);
         }
         stroke(colors.ridge, GHOST, () => 1);
-        for (const layer of this._layers)
-            stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
+        for (const layer of this._layers) {
+            stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now),
+                0, 0, layer.color === 'ridge' ? lit : null);
+        }
 
         if (done > 0) {
             const disc = clamp((done - DISC_AT) / DISC);
