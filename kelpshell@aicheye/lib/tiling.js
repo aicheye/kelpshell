@@ -173,6 +173,11 @@ const ARRIVE_HIDE_MS = 160;
 const ARRIVE_FADE_MS = 150;
 const ARRIVE_PEEK_PX = 140;
 const ARRIVE_PEEK_MS = 450;
+// A window a drop brings to the workspace on the screen from another one
+// (Tiling._flyIn): it flies from the pointer, at FLY_IN_FROM of its size,
+// to its place over FLY_IN_MS, over the other windows.
+const FLY_IN_MS = 360;
+const FLY_IN_FROM = 0.25;
 
 // The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
@@ -7304,9 +7309,98 @@ export class Tiling {
             this._leaveFor(win);
             win.move_to_monitor(primary);
         }
+        const joins = !crossed && win.get_workspace()?.index() !== index &&
+            index === wm.get_active_workspace_index();
         if (win.get_workspace()?.index() !== index)
             win.change_workspace_by_index(index, false);
         this._placeBetween(win, prev, next, crossed);
+        if (joins)
+            this._flyIn(win);
+    }
+
+    /**
+     * A tile whose place is out of view, behind an edge of its monitor, is
+     * raised and looks in ARRIVE_PEEK_PX from that edge for ARRIVE_PEEK_MS,
+     * so it is seen where it went.
+     */
+    _peekIn(tile) {
+        if (tile.dead || !tile.strip)
+            return;
+        const monitor = global.display.get_monitor_geometry(tile.strip.monitor);
+        const at = tile.drawn();
+        let side = 0;
+        if (at.x >= monitor.x + monitor.width - 1)
+            side = 1;
+        else if (at.x + at.width <= monitor.x + 1)
+            side = -1;
+        if (!side)
+            return;
+        tile.win.raise();
+        // Its edge on the monitor's edge, and ARRIVE_PEEK_PX in.
+        const behind = side > 0 ? at.x - (monitor.x + monitor.width) : monitor.x - (at.x + at.width);
+        const px = behind + ARRIVE_PEEK_PX * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        tile.nudgeBy(-side, 0, {px, ms: ARRIVE_PEEK_MS});
+    }
+
+    /**
+     * A window dropped on the workspace on the screen from another one
+     * flies from the pointer to its place, over the other windows and the
+     * sidebar, so it
+     * is seen where it went: it came in behind the focused window, and
+     * behind a full-width one it was not seen at all. A copy of it flies,
+     * following the place as the strip moves; the window itself is hidden
+     * until the copy lands. A place out of view ends the flight at the
+     * edge it is behind.
+     */
+    _flyIn(win) {
+        const actor = win.get_compositor_private();
+        if (!actor || !this.animator.enabled || !St.Settings.get().enable_animations)
+            return;
+        const [px, py] = global.get_pointer();
+        // The surfaces, not the window actor: the actor carries the clip of
+        // a window that is partly out of view, and a copy would repeat it.
+        const source = actor.get_first_child() ?? actor;
+        const clone = new Clutter.Clone({source, reactive: false});
+        clone.set_pivot_point(0, 0);
+        // Over the sidebar too: the drag started there.
+        Main.layoutManager.uiGroup.add_child(clone);
+        actor.remove_transition('opacity');
+        actor.opacity = 0;
+        const place = () => {
+            const to = this.drawnRect(win);
+            const frame = visibleRect(this.config, win);
+            const buffer = win.get_buffer_rect();
+            const k = frame.width > 0 ? to.width / frame.width : 1;
+            return {x: to.x - (frame.x - buffer.x) * k, y: to.y - (frame.y - buffer.y) * k, k, w: to.width};
+        };
+        const start = place();
+        const from = {x: px - start.w * FLY_IN_FROM / 2, y: py, k: start.k * FLY_IN_FROM};
+        const timeline = new Clutter.Timeline({actor: clone, duration: FLY_IN_MS * St.Settings.get().slow_down_factor});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        const step = t => {
+            const to = place();
+            clone.set_position(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            const k = from.k + (to.k - from.k) * t;
+            clone.set_scale(k, k);
+            clone.opacity = Math.round(255 * Math.min(1, t * 4));
+        };
+        step(0);
+        timeline.connect('new-frame', () => step(timeline.get_progress()));
+        let gone = false;
+        timeline.connect('stopped', () => {
+            clone.destroy();
+            if (gone)
+                return;
+            actor.opacity = 255;
+            const tile = this.tiles.get(win);
+            if (tile)
+                this._peekIn(tile);
+        });
+        actor.connectObject('destroy', () => {
+            gone = true;
+            timeline.stop();
+        }, clone);
+        timeline.start();
     }
 
     /**
@@ -7414,20 +7508,7 @@ export class Tiling {
                 actor.opacity = 255;
                 return GLib.SOURCE_REMOVE;
             }
-            const monitor = global.display.get_monitor_geometry(tile.strip.monitor);
-            const at = tile.drawn();
-            let side = 0;
-            if (at.x >= monitor.x + monitor.width - 1)
-                side = 1;
-            else if (at.x + at.width <= monitor.x + 1)
-                side = -1;
-            if (side) {
-                tile.win.raise();
-                // Its edge on the monitor's edge, and ARRIVE_PEEK_PX in.
-                const behind = side > 0 ? at.x - (monitor.x + monitor.width)
-                    : monitor.x - (at.x + at.width);
-                tile.nudgeBy(-side, 0, {px: behind + ARRIVE_PEEK_PX * St.ThemeContext.get_for_stage(global.stage).scale_factor, ms: ARRIVE_PEEK_MS});
-            }
+            this._peekIn(tile);
             actor.ease({
                 opacity: 255,
                 duration: ARRIVE_FADE_MS,
