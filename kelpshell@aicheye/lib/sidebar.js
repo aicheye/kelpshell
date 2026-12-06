@@ -5885,6 +5885,25 @@ class VolumeRow {
         this._flyout = new VolumeFlyout(sidebar);
         this._stream = null;
         this._collapsed = false;
+        // GNOME's volume OSD, the large card with the device name, is not
+        // shown while the flyout shows the level instead.
+        const osd = Main.osdWindowManager;
+        const isVolume = icon => (icon?.names ?? []).some(n => n.startsWith('audio-volume')) ||
+            String(icon?.to_string?.() ?? '').includes('audio-volume');
+        const ownLevel = () => this._collapsed && this._mute?.mapped;
+        this._osdShow = osd.show;
+        this._osdShowAll = osd.showAll;
+        const show = this._osdShow, showAll = this._osdShowAll;
+        osd.show = function (monitor, icon, ...rest) {
+            if (isVolume(icon) && ownLevel())
+                return;
+            show.call(this, monitor, icon, ...rest);
+        };
+        osd.showAll = function (icon, ...rest) {
+            if (isVolume(icon) && ownLevel())
+                return;
+            showAll.call(this, icon, ...rest);
+        };
         // Told each level the slider shows, also the ones AirPods send
         // before PipeWire has them: fn(level, fromUser).
         this._levelWatchers = new Set();
@@ -6034,6 +6053,8 @@ class VolumeRow {
     }
 
     destroy() {
+        Main.osdWindowManager.show = this._osdShow;
+        Main.osdWindowManager.showAll = this._osdShowAll;
         this._flyout.destroy();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
