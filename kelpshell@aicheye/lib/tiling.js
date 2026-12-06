@@ -7619,7 +7619,29 @@ export class Tiling {
         const none = strip?.workspace === null || index < 0 || index >= wm.get_n_workspaces();
         if (none && (tile ? this._moveToNeighbour([tile], side) : this._moveFloating(side)))
             return;
+        if (delta < 0 && index < 0 && strip?.workspace !== null && this._newFirstWorkspace(win))
+            return;
         this.moveToWorkspaceBy(delta);
+    }
+
+    /**
+     * Up from the first workspace: a new workspace is made in front of it,
+     * as workspace 1, and win goes there. Not for a window that is alone on
+     * its workspace, which would only leave an empty one behind.
+     */
+    _newFirstWorkspace(win) {
+        const ws = win?.get_workspace();
+        if (!ws || ws.index() !== 0)
+            return false;
+        const others = ws.list_windows().some(w => w !== win && !w.skip_taskbar &&
+            w.get_window_type() === Meta.WindowType.NORMAL);
+        if (!others)
+            return false;
+        const wm = global.workspace_manager;
+        const fresh = wm.append_new_workspace(false, global.get_current_time());
+        wm.reorder_workspace(fresh, 0);
+        this.moveToWorkspace(0, win);
+        return true;
     }
 
     /**
