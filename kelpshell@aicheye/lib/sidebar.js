@@ -2974,15 +2974,21 @@ class SnapshotEffect extends Clutter.OffscreenEffect {});
 
 // px of a smooth scroll over the media card that goes to the next player.
 const MEDIA_SCROLL = 30;
+// ms with no scroll after a step of the media card before a scroll counts
+// again, see MediaCard._onScroll().
+const MEDIA_SCROLL_QUIET_MS = 200;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
-const MEDIA_SWAP_MS = 300;
+const MEDIA_SWAP_MS = 240;
 const MEDIA_SWAP_DIP = 26;
 const MEDIA_SWAP_RISE = 8;
 // The share of the switch, to each side of its middle, over which what the
 // cards show goes out and comes in again.
 const MEDIA_SWAP_BLINK = 0.08;
+// Paintings of the stage, of one monitor each, that the picture of the
+// media card waits for at most, see MediaCard._snapshot().
+const SNAPSHOT_TRIES = 5;
 // ms the next card waits for its cover at most, see MediaCard._choose().
 const MEDIA_COVER_WAIT_MS = 400;
 // Covers kept on disk: those of the open players, and at least this many.
@@ -3120,7 +3126,9 @@ class MediaCard {
         this._chosen = null;
         this._chosenAt = 0;
         this._wheel = 0;
-        this._queued = 0;      // a step that waits for the switch on its way, see _step()
+        this._queued = 0;
+        this._wheelAt = 0;     // µs of the last smooth scroll, see _onScroll()
+        this._wheelHeld = false;      // a step that waits for the switch on its way, see _step()
         // Covers saved to disk by address, the newest last, and the fetches
         // on their way, see _fetchCover().
         this._covers = new Map();
@@ -3321,17 +3329,24 @@ class MediaCard {
         const effect = new SnapshotEffect();
         inner.add_effect(effect);
         inner.queue_redraw();
+        // The stage paints each monitor on its own and tells each: the card
+        // is in the picture once the monitor it is on has been painted.
+        // That is the next painting, or one of the few after it.
+        let tries = SNAPSHOT_TRIES;
         const id = global.stage.connect('after-paint', () => {
-            global.stage.disconnect(id);
-            this._snapshotId = 0;
-            let content = null;
+            let texture = null;
             try {
-                const texture = effect.get_texture();
-                if (texture)
-                    content = Clutter.TextureContent.new_from_texture(texture, null);
+                texture = effect.get_texture();
             } catch (e) {
                 console.warn(`kelpshell: media card picture: ${e.message}`);
             }
+            if (!texture && --tries > 0) {
+                inner.queue_redraw();
+                return;
+            }
+            global.stage.disconnect(id);
+            this._snapshotId = 0;
+            const content = texture ? Clutter.TextureContent.new_from_texture(texture, null) : null;
             inner.remove_effect(effect);
             fn(content);
         });
@@ -3538,15 +3553,25 @@ class MediaCard {
             this._step(-1);
             return Clutter.EVENT_STOP;
         case Clutter.ScrollDirection.SMOOTH: {
-            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
-                this._wheel = 0;
+            // One player for one swipe of a touchpad. After a step, the
+            // scroll moves nothing until none has come for MEDIA_SCROLL_QUIET_MS:
+            // the scroll goes on after the fingers lift, and with the count
+            // started again there it went to a second player.
+            const now = GLib.get_monotonic_time();
+            const quiet = now - this._wheelAt >= MEDIA_SCROLL_QUIET_MS * 1000;
+            this._wheelAt = now;
+            if (this._wheelHeld && !quiet)
                 return Clutter.EVENT_STOP;
-            }
+            this._wheelHeld = false;
+            if (quiet)
+                this._wheel = 0;
+            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
+                return Clutter.EVENT_STOP;
             this._wheel += event.get_scroll_delta()[1];
-            if (Number.isFinite(this._wheel) && Math.abs(this._wheel) >= MEDIA_SCROLL) {
+            if (Math.abs(this._wheel) >= MEDIA_SCROLL) {
                 const step = Math.sign(this._wheel);
-                // One player for one scroll: the rest of it moves nothing.
-                this._wheel = Infinity * step;
+                this._wheel = 0;
+                this._wheelHeld = true;
                 this._step(step);
             }
             return Clutter.EVENT_STOP;
