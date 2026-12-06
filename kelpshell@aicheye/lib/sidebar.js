@@ -2973,10 +2973,10 @@ const SnapshotEffect = GObject.registerClass(
 class SnapshotEffect extends Clutter.OffscreenEffect {});
 
 // px of a smooth scroll over the media card that goes to the next player.
-const MEDIA_SCROLL = 30;
+const MEDIA_SCROLL = 60;
 // ms with no scroll after a step of the media card before a scroll counts
 // again, see MediaCard._onScroll().
-const MEDIA_SCROLL_QUIET_MS = 200;
+const MEDIA_SCROLL_QUIET_MS = 300;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
@@ -3583,7 +3583,10 @@ class MediaCard {
                 this._wheel = 0;
             if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
                 return Clutter.EVENT_STOP;
-            this._wheel += event.get_scroll_delta()[1];
+            // Up and down only: the sideways part of a swipe moves nothing.
+            const [dx, dy] = event.get_scroll_delta();
+            if (Math.abs(dy) > Math.abs(dx))
+                this._wheel += dy;
             if (Math.abs(this._wheel) >= MEDIA_SCROLL) {
                 const step = Math.sign(this._wheel);
                 this._wheel = 0;
