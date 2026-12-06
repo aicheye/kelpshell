@@ -1371,6 +1371,22 @@ class Minimap {
             x_expand: true,
         });
         this._marked = new MarkedList(this._rows);
+        // A workspace row dragged to another place, see _makeMovable(). The
+        // rows take only dragged windows and pass a row on to here.
+        this._rows._delegate = {
+            handleDragOver: (source, _actor, _x, y) => {
+                if (!source?.workspaceRow)
+                    return DND.DragMotionResult.CONTINUE;
+                this._moveOver(source.workspaceRow, y);
+                return DND.DragMotionResult.MOVE_DROP;
+            },
+            acceptDrop: source => {
+                if (!source?.workspaceRow)
+                    return false;
+                this._moveDrop(source.workspaceRow);
+                return true;
+            },
+        };
         this._scroll = new St.ScrollView({
             hscrollbar_policy: St.PolicyType.NEVER,
             vscrollbar_policy: St.PolicyType.EXTERNAL,
@@ -2090,7 +2106,105 @@ class Minimap {
         row._number = grid ? box.first_child : null;
         row._restCaption = restCaption;
         row._restReveal = restReveal;
+        // The empty workspace at the end of dynamic workspaces stays there.
+        const wm = global.workspace_manager;
+        const spare = Meta.prefs_get_dynamic_workspaces() &&
+            index === wm.get_n_workspaces() - 1 && wins.length === 0;
+        if (!spare)
+            this._makeMovable(row, index);
         return row;
+    }
+
+    /**
+     * A workspace row is dragged up or down by any part of it that is not
+     * an icon (the icons drag their windows): the rows between move to
+     * make room for it, and the drop puts the workspace there, its windows
+     * with it. The marks of the active workspace and the focused window,
+     * which stay where the rows were laid out, fade out meanwhile.
+     */
+    _makeMovable(row, index) {
+        row._movable = true;
+        row._index = index;
+        Object.assign(row._delegate, {
+            workspaceRow: row,
+            getDragActor: () => new Clutter.Clone({source: row, width: row.width, height: row.height}),
+            getDragActorSource: () => row,
+        });
+        let gone = false;
+        row.connect('destroy', () => (gone = true));
+        const draggable = DND.makeDraggable(row, {dragActorOpacity: 230});
+        draggable.connect('drag-begin', () => {
+            this._dragging = true;
+            this._moveTo = this._movableRows().indexOf(row);
+            this._hidePreview();
+            row.opacity = 0;
+            for (const mark of [this._marked.rowMark, this._marked.cellMark])
+                mark.ease({opacity: 0, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        });
+        draggable.connect('drag-end', () => {
+            this._dragging = false;
+            this._moveTo = null;
+            if (this._destroyed)
+                return;
+            for (const mark of [this._marked.rowMark, this._marked.cellMark])
+                mark.ease({opacity: 255, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            // Not dropped, or dropped where it was: back in place.
+            if (!gone) {
+                row.opacity = 255;
+                for (const other of this._rows.rows) {
+                    other.ease({
+                        translation_y: 0, duration: ROW_MS,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    });
+                }
+            }
+            if (this._pending) {
+                this._pending = false;
+                this.queueRebuild();
+            }
+        });
+    }
+
+    /** The rows that can move, in order. */
+    _movableRows() {
+        return this._rows.rows.filter(r => r._movable);
+    }
+
+    /** row is dragged with the pointer at y in the list: the others make room. */
+    _moveOver(row, y) {
+        const rows = this._movableRows();
+        const from = rows.indexOf(row);
+        if (from < 0)
+            return;
+        // Where the rows are laid out, not where they are drawn.
+        const to = rows.filter(r => r !== row && r.y + r.height / 2 < y).length;
+        if (to === this._moveTo)
+            return;
+        this._moveTo = to;
+        const spacing = this._rows.layout_manager?.spacing ?? 0;
+        const shift = row.height + spacing;
+        rows.forEach((r, i) => {
+            if (r === row)
+                return;
+            let dy = 0;
+            if (from < to && i > from && i <= to)
+                dy = -shift;
+            else if (to < from && i >= to && i < from)
+                dy = shift;
+            r.ease({translation_y: dy, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        });
+    }
+
+    _moveDrop(row) {
+        const rows = this._movableRows();
+        const from = rows.indexOf(row);
+        const to = this._moveTo;
+        if (from < 0 || to === null || to === from)
+            return;
+        const ws = global.workspace_manager.get_workspace_by_index(rows[from]._index);
+        const index = rows[to]._index;
+        if (ws)
+            global.workspace_manager.reorder_workspace(ws, index);
     }
 
     /**
