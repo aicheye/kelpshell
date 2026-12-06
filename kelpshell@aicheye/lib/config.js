@@ -47,7 +47,7 @@ export const DEFAULTS = {
     windows: {
         clipCorners: true,    // cut every window's corners to focusRing.radius
         outline: true,        // a one pixel outline on every window, light in the dark style and dark in the light one
-        unfocusedScale: 0.98, // a tiled window without focus is drawn this much smaller; 1 turns it off
+        unfocusedScale: 0.99, // a tiled window without focus is drawn this much smaller; 1 turns it off
         // Wayland windows whose frame the shell replaces, by wm_class
         // substring. top, right, bottom, left: the thickness in px of the
         // frame the client draws, cut off when the client cannot be told

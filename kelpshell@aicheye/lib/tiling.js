@@ -362,8 +362,8 @@ class Tile {
         this.x = new Spring();
         this.y = new Spring();
         // How much smaller than its place the window is drawn, in
-        // thousandths: 0 for the current tile, 20 for the rest at
-        // windows.unfocusedScale 0.98. Thousandths, because a spring comes
+        // thousandths: 0 for the current tile, 10 for the rest at
+        // windows.unfocusedScale 0.99. Thousandths, because a spring comes
         // to rest within 0.4 of its target.
         this.shrink = new Spring();
         // The size the window is drawn at, px. A client takes a new size in
@@ -7391,15 +7391,43 @@ export class Tiling {
         clone.set_scale(at.k, at.k);
         const vertical = horizontal === null
             ? this.config.values.layout.verticalWorkspaces : !horizontal;
+        // The way _flyIn comes, backwards: from a place out of view it goes
+        // over the edge nearest it and on out.
+        const to = this._inView(at, clone, monitor, vertical);
         clone.ease({
-            x: at.x + (vertical ? 0 : side * monitor.width),
-            y: at.y + (vertical ? side * monitor.height : 0),
+            x: to.x + (vertical ? 0 : side * monitor.width),
+            y: to.y + (vertical ? side * monitor.height : 0),
             duration: FLY_IN_MS,
             // The time-reverse of _flyIn's EASE_OUT_CUBIC, so a window sent
             // to a workspace and back draws one motion and its reverse.
             mode: Clutter.AnimationMode.EASE_IN_CUBIC,
             onStopped: () => cut.destroy(),
         });
+    }
+
+    /**
+     * Mutter shows a fullscreen window on the top of the stack straight on
+     * the monitor, without the stage: a copy moving over it would not be
+     * drawn at all. The stage is drawn while the copy (actor) is there.
+     */
+    _holdScanout(actor) {
+        global.compositor.disable_unredirect();
+        actor.connect('destroy', () => global.compositor.enable_unredirect());
+    }
+
+    /**
+     * A copy's place at (in monitor coordinates, as from _copyPlace) moved
+     * across the slide, along x for vertical workspaces, into the monitor
+     * as far as the copy's size allows: {x, y}.
+     */
+    _inView(at, clone, monitor, vertical) {
+        const w = clone.width * at.k;
+        const h = clone.height * at.k;
+        // A copy larger than the monitor starts at its edge.
+        const fit = (v, size, room) => Math.max(0, Math.min(v, room - size));
+        return vertical
+            ? {x: fit(at.x, w, monitor.width), y: at.y}
+            : {x: at.x, y: fit(at.y, h, monitor.height)};
     }
 
     /**
@@ -7421,6 +7449,7 @@ export class Tiling {
         cut.add_child(clone);
         // Over the sidebar too: drags start there.
         Main.layoutManager.uiGroup.add_child(cut);
+        this._holdScanout(cut);
         return {clone, cut};
     }
 
@@ -7475,10 +7504,14 @@ export class Tiling {
         const start = place();
         const vertical = horizontal === null
             ? this.config.values.layout.verticalWorkspaces : !horizontal;
-        const from = {
-            x: start.x + (vertical ? 0 : side * monitor.width),
-            y: start.y + (vertical ? side * monitor.height : 0),
-        };
+        // The end on the screen side is in view, also for a place out of
+        // view beside a fullscreen window: the window comes in over the
+        // edge nearest its place and goes on to it, so it is seen.
+        const from = this._inView(start, clone, monitor, vertical);
+        if (vertical)
+            from.y += side * monitor.height;
+        else
+            from.x += side * monitor.width;
         const timeline = new Clutter.Timeline({actor: clone, duration: FLY_IN_MS * St.Settings.get().slow_down_factor});
         timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
         const step = t => {
@@ -7589,7 +7622,12 @@ export class Tiling {
         }
         // The focused window stays on top, and a fullscreen or full-width
         // one stays where it is drawn: it is nudged the way its column
-        // moved on the strip, as with the keys (moveColumn).
+        // moved on the strip, as with the keys (moveColumn). The drag took
+        // the focus from it: Mutter then puts every fullscreen window in
+        // its layer for fullscreen windows, the moved one over it when that
+        // one was raised last.
+        if (lead && !lead.dead && lead !== tile)
+            lead.win.raise();
         const now = lead?.column ? strip.columns.indexOf(lead.column) : -1;
         if (lead && strip === home && was >= 0 && now >= 0 && now !== was)
             this._nudgeFull(lead, Math.sign(now - was));
@@ -7700,6 +7738,7 @@ export class Tiling {
         const source = actor.get_first_child() ?? actor;
         const clone = new Clutter.Clone({source, reactive: false});
         Main.layoutManager.uiGroup.add_child(clone);
+        this._holdScanout(clone);
         actor.remove_transition('opacity');
         actor.opacity = 0;
         this._flying.add(win);
