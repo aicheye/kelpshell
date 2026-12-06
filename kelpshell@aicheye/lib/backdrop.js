@@ -482,7 +482,11 @@ export class Backdrop {
         this.refreshSoon(50);
     }
 
-    disable() {
+    /**
+     * keep: the actors keep the material they were given, for a lock
+     * screen that is still on the screen while it moves away.
+     */
+    disable(keep = false) {
         if (this._refreshId)
             GLib.source_remove(this._refreshId);
         this._refreshId = 0;
@@ -490,8 +494,12 @@ export class Backdrop {
         this._bgSettings.disconnectObject(this);
         this._ifaceSettings.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
-        for (const actor of [...this._attached.keys()])
-            this.detach(actor);
+        for (const actor of [...this._attached.keys()]) {
+            if (keep)
+                this._forget(actor);
+            else
+                this.detach(actor);
+        }
         if (this._liveAllowed)
             this.glass.disable();
         this._listeners.clear();

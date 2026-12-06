@@ -200,8 +200,14 @@ export class LockScreen {
         for (const blink of this._blinks)
             blink.destroy();
         this._blinks.clear();
-        // The pictures stay as they are drawn.
-        this._wall?.disable();
+        // An unlock: a fingerprint by the entry shows the match while the
+        // lock screen waits to slide away.
+        if (!strip)
+            this._methodIcon?.succeed();
+        // The pictures stay as they are drawn. Without strip they stay on
+        // the lock screen, which slides away with them: taken off, the
+        // shell's wallpaper under them showed, which has been seen black.
+        this._wall?.disable(!strip);
         this._wall = null;
         if (strip) {
             dialog.remove_style_class_name('kelp-lock');
@@ -224,6 +230,9 @@ export class LockScreen {
             for (const label of [this._time, this._date])
                 label?.clutter_text.set_text(label.text);
         }
+        if (this._methodLater)
+            GLib.source_remove(this._methodLater);
+        this._methodLater = 0;
         this._promptUndo.clear();
         this._scrim = this._wallBox = this._promptBox = null;
         this._time = this._date = this._list = this._methods = this._methodIcon = null;
@@ -419,39 +428,30 @@ export class LockScreen {
     }
 
     /**
-     * The icon of the first way to unlock without typing, to the right of
-     * the entry. The shell's own list, in the corner of the monitor, is
-     * too far from the entry to be seen: it is not drawn (see the
-     * stylesheet), and this icon follows it.
+     * A fingerprint under the entry while the reader waits for a finger
+     * (lib/fingerprint.js), with the messages under it. The shell's own
+     * list, in the corner of the monitor, is too far from the entry to be
+     * seen: it is not drawn (see the stylesheet), and this icon follows it.
+     * Inside the entry it would be 20px, at a scale of 1 too small for its
+     * ridges to be told apart.
      *
-     * The icon is in the empty actor the shell puts after the entry, which
-     * it keeps as wide as the back button on the other side, 30px, so that
-     * the entry stays in the middle. That actor gets a layout that places
-     * the icon in it.
+     * Always laid out, shown and hidden by its opacity, so that nothing
+     * moves. The shell also empties and fills its list again while it
+     * starts the reader, which in a few frames hides the icon and shows it
+     * again: a hide that is followed by a show in the next 100 ms does
+     * nothing.
      */
     _addMethodIcon(prompt, undo) {
-        const slot = prompt._mainBox?.get_last_child();
-        if (!slot || slot instanceof St.Widget || slot.get_n_children() > 0)
+        const well = prompt._inputWell;
+        const row = well?.get_first_child();
+        if (!row || this._methodIcon?.get_parent() === well)
             return;
-        // Always laid out, shown and hidden by its opacity, traced in as it
-        // comes (lib/fingerprint.js). Hidden, the slot asked for no width,
-        // so the entry was 22px longer than with the icon. The shell also
-        // empties and fills its list again while it starts the reader,
-        // which showed and hid the icon in a few frames and drew its
-        // shadow again each time.
         const icon = new FingerprintIcon({
             style_class: 'kelp-lock-method',
-            x_expand: true, y_expand: true,
-            // At the far side of the 30px: 8px from the entry.
-            x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
+            x_align: Clutter.ActorAlign.CENTER,
         });
-        const layout = slot.layout_manager;
-        slot.layout_manager = new Clutter.BinLayout();
-        slot.add_child(icon);
-        undo.push(() => {
-            icon.destroy();
-            slot.layout_manager = layout;
-        });
+        well.insert_child_above(icon, row);
+        undo.push(() => icon.destroy());
         this._methodIcon = icon;
         icon.connect('destroy', () => {
             if (this._methodIcon === icon)
@@ -464,10 +464,19 @@ export class LockScreen {
         const icon = this._methodIcon;
         if (!icon)
             return;
-        const first = this._methods?.get_children().find(child => child.icon_name);
-        if (first)
-            icon.icon_name = first.icon_name;
-        icon.setShown(!!first);
+        const shown = !!this._methods?.get_children().some(child => /finger/.test(child.icon_name ?? ''));
+        if (this._methodLater)
+            GLib.source_remove(this._methodLater);
+        this._methodLater = 0;
+        if (shown) {
+            icon.setShown(true);
+            return;
+        }
+        this._methodLater = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 100, () => {
+            this._methodLater = 0;
+            this._methodIcon?.setShown(false);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /**

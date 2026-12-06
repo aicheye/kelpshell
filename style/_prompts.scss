@@ -143,8 +143,11 @@
 /* The icon of the fingerprint reader, in the place of the password field
    while the reader waits (lib/fingerprint.js traces it in). */
 .kelp-dialog .kelp-dialog-fingerprint {
-  icon-size: 48px; /* own: the reader is what to use, as large as the avatar */
+  width: 48px; /* own: the reader is what to use, as large as the avatar */
+  height: 48px;
   color: $icon;
+  -kelp-fail-color: pick(#ff7b72, #d01b24);
+  -kelp-done-color: -st-accent-color;
   margin: $space-5 0;
 }
 .kelp-dialog .caps-lock-warning-label {
