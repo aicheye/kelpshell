@@ -6993,7 +6993,12 @@ export class Sidebar {
         const monitors = new CardSlot(this._minimap.monitors, true);
         monitors.share = 1;
         this._gapSlots = [monitors, this._media.slot, this._notifications.slot];
-        const upper = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        // Never more than its cards: the room left is the spacer's. The
+        // card behind the media card expands to fill its stack, and without
+        // this that asked the sidebar for room too: the cards at the top
+        // took half of the room over the downloads pile, and the
+        // notification card stood in the middle of the sidebar.
+        const upper = new St.BoxLayout({orientation: VERTICAL, x_expand: true, y_expand: false});
         upper.add_child(this._minimap.actor);
         for (const slot of this._gapSlots)
             upper.add_child(slot);
