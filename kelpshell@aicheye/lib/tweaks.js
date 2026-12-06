@@ -35,6 +35,10 @@ const LOGIN_BRIGHTNESS = 1;
 // The start of a session: the desktop clears out of the blurred wallpaper
 // over LOGIN_MS, and the sidebar slides in as on an unlock (lib/peel.js).
 const LOGIN_MS = 800;
+// Before that the wallpaper fades in out of the login screen's background
+// over LOGIN_IN_MS (#lockDialogGroup in the shell's stylesheets, both styles).
+const LOGIN_IN_MS = 400;
+const LOGIN_GREY = new Cogl.Color({red: 0x22, green: 0x22, blue: 0x26, alpha: 255});
 // The shell and the session's apps are still starting when the session's
 // first frames are drawn, and the main loop stops for 50 to 200 ms at a
 // time then. The blurred wallpaper stays until 'startup-complete' and then
@@ -405,8 +409,20 @@ export class Tweaks {
             // but the desktop is drawn once per frame: a group with an
             // opacity below 255 is drawn into a texture the size of the
             // stage first, every frame, windows and all.
+            // The session starts in the grey of the login screen, and the
+            // wallpaper fades in out of it over LOGIN_IN_MS. The grey is a
+            // layer over the wallpaper, so the wallpaper is drawn and
+            // blurred from the first frame, while the grey hides it: its
+            // opacity is not changed, which would blur it again in every
+            // frame, and the first blur stopped the main loop for 187 ms.
             global.stage.add_child(backdrop);
-            this._fadeWhenQuiet = () => this._whenQuiet(() => {
+            const grey = new Clutter.Actor({background_color: LOGIN_GREY});
+            grey.add_constraint(new Clutter.BindConstraint({
+                source: global.stage,
+                coordinate: Clutter.BindCoordinate.ALL,
+            }));
+            backdrop.add_child(grey);
+            const clear = () => {
                 fading = true;
                 if (made)
                     slideIn();
@@ -417,6 +433,17 @@ export class Tweaks {
                     onStopped: finished => {
                         if (finished)
                             this._endSessionOpening();
+                    },
+                });
+            };
+            this._fadeWhenQuiet = () => this._whenQuiet(() => {
+                grey.ease({
+                    opacity: 0,
+                    duration: LOGIN_IN_MS,
+                    mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+                    onStopped: finished => {
+                        if (finished)
+                            clear();
                     },
                 });
             });
