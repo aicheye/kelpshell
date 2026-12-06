@@ -20,6 +20,7 @@ import {apartRect, windowRects} from './apart.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
+import {PEEL_MS, SIDEBAR_AT, sidebarIn, windowsOut} from './peel.js';
 import {holdTransitions} from './settle.js';
 
 // The wallpaper, blurred and a little darker, is what a session starts from
@@ -32,10 +33,8 @@ const BLUR_BRIGHTNESS = 0.7;
 // the login screen and lighter again as the fade cleared it.
 const LOGIN_BRIGHTNESS = 1;
 // The start of a session: the desktop clears out of the blurred wallpaper
-// over LOGIN_MS; from LOGIN_SIDEBAR_AT ms the sidebar slides in over
-// SIDEBAR_IN_MS, with the darkening under it.
+// over LOGIN_MS, and the sidebar slides in as on an unlock (lib/peel.js).
 const LOGIN_MS = 800;
-const LOGIN_SIDEBAR_AT = 300;
 // The shell and the session's apps are still starting when the session's
 // first frames are drawn, and the main loop stops for 50 to 200 ms at a
 // time then. The blurred wallpaper stays until 'startup-complete' and then
@@ -48,11 +47,8 @@ const QUIET_LIMIT_MS = 1000;
 // The end of a session (_peelSession): the sidebar slides out and the
 // windows shrink to PEEL_SCALE and fade over PEEL_MS, leaving the wallpaper;
 // from PEEL_BLUR_AT ms the wallpaper blurs over ENDING_MS.
-const PEEL_MS = 320;
-const PEEL_SCALE = 0.96;
 const PEEL_BLUR_AT = 60;
 const ENDING_MS = 500;
-const SIDEBAR_IN_MS = 450;
 // ms: the screen comes back if the session still runs this long after: an
 // app held the log out, and the dialog asks about it.
 const ENDING_BACK_MS = 8000;
@@ -85,8 +81,12 @@ const BANNER_ALIGN = {
  * the group they are in is hidden or clear.
  */
 function wallpaperCover(brightness = BLUR_BRIGHTNESS) {
+    // Drawn into one picture before its opacity is applied. Without it the
+    // black under the wallpaper and the wallpaper each get the opacity, and
+    // halfway through a fade the screen was 25% darker than at either end.
     const cover = new Clutter.Actor({
         background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
+        offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
     });
     cover.add_constraint(new Clutter.BindConstraint({
         source: global.stage,
@@ -362,25 +362,8 @@ export class Tweaks {
         let made = false;
         let fading = false;
         const slideIn = () => {
-            const actor = this.sidebar?.actor;
-            if (!actor || !this._startupBackdrop)
-                return;
-            const fade = this.sidebar.tiling?.fade;
-            actor.translation_x = -(actor.x + actor.width);
-            actor.opacity = 0;
-            fade?.fadeTo(0);
-            actor.ease({
-                translation_x: 0,
-                opacity: 255,
-                delay: LOGIN_SIDEBAR_AT,
-                duration: SIDEBAR_IN_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
-            this._sidebarInId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LOGIN_SIDEBAR_AT, () => {
-                this._sidebarInId = 0;
-                fade?.fadeTo(1, SIDEBAR_IN_MS);
-                return GLib.SOURCE_REMOVE;
-            });
+            if (this._startupBackdrop)
+                this._stopSidebarIn = sidebarIn(this.sidebar, SIDEBAR_AT);
         };
         this._sidebarLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             this._sidebarLater = 0;
@@ -537,17 +520,7 @@ export class Tweaks {
                 peeled.push({actor, back: {opacity: actor.opacity}});
                 actor.ease({opacity: 0, duration: animate ? PEEL_MS : 0, mode});
             }
-            for (const actor of windows) {
-                peeled.push({actor, back: {scale_x: 1, scale_y: 1, opacity: 255}});
-                actor.set_pivot_point(0.5, 0.5);
-                actor.ease({
-                    scale_x: PEEL_SCALE,
-                    scale_y: PEEL_SCALE,
-                    opacity: 0,
-                    duration: animate ? PEEL_MS : 0,
-                    mode,
-                });
-            }
+            const windowsPeel = windowsOut(animate ? PEEL_MS : 0);
             this.sidebar?.tiling?.fade?.fadeTo(0, animate ? PEEL_MS : 0);
             // The blurred wallpaper comes over what is left: the wallpaper
             // blurs as the windows go.
@@ -560,7 +533,7 @@ export class Tweaks {
                 duration: animate ? ENDING_MS : 0,
                 mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
             });
-            this._ending = {cover, peeled};
+            this._ending = {cover, peeled, windows: windowsPeel};
             console.log('kelpshell: session ending: the desktop peels away');
             global.stage.connectObject('child-added', (_stage, child) => {
                 if (child !== cover)
@@ -598,6 +571,7 @@ export class Tweaks {
         const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
         for (const {actor, back} of ending.peeled)
             actor.ease({...back, duration: PEEL_MS, mode});
+        ending.windows.back(PEEL_MS);
         this.sidebar?.tiling?.fade?.fadeTo(1, PEEL_MS);
         ending.cover.ease({
             opacity: 0, duration: ENDING_MS, mode,
@@ -660,15 +634,8 @@ export class Tweaks {
         // Where the sidebar was not on its way in yet.
         const actor = this.sidebar?.actor;
         if (actor && !actor.get_transition('translation-x') &&
-            (actor.translation_x || actor.opacity < 255)) {
-            actor.ease({
-                translation_x: 0,
-                opacity: 255,
-                duration: SIDEBAR_IN_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
-            this.sidebar.tiling?.fade?.fadeTo(1, SIDEBAR_IN_MS);
-        }
+            (actor.translation_x || actor.opacity < 255))
+            this._stopSidebarIn = sidebarIn(this.sidebar, 0);
     }
 
     /**
@@ -973,9 +940,8 @@ export class Tweaks {
     }
 
     disable() {
-        if (this._sidebarInId)
-            GLib.source_remove(this._sidebarInId);
-        this._sidebarInId = 0;
+        this._stopSidebarIn?.();
+        this._stopSidebarIn = null;
         this._unwatchEnding();
         delete Main.panel.closeQuickSettings;
         delete Main.panel.closeCalendar;

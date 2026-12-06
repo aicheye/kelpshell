@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -29,6 +30,8 @@ import {LockPicture, LockScreen, findFingerprintReader} from './lib/lockscreen.j
 import {Rehearsal} from './lib/warm.js';
 import {Scroll} from './lib/scroll.js';
 import {LockPower} from './lib/lockpower.js';
+import {LockMotion} from './lib/lockmotion.js';
+import {PEEL_MS, sidebarIn, sidebarOut, windowsIn, windowsOut} from './lib/peel.js';
 import {Blank} from './lib/blank.js';
 import {LockHold} from './lib/lockhold.js';
 import {LidLock} from './lib/lidlock.js';
@@ -76,6 +79,14 @@ export default class Kelpshell extends Extension {
             this.lockPower.enable();
         } catch (e) {
             console.warn(`kelpshell: lock, display: ${e.message}`);
+        }
+
+        // In both modes: whether a lock or an unlock is animated.
+        try {
+            this.lockMotion = new LockMotion();
+            this.lockMotion.enable();
+        } catch (e) {
+            console.warn(`kelpshell: lock motion: ${e.message}`);
         }
 
         // The lid can close in either mode; on the lock screen it finds the
@@ -131,14 +142,64 @@ export default class Kelpshell extends Extension {
         if (this._ended)
             return;
         if (Main.sessionMode.isLocked) {
-            this._disableUser(true);
-            this._enableLock();
+            if (this._userOn && !this._locking && this.lockMotion?.locking) {
+                // The lock screen comes down over the desktop, which goes as
+                // at a log out: the sidebar and the windows go out under it
+                // (lib/peel.js), and the parts are taken down once they
+                // are gone. The keys go now. The shell hides the windows
+                // and the wallpaper as the mode changes, before the lock
+                // screen has moved: they stay until then.
+                global.window_group.show();
+                global.top_window_group.show();
+                this._locking = {windows: windowsOut()};
+                sidebarOut(this.sidebar);
+                this.keys?.disable();
+                this.keys = null;
+                this._enableLock();
+                this._locking.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PEEL_MS, () => {
+                    this._locking.id = 0;
+                    this._finishLock();
+                    return GLib.SOURCE_REMOVE;
+                });
+                return;
+            }
+            this._finishLock();
         } else {
+            this._finishLock();
+            const unlocking = this.lockMotion?.unlocking;
             // The lock screen is still on the screen for a moment, moving
             // away: it keeps its look.
             this._disableLock(false);
             this._enableUser();
+            // It slides up, and the desktop comes in under it as at a
+            // login. The sidebar is placed in the first frame.
+            if (unlocking && this._userOn) {
+                windowsIn();
+                this._unlockLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+                    this._unlockLater = 0;
+                    this._stopSidebarIn = sidebarIn(this.sidebar);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
         }
+    }
+
+    /** The rest of a lock: the user's parts go, the lock screen's come. */
+    _finishLock() {
+        const locking = this._locking;
+        this._locking = null;
+        if (locking?.id)
+            GLib.source_remove(locking.id);
+        if (!Main.sessionMode.isLocked && !locking)
+            return;
+        this._disableUser(true);
+        // Under the lock screen the windows are as they were, and shown as
+        // the shell has them in this mode.
+        locking?.windows.back();
+        if (locking)
+            Main.layoutManager._updateVisibility();
+        if (Main.sessionMode.isLocked)
+            this._enableLock();
     }
 
     _enableLock() {
@@ -355,8 +416,16 @@ export default class Kelpshell extends Extension {
         Main.sessionMode.disconnectObject(this);
         if (globalThis.kelp === this)
             delete globalThis.kelp;
+        if (this._locking?.id)
+            GLib.source_remove(this._locking.id);
+        this._locking?.windows.back();
+        if (this._locking)
+            Main.layoutManager._updateVisibility();
+        this._locking = null;
         this._disableUser();
         this._disableLock(true);
+        this.lockMotion?.disable();
+        this.lockMotion = null;
         // Disabled while the screen is locked: nothing comes back.
         clearPictures();
         this._kept?.hold.release();
@@ -384,6 +453,11 @@ export default class Kelpshell extends Extension {
         if (!this._userOn)
             return;
         this._userOn = false;
+        if (this._unlockLater)
+            global.compositor.get_laters().remove(this._unlockLater);
+        this._unlockLater = 0;
+        this._stopSidebarIn?.();
+        this._stopSidebarIn = null;
         const kept = lock && this.sidebar
             ? {hold: new LockHold(), sidebar: this.sidebar.state, strut: this.sidebar.strutRect}
             : null;
