@@ -71,9 +71,12 @@ const RIDGES = [
 // Apple's touchid symbol, if the user has written it (its licence keeps it
 // out of this repository): path commands in a box of 1 by 1, see
 // dev/sf-path.py. It is drawn GLYPH_SCALE of the size, in the middle, and
+// turned GLYPH_TURN degrees: Apple draws it leaning, and turned back its
+// core loop stands upright and its ridges end level at the bottom. It
 // comes from CORE, the middle of its loops, out to REVEAL_REACH.
 const GLYPH_FILE = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'symbols', 'touchid.json']);
 const GLYPH_SCALE = 0.88;
+const GLYPH_TURN = -14;
 const CORE = [0.52, 0.56];
 const REVEAL_REACH = 0.85;
 const REVEAL_EDGE = 0.14;
@@ -402,7 +405,9 @@ class KelpFingerprintIcon extends St.DrawingArea {
             cr.save();
             cr.translate(0, drop / size);
             cr.pushGroup();
-            cr.translate(0.5 * (1 - GLYPH_SCALE), 0.5 * (1 - GLYPH_SCALE));
+            cr.translate(0.5, 0.5);
+            cr.rotate(GLYPH_TURN * Math.PI / 180);
+            cr.translate(-0.5 * GLYPH_SCALE, -0.5 * GLYPH_SCALE);
             cr.scale(GLYPH_SCALE, GLYPH_SCALE);
             rgba(c, 1);
             glyphPath(cr, commands);
