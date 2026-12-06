@@ -10,6 +10,7 @@
 // extensions too, so the shell keeps doing the work: their pages are made
 // from the rows of the toggle's menu. Focus and Keep Awake are kelpshell's.
 
+import AccountsService from 'gi://AccountsService';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -19,6 +20,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Screenshot from 'resource:///org/gnome/shell/ui/screenshot.js';
+import {Avatar} from 'resource:///org/gnome/shell/ui/userWidget.js';
 import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -696,7 +698,55 @@ export class ControlCenter extends SideMenu {
         });
     }
 
-    /** Screenshot and recording, settings, lock and the power page. */
+    /** The picture of the user, as round as the buttons beside it. */
+    _accountButton() {
+        const user = AccountsService.UserManager.get_default().get_user(GLib.get_user_name());
+        const button = new St.Button({
+            style_class: 'kelp-panel-button kelp-account-button',
+            accessible_name: 'Account',
+            can_focus: true,
+        });
+        const avatar = new Avatar(user, {styleClass: 'kelp-account-picture', reactive: false});
+        avatar.update();
+        // The picture is read again once the account is loaded and when
+        // it changes.
+        user.connectObject(
+            'notify::is-loaded', () => avatar.update(),
+            'changed', () => avatar.update(),
+            button);
+        button.set_child(avatar);
+        return button;
+    }
+
+    /** Lock, switch to another user and log out, as the shell has them. */
+    _accountPage() {
+        const user = AccountsService.UserManager.get_default().get_user(GLib.get_user_name());
+        const actions = this._actions;
+        actions.forceUpdate();
+        return {
+            title: user.get_real_name() || user.get_user_name() || GLib.get_user_name(),
+            fill: menu => {
+                const run = fn => () => {
+                    this.close(false);
+                    fn();
+                };
+                if (actions.canLockScreen) {
+                    menu._add(menuRow({icon: 'system-lock-screen-symbolic', title: 'Lock'}),
+                        run(() => actions.activateLockScreen()));
+                }
+                if (actions.canSwitchUser) {
+                    menu._add(menuRow({icon: 'system-switch-user-symbolic', title: 'Switch User…'}),
+                        run(() => actions.activateSwitchUser()));
+                }
+                if (actions.canLogout) {
+                    menu._add(menuRow({icon: 'system-log-out-symbolic', title: 'Log Out…'}),
+                        run(() => actions.activateLogout()));
+                }
+            },
+        };
+    }
+
+    /** Screenshot and recording, settings, the account page and the power page. */
     _footer() {
         const footer = new St.BoxLayout({style_class: 'kelp-panel-footer', x_expand: true});
         const add = (icon, name, run, end = false) => {
@@ -716,10 +766,12 @@ export class ControlCenter extends SideMenu {
             this.close();
             Shell.AppSystem.get_default().lookup_app('org.gnome.Settings.desktop')?.activate();
         });
-        add('system-lock-screen-symbolic', 'Lock', () => {
-            this.close(false);
-            this._actions.activateLockScreen();
-        }, true);
+        // The account: its picture, opening a page with the lock, the
+        // switch to another user and the logout.
+        footer.add_child(new St.Widget({x_expand: true}));
+        const account = this._accountButton();
+        footer.add_child(account);
+        this._rows.push(this._row({actor: account, run: () => this.push(this._accountPage())}));
         const power = this._items().find(item => item.constructor.name === 'SystemItem')?.menu;
         if (power) {
             add('system-shutdown-symbolic', 'Power Off', () => {
