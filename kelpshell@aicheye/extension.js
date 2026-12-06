@@ -226,7 +226,7 @@ export default class Kelpshell extends Extension {
             return;
         this._lockOn = false;
         this.lock.disable(strip);
-        this.lockBackdrop.disable();
+        this.lockBackdrop.disable(!strip);
         this.lockConfig.disable();
         this.lock = this.lockBackdrop = this.lockConfig = null;
     }

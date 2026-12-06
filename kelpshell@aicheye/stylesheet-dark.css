@@ -2988,8 +2988,11 @@
 /* The icon of the fingerprint reader, in the place of the password field
    while the reader waits (lib/fingerprint.js traces it in). */
 .kelp-dialog .kelp-dialog-fingerprint {
-  icon-size: 48px; /* own: the reader is what to use, as large as the avatar */
+  width: 48px; /* own: the reader is what to use, as large as the avatar */
+  height: 48px;
   color: rgba(255, 255, 255, 0.8);
+  -kelp-fail-color: #ff7b72;
+  -kelp-done-color: -st-accent-color;
   margin: 12px 0;
 }
 
@@ -3268,12 +3271,17 @@
   margin: 0;
 }
 
-/* A fingerprint, when the reader waits for one: to the right of the entry,
-   in the 38px the shell leaves there. */
-.kelp-lock-method {
-  icon-size: 22px; /* own: the fingerprint by the entry */
+/* A fingerprint, when the reader waits for one: under the entry (lib/
+   fingerprint.js draws it). Red for a finger that does not match, the
+   accent for one that does. */
+.kelp-lock .kelp-lock-method {
+  width: 36px; /* own: large enough for its ridges at a scale of 1 */
+  height: 36px;
+  margin-top: 24px;
   color: rgba(255, 255, 255, 0.92);
-  icon-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  -kelp-fail-color: #ff7b72;
+  -kelp-done-color: st-mix(-st-accent-color, #ffffff, 50%);
+  -kelp-shadow-color: rgba(0, 0, 0, 0.12);
 }
 
 /* The shell keeps 2.75em for the message. One line here. */
