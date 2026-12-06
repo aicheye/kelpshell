@@ -17,6 +17,7 @@ import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
@@ -3885,7 +3886,12 @@ class FocusRing {
             return;
         }
         this.win?.disconnectObject(this);
+        this._winActor?.disconnectObject(this);
         this.win = win;
+        // A log out and a lock shrink the windows with a transform of
+        // their content (lib/peel.js), which moves no frame.
+        this._winActor = win?.get_compositor_private() ?? null;
+        this._winActor?.connectObject('notify::child-transform', () => this.sync(), this);
         win?.connectObject(
             'position-changed', () => this.sync(),
             'size-changed', () => this.sync(),
@@ -4034,7 +4040,9 @@ class FocusRing {
         const win = this.win;
         const actor = win?.get_compositor_private();
         const busy = actor?.get_transition('scale-x') ?? actor?.get_transition('scale-y');
-        if (!busy) {
+        // The content shrunk around the middle by lib/peel.js.
+        const inner = actor?.child_transform_set ? actor.get_child_transform() : null;
+        if (!busy && !inner) {
             // The shell sets a window it maps to the scale its animation
             // starts from, and starts the animation after an await. The
             // ring is at that scale until then, and is placed again
@@ -4047,7 +4055,7 @@ class FocusRing {
                     this.sync();
                     return GLib.SOURCE_REMOVE;
                 });
-        } else if (this._busy !== busy) {
+        } else if (busy && this._busy !== busy) {
             this._busy = busy;
             // The shell animates the actor's position with transitions of
             // their own, and this one can be stepped before them. The ring
@@ -4091,11 +4099,23 @@ class FocusRing {
         const pivotX = px * buffer.width;
         const pivotY = py * buffer.height;
         const frame = visibleRect(this.wm.config, win);
+        // The frame in the actor's own units, through the transform of its
+        // content.
+        let [x1, y1] = [frame.x - buffer.x, frame.y - buffer.y];
+        let [x2, y2] = [x1 + frame.width, y1 + frame.height];
+        if (inner) {
+            const at = (x, y) => {
+                const p = inner.transform_point(new Graphene.Point({x, y}));
+                return [p.x, p.y];
+            };
+            [x1, y1] = at(x1, y1);
+            [x2, y2] = at(x2, y2);
+        }
         return {
-            x: actor.x + actor.translation_x + pivotX + kx * (frame.x - buffer.x - pivotX),
-            y: actor.y + actor.translation_y + pivotY + ky * (frame.y - buffer.y - pivotY),
-            width: frame.width * kx,
-            height: frame.height * ky,
+            x: actor.x + actor.translation_x + pivotX + kx * (x1 - pivotX),
+            y: actor.y + actor.translation_y + pivotY + ky * (y1 - pivotY),
+            width: (x2 - x1) * kx,
+            height: (y2 - y1) * ky,
         };
     }
 
@@ -4108,6 +4128,7 @@ class FocusRing {
 
     destroy() {
         this.win?.disconnectObject(this);
+        this._winActor?.disconnectObject(this);
         global.window_manager.disconnectObject(this);
         if (this._idleId)
             GLib.source_remove(this._idleId);
