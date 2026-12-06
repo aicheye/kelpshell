@@ -2976,7 +2976,7 @@ const MEDIA_SCROLL = 30;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
-const MEDIA_SWAP_MS = 420;
+const MEDIA_SWAP_MS = 300;
 const MEDIA_SWAP_DIP = 18;
 const MEDIA_SWAP_RISE = 6;
 // ms the next card waits for its cover at most, see MediaCard._choose().
@@ -3287,9 +3287,13 @@ class MediaCard {
             this._pick();
             return;
         }
+        // No hover while the cards move, in the picture neither: the
+        // pointer stays where it was and the cards move under it.
+        this._holdHover(true);
         this._snapshot(shot => {
             this._pick();
             if (!shot || !this.actor.mapped) {
+                this._holdHover(false);
                 this._syncHover();
                 return;
             }
@@ -3329,11 +3333,14 @@ class MediaCard {
 
     /** A copy of the shown card, over the card behind, showing shot. */
     _swapGhost(shot) {
+        // The picture has the pixels of the screen: twice the logical size
+        // at a scale of 2.
         const [ok, width, height] = shot.get_preferred_size();
+        const k = this._inner.get_resource_scale() || 1;
         const image = new Clutter.Actor({content: shot});
         if (ok)
-            image.set_size(width, height);
-        const holder = new Clutter.Actor({x_expand: true, y_expand: true});
+            image.set_size(width / k, height / k);
+        const holder = new Clutter.Actor({x_expand: true, y_expand: true, clip_to_allocation: true});
         holder.add_child(image);
         const surface = new St.Bin({
             style_class: 'kelp-card kelp-card-cut',
@@ -3421,7 +3428,19 @@ class MediaCard {
         card.set({scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255});
         this._inner.opacity = 255;
         this._back.opacity = this._stackShown ? MEDIA_STACK_OPACITY : 0;
+        this._holdHover(false);
         this._syncHover();
+    }
+
+    /** Hold the buttons of the stack without hover (true), or let them have it again. */
+    _holdHover(hold) {
+        for (const button of [this._stackEdge, this._head, this._prev, this._play, this._next]) {
+            if (!button)
+                continue;
+            button.track_hover = !hold;
+            if (hold)
+                button.hover = false;
+        }
     }
 
     /**
