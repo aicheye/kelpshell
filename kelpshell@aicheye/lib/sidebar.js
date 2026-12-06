@@ -3257,8 +3257,12 @@ class MediaCard {
      * A player whose window has the focus is not left out, though its
      * window shows the track already. The card would change player with
      * the focus, and show a paused player while the focused one plays.
+     *
+     * A change from one open player to another, as when a new one starts
+     * playing, is the switch of _choose(): the new player comes forward
+     * from the card behind. animate: false draws the change in one step.
      */
-    _pick() {
+    _pick(animate = true) {
         const all = this._players();
         for (const p of [...this._since.keys()]) {
             if (!all.includes(p))
@@ -3281,7 +3285,16 @@ class MediaCard {
         // playing after the choice.
         if (!all.includes(this._chosen) || playing.some(p => this._since.get(p) > this._chosenAt))
             this._chosen = null;
-        this._player = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
+        const next = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
+        if (animate && kept && next && next !== kept) {
+            // The picture for a switch is on its way, and the switch draws
+            // the player shown by then.
+            if (this._snapshotId)
+                return;
+            if (this._switch(1))
+                return;
+        }
+        this._player = next;
         this._syncStack();
         this._update();
         this._fetchCovers();
@@ -3308,17 +3321,26 @@ class MediaCard {
             return;
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
+        if (!this._switch(direction))
+            this._pick(false);
+    }
+
+    /**
+     * Change the card to the player _pick() finds, with the switch of
+     * _choose() towards direction. Returns false when the card is not
+     * shown or animations are off, and nothing was done.
+     */
+    _switch(direction) {
         this._endSwap();
-        if (!this.actor.mapped || !St.Settings.get().enable_animations) {
-            this._pick();
-            return;
-        }
+        if (!this.actor.mapped || !St.Settings.get().enable_animations)
+            return false;
+        const before = this._player;
         // No hover while the cards move, in the picture neither: the
         // pointer stays where it was and the cards move under it.
         this._holdHover(true);
         this._snapshot(shot => {
-            this._pick();
-            if (!shot || !this.actor.mapped) {
+            this._pick(false);
+            if (!shot || !this.actor.mapped || this._player === before) {
                 this._holdHover(false);
                 this._syncHover();
                 return;
@@ -3329,6 +3351,7 @@ class MediaCard {
             this._swapPose(0, direction, ghost);
             this._afterCover(() => this._runSwap(direction, ghost));
         });
+        return true;
     }
 
     /**
