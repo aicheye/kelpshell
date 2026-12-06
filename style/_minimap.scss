@@ -6,10 +6,19 @@
    window. The active workspace also has the larger icons and the title
    line. */
 .kelp-minimap {
-  padding: $space-4 $space-3;
+  padding: 0 $space-3;
 }
+/* The vertical padding is the list's, inside the scrolled part: the list
+   is cut at the card's edge, under its rounded outline, not a padding in. */
 .kelp-ws-list {
   spacing: $space-2;
+  padding: $space-4 0;
+}
+/* A list cut by the card's edge fades out over the corner radius, so no
+   square corner of a row shows past the rounded outline. The fade is only
+   on a side with more of the list. */
+.kelp-ws-scroll {
+  -st-vfade-offset: $radius-card;
 }
 .kelp-ws {
   border-radius: $radius-card-row;
@@ -176,10 +185,11 @@
   color: $text-strong;
 }
 .collapsed .kelp-minimap {
-  padding: $space-2;
+  padding: 0 $space-2;
 }
 .collapsed .kelp-ws-list {
   spacing: $space-3;
+  padding: $space-2 0;
 }
 /* Collapsed, the card is 52px wide, so the row is 42px and a 34px cell has
    $space-2 on every side. */
