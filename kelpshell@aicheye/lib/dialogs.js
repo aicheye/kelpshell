@@ -46,6 +46,13 @@ const DIM = 0.36;
 // card shrinks to CLOSE_SCALE. The shell's own close is a fade of 100 ms.
 const CLOSE_MS = 200;
 const CLOSE_SCALE = 0.96;
+// The row of messages under the fingerprint or the password field opens to
+// its height and closes to none over ROW_MS. Its text fades in over
+// ROW_FADE_MS once it is open, and is hidden before it closes: the row's
+// layout squeezes what is in it, and a squeezed line of text is cut
+// through.
+const ROW_MS = 200;
+const ROW_FADE_MS = 120;
 
 export class Dialogs {
     constructor(backdrop) {
@@ -237,13 +244,94 @@ export class Dialogs {
         });
         modal._kelpFingerprint = icon;
         box.insert_child_below(icon, entry);
-        const finger = label => label.visible && /finger/i.test(label.text ?? '');
+        const asks = text => /finger/i.test(text ?? '');
+        // The lines about a finger are not written while the icon is shown:
+        // the icon asks for a finger, and shakes and turns red for a miss.
+        // The shell shows and hides the two lines with show() and hide(),
+        // which here only note what it wants, and sync() decides.
+        let wanted = info.visible;
+        let errorWanted = error.visible;
+        info.show = () => {
+            wanted = true;
+            sync();
+        };
+        info.hide = () => {
+            wanted = false;
+            sync();
+        };
+        error.show = () => {
+            errorWanted = true;
+            sync();
+            if (asks(error.text))
+                icon.retrace();
+        };
+        error.hide = () => {
+            errorWanted = false;
+            sync();
+        };
         const sync = () => {
             // Asked for, or not matched and asked for again in a moment.
-            const shown = !entry.visible &&
-                (finger(info) || (icon.shown && finger(error)));
+            const asked = wanted && asks(info.text);
+            const missed = errorWanted && asks(error.text);
+            const shown = !entry.visible && (asked || (icon.shown && missed));
             icon.visible = shown;
             icon.setShown(shown);
+            info.visible = wanted && !(asked && shown);
+            error.visible = errorWanted && !(missed && shown);
+            syncRow(true);
+        };
+        // The shell keeps the row of the two messages at its height when
+        // both are hidden, with an empty line that it shows in their place.
+        // Here the row has no height then, and the empty line is not shown.
+        const row = info.get_parent();
+        const blank = modal._nullMessageLabel;
+        if (blank) {
+            blank.visible = false;
+            blank.show = () => {};
+        }
+        let rowOpen = null;
+        const animated = () => row.mapped && St.Settings.get().enable_animations;
+        const easeRow = (params, then) => {
+            for (const name of Object.keys(params))
+                row.remove_transition(name);
+            row.ease({
+                ...params,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onStopped: finished => {
+                    if (finished)
+                        then?.();
+                },
+            });
+        };
+        const syncRow = animate => {
+            const open = info.visible || error.visible;
+            if (!row || open === rowOpen)
+                return;
+            rowOpen = open;
+            const from = row.height;
+            row.remove_all_transitions();
+            row.clip_to_allocation = true;
+            row.set_height(-1);
+            const [, natural] = row.get_preferred_height(row.width);
+            if (!animate || !animated()) {
+                row.set_height(open ? -1 : 0);
+                row.opacity = 255;
+                return;
+            }
+            row.set_height(from);
+            if (open) {
+                // Open: it grows with nothing drawn, then the text fades in.
+                if (from < natural)
+                    row.opacity = 0;
+                easeRow({height: natural, duration: ROW_MS}, () => {
+                    row.set_height(-1);
+                    easeRow({opacity: 255, duration: ROW_FADE_MS});
+                });
+            } else {
+                // What it showed is hidden already, or faded out first.
+                row.opacity = 0;
+                easeRow({height: 0, duration: ROW_MS});
+            }
         };
         // A match: the prompt is done and not dismissed, and closes next
         // (_close()) once the check mark is drawn. The shell's agent closes
@@ -257,16 +345,11 @@ export class Dialogs {
                 return emitDone.call(this, dismissed, ...rest);
             };
         }
-        info.connectObject('notify::visible', sync, 'notify::text', sync, icon);
+        info.connectObject('notify::text', sync, icon);
         entry.connectObject('notify::visible', sync, icon);
-        error.connectObject('notify::visible', () => {
-            if (finger(error))
-                icon.retrace();
-            sync();
-        }, 'notify::text', () => {
-            if (finger(error))
-                icon.retrace();
-        }, icon);
+        error.connectObject('notify::text', sync, icon);
         sync();
+        rowOpen = null;
+        syncRow(false);
     }
 }
