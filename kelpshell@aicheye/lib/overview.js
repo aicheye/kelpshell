@@ -565,13 +565,20 @@ export class Overview {
         const fade = this._tiling.fade;
         const shift = this.sidebar?.awayShift?.() ?? 0;
         // The blur is of the real windows, which are covered: it goes at
-        // once, and comes back across the whole way of the windows, slowly
-        // at first, so it is faint while they are far from their places
-        // and full as they land.
-        if (away)
+        // once. On the way back it is of the copies that fly back, over
+        // them (they are over the real windows), and it comes in with the
+        // darkening. Of the real windows it would come into sight only as
+        // the copies go, at once.
+        if (away) {
             fade?.frostTo(0, FROST_MS);
-        else
-            fade?.frostTo(1, ms > 0 ? BACK_MS : 0, 0, Clutter.AnimationMode.EASE_IN_QUAD);
+        } else if (ms > 0 && fade && this._windowLayer) {
+            this._endCloneBlur?.();
+            this._endCloneBlur = fade.blurInstead([this._windowLayer]);
+            fade.stackFrostOver(this._overlay);
+            fade.frostTo(1, ms, 0, Clutter.AnimationMode.EASE_OUT_CUBIC);
+        } else {
+            fade?.frostTo(1);
+        }
         if (!away) {
             fade?.slideTo(0, ms);
             fade?.fadeTo(1, ms);
@@ -598,6 +605,8 @@ export class Overview {
         this._base?.destroy();
         this._base = null;
         this._tiling.fade?.stackOver(null);
+        this._endCloneBlur?.();
+        this._endCloneBlur = null;
         for (const node of [...this._nodes]) {
             if (node.kind !== 'row' && node.kind !== 'veil')
                 this._drop(node);

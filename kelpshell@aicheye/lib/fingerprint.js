@@ -11,12 +11,13 @@
 //   - a finger that does not match: the ridges turn red, what the
 //     fingerprint is in shakes as the fields of macOS do, and the ridges
 //     are drawn again over the red, which fades,
-//   - a match: the ridges are drawn again in the accent colour, quickly,
-//     and the fingerprint swells a little and settles,
+//   - a match: the ridges fade, a disc of -kelp-done-color grows in their
+//     place, a little past its size and back, and a check mark of
+//     -kelp-check-color is drawn on it, over DONE_MS,
 //   - it goes: it fades out.
 //
-// The colours are the node's: color for the ridges, -kelp-fail-color and
-// -kelp-done-color for the two others, and -kelp-shadow-color, if it has
+// The colours are the node's: color for the ridges, -kelp-fail-color for a
+// miss, -kelp-done-color and -kelp-check-color for a match, and -kelp-shadow-color, if it has
 // one, for a soft shadow under what is drawn (see the stylesheet). Its size
 // is its width and height.
 
@@ -75,7 +76,6 @@ const SHADOW_DROP = 1;
 // STAGGER_MS after the one inside it.
 const TRACE = {draw: 520, stagger: 70};
 const RETRACE = {draw: 380, stagger: 50};
-const DONE = {draw: 240, stagger: 35};
 const FADE_MS = 180;
 // The red fades over this, from the miss.
 const FAIL_FADE_MS = 900;
@@ -83,12 +83,27 @@ const FAIL_FADE_MS = 900;
 const SHAKE_MS = 420;
 const SHAKES = 3;
 const SHAKE_PX = 6;
-// The swell of a match.
-const SWELL = 1.08;
-const SWELL_MS = 160;
+// The match, in shares of DONE_MS: the ridges fade over the first RIDGES_OUT,
+// the disc grows from DISC_AT over DISC, the check is drawn from CHECK_AT
+// over CHECK.
+export const DONE_MS = 480;
+const RIDGES_OUT = 0.4;
+const DISC_AT = 0.05;
+const DISC = 0.5;
+const CHECK_AT = 0.35;
+const CHECK = 0.5;
+// The check mark, in the box of 1 by 1, and its width.
+const CHECK_POINTS = [[0.31, 0.52], [0.44, 0.65], [0.70, 0.38]];
+const CHECK_WIDTH = 0.085;
 
 function easeOut(t) {
     return 1 - (1 - t) ** 3;
+}
+
+// Past 1 and back, for the disc.
+function easeOutBack(t) {
+    const c = 1.6;
+    return 1 + (c + 1) * (t - 1) ** 3 + c * (t - 1) ** 2;
 }
 
 function clamp(t) {
@@ -137,6 +152,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
         // fade: ms over which it goes from its start, or 0}.
         this._layers = [];
         this._shakeStart = 0;
+        this._doneStart = 0;
         this._timeline = null;
         this.connect('destroy', () => this._stop());
     }
@@ -175,24 +191,17 @@ class KelpFingerprintIcon extends St.DrawingArea {
         this._run();
     }
 
-    /** A match: the unlock is on its way. */
+    /**
+     * A match: the unlock is on its way. Returns the ms it takes, 0 when
+     * there is nothing to see.
+     */
     succeed() {
-        if (!this.shown)
-            return;
-        this._draw('done', DONE);
-        if (!animated())
-            return;
-        this.set_pivot_point(0.5, 0.5);
-        this.ease({
-            scale_x: SWELL, scale_y: SWELL,
-            duration: SWELL_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onStopped: () => this.ease({
-                scale_x: 1, scale_y: 1,
-                duration: SWELL_MS * 1.5,
-                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
-            }),
-        });
+        if (!this.shown || this._doneStart)
+            return 0;
+        // Without animations it is drawn at its end.
+        this._doneStart = GLib.get_monotonic_time() - (animated() ? 0 : DONE_MS * 1000);
+        this._run();
+        return animated() ? DONE_MS : 0;
     }
 
     _draw(name, {draw, stagger}) {
@@ -209,7 +218,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
     _reset() {
         this._stop();
         this._layers = [];
-        this.set_scale(1, 1);
+        this._doneStart = 0;
         this._shakeTarget().translation_x = 0;
         this.queue_repaint();
     }
@@ -251,6 +260,9 @@ class KelpFingerprintIcon extends St.DrawingArea {
             }
         }
 
+        if (this._doneStart && (now - this._doneStart) / 1000 < DONE_MS)
+            moving = true;
+
         // A layer drawn whole covers the ones under it, which are dropped.
         let covering = -1;
         this._layers.forEach((layer, i) => {
@@ -290,6 +302,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
             ridge: node.get_foreground_color(),
             fail: color(node, '-kelp-fail-color', node.get_foreground_color()),
             done: color(node, '-kelp-done-color', node.get_foreground_color()),
+            check: color(node, '-kelp-check-color', node.get_foreground_color()),
         };
         const [hasShadow, shadow] = node.lookup_color('-kelp-shadow-color', false);
         const size = Math.min(w, h);
@@ -301,8 +314,17 @@ class KelpFingerprintIcon extends St.DrawingArea {
         cr.setLineCap(1);   // round
         cr.setLineJoin(1);  // round
 
-        const stroke = (c, alpha, f, grow = 0, drop = 0) => {
+        // The match: where it is, 0 to 1.
+        const done = this._doneStart ? clamp((now - this._doneStart) / 1000 / DONE_MS) : 0;
+        const ridgesAlpha = 1 - easeOut(clamp(done / RIDGES_OUT));
+        const rgba = (c, alpha) =>
             cr.setSourceRGBA(c.red / 255, c.green / 255, c.blue / 255, c.alpha / 255 * alpha);
+
+        const stroke = (c, alpha, f, grow = 0, drop = 0) => {
+            alpha *= ridgesAlpha;
+            if (alpha <= 0)
+                return;
+            rgba(c, alpha);
             cr.setLineWidth(width + 2 * grow / size);
             cr.save();
             cr.translate(0, drop / size);
@@ -324,6 +346,33 @@ class KelpFingerprintIcon extends St.DrawingArea {
         stroke(colors.ridge, GHOST, () => 1);
         for (const layer of this._layers)
             stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
+
+        if (done > 0) {
+            const disc = clamp((done - DISC_AT) / DISC);
+            const r = 0.5 * Math.max(0, easeOutBack(disc)) / 1.08;
+            if (r > 0) {
+                if (hasShadow) {
+                    rgba(shadow, 1);
+                    cr.arc(0.5, 0.5 + SHADOW_DROP / size, r + SHADOW_SPREAD / size, 0, 2 * Math.PI);
+                    cr.fill();
+                }
+                rgba(colors.done, Math.min(1, disc * 3));
+                cr.arc(0.5, 0.5, r, 0, 2 * Math.PI);
+                cr.fill();
+            }
+            const check = easeOut(clamp((done - CHECK_AT) / CHECK));
+            if (check > 0) {
+                const lengths = [0];
+                for (let i = 1; i < CHECK_POINTS.length; i++) {
+                    const [ax, ay] = CHECK_POINTS[i - 1], [bx, by] = CHECK_POINTS[i];
+                    lengths.push(lengths[i - 1] + Math.hypot(bx - ax, by - ay));
+                }
+                rgba(colors.check, 1);
+                cr.setLineWidth(Math.max(CHECK_WIDTH, MIN_WIDTH / size));
+                strokeRidge(cr, {points: CHECK_POINTS, lengths}, check);
+                cr.stroke();
+            }
+        }
         cr.$dispose();
     }
 });

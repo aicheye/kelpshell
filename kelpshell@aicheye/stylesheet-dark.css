@@ -2993,6 +2993,7 @@
   color: rgba(255, 255, 255, 0.8);
   -kelp-fail-color: #ff7b72;
   -kelp-done-color: -st-accent-color;
+  -kelp-check-color: #ffffff;
   margin: 12px 0;
 }
 
@@ -3280,7 +3281,8 @@
   margin-top: 24px;
   color: rgba(255, 255, 255, 0.92);
   -kelp-fail-color: #ff7b72;
-  -kelp-done-color: st-mix(-st-accent-color, #ffffff, 50%);
+  -kelp-done-color: -st-accent-color;
+  -kelp-check-color: #ffffff;
   -kelp-shadow-color: rgba(0, 0, 0, 0.12);
 }
 

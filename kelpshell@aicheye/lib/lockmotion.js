@@ -18,8 +18,14 @@
 // own ease, which ends the unlock in its onComplete, is replaced by one
 // that does the same. unlocking says so while the shell's
 // _continueDeactivate() runs, which is when the session mode changes back.
+//
+// Before all that, beforeUnlock() (from the extension) may show that the
+// unlock was accepted, and returns how long that takes: the unlock waits
+// for it. It is shown before the session's parts start, as the stop that
+// comes with them would leave most of its frames out.
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -46,6 +52,10 @@ export class LockMotion {
         this._shield = null;
         this._onSlide = null;
         this._held = null;   // {stop(), done()} while the lock screen waits to slide
+        this._confirmId = 0; // while the unlock waits for beforeUnlock's ms
+        this._confirmed = null;
+        // Set by the extension: () => ms.
+        this.beforeUnlock = null;
     }
 
     /** During an unlock that slides: fn runs when the slide starts. */
@@ -65,6 +75,7 @@ export class LockMotion {
             // Locked again before the slide: the unlock is not ended.
             this._held?.stop();
             this._held = null;
+            this._cancelConfirm();
             this.locking = animate && moving();
             try {
                 return proto.activate.call(shield, animate);
@@ -73,25 +84,55 @@ export class LockMotion {
             }
         };
         shield._continueDeactivate = animate => {
-            const group = shield._lockDialogGroup;
-            const from = group.translation_y;
-            const slide = !animate && moving() &&
-                shield._lockScreenState !== MessageTray.State.HIDDEN &&
-                from > -global.stage.height;
-            this.unlocking = slide;
-            this._onSlide = [];
-            try {
-                proto._continueDeactivate.call(shield, animate);
-            } finally {
-                this.unlocking = false;
+            let wait = 0;
+            if (!animate && moving() && !this._confirmId) {
+                try {
+                    wait = this.beforeUnlock?.() ?? 0;
+                } catch (e) {
+                    console.warn(`kelpshell: unlock: ${e.message}`);
+                }
             }
-            const fns = this._onSlide;
-            this._onSlide = null;
-            if (slide && group.get_transition('translation-y'))
-                this._hold(group, from, fns);
-            else
-                fns.forEach(fn => fn());
+            if (wait > 0) {
+                this._confirmed = () => this._continue(shield, animate);
+                this._confirmId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait, () => {
+                    this._confirmId = 0;
+                    const fn = this._confirmed;
+                    this._confirmed = null;
+                    fn?.();
+                    return GLib.SOURCE_REMOVE;
+                });
+                return;
+            }
+            this._continue(shield, animate);
         };
+    }
+
+    _cancelConfirm() {
+        if (this._confirmId)
+            GLib.source_remove(this._confirmId);
+        this._confirmId = 0;
+        this._confirmed = null;
+    }
+
+    _continue(shield, animate) {
+        const group = shield._lockDialogGroup;
+        const from = group.translation_y;
+        const slide = !animate && moving() &&
+            shield._lockScreenState !== MessageTray.State.HIDDEN &&
+            from > -global.stage.height;
+        this.unlocking = slide;
+        this._onSlide = [];
+        try {
+            Object.getPrototypeOf(shield)._continueDeactivate.call(shield, animate);
+        } finally {
+            this.unlocking = false;
+        }
+        const fns = this._onSlide;
+        this._onSlide = null;
+        if (slide && group.get_transition('translation-y'))
+            this._hold(group, from, fns);
+        else
+            fns.forEach(fn => fn());
     }
 
     _hold(group, from, fns) {
@@ -131,6 +172,9 @@ export class LockMotion {
         if (!this._shield)
             return;
         // An unlock that waits is ended now.
+        const confirmed = this._confirmed;
+        this._cancelConfirm();
+        confirmed?.();
         const held = this._held;
         this._held = null;
         held?.done();

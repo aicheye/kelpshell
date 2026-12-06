@@ -200,10 +200,6 @@ export class LockScreen {
         for (const blink of this._blinks)
             blink.destroy();
         this._blinks.clear();
-        // An unlock: a fingerprint by the entry shows the match while the
-        // lock screen waits to slide away.
-        if (!strip)
-            this._methodIcon?.succeed();
         // The pictures stay as they are drawn. Without strip they stay on
         // the lock screen, which slides away with them: taken off, the
         // shell's wallpaper under them showed, which has been seen black.
@@ -236,6 +232,14 @@ export class LockScreen {
         this._promptUndo.clear();
         this._scrim = this._wallBox = this._promptBox = null;
         this._time = this._date = this._list = this._methods = this._methodIcon = null;
+    }
+
+    /**
+     * An unlock is about to happen: the fingerprint shows the match.
+     * Returns the ms it takes, which the unlock waits (lib/lockmotion.js).
+     */
+    confirmUnlock() {
+        return this._methodIcon?.succeed() ?? 0;
     }
 
     /** After a change of the config. */
