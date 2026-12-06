@@ -1402,9 +1402,15 @@ class Minimap {
         });
         // The list and, over its top and bottom edge, a chevron while there
         // is more of it that way: a full list scrolls, which nothing showed.
-        const view = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
-        this._scroll.y_expand = true;
+        const view = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true});
         view.add_child(this._scroll);
+        // The chevrons sit in a layer without a layout, each at its own
+        // size and placed by constraints: an expanding child would make the
+        // card take all the height of the sidebar.
+        // It asks for no size, so the list alone decides the height.
+        const over = new St.Widget({min_width: 0, natural_width: 0, min_height: 0, natural_height: 0});
+        over.add_constraint(new Clutter.BindConstraint({source: view, coordinate: Clutter.BindCoordinate.ALL}));
+        view.add_child(over);
         this._more = [-1, 1].map(dir => {
             const more = new St.Button({
                 style_class: 'kelp-ws-more',
@@ -1412,10 +1418,6 @@ class Minimap {
                     icon_name: dir < 0 ? 'pan-up-symbolic' : 'pan-down-symbolic',
                     style_class: 'kelp-ws-more-icon',
                 }),
-                x_align: Clutter.ActorAlign.CENTER,
-                y_align: dir < 0 ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
-                x_expand: true,
-                y_expand: true,
                 // On the card's own padding at that edge, not over the icons.
                 translation_y: dir * MORE_OUT * scaleFactor(),
                 opacity: 0,
@@ -1427,7 +1429,13 @@ class Minimap {
                     duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                 });
             });
-            view.add_child(more);
+            more.add_constraint(new Clutter.AlignConstraint({
+                source: over, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5,
+            }));
+            more.add_constraint(new Clutter.AlignConstraint({
+                source: over, align_axis: Clutter.AlignAxis.Y_AXIS, factor: dir < 0 ? 0 : 1,
+            }));
+            over.add_child(more);
             return more;
         });
         const adj = this._scroll.vadjustment;
