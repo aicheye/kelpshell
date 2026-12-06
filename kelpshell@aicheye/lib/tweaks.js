@@ -811,6 +811,8 @@ export class Tweaks {
     _bannerByCard(on) {
         const tray = Main.messageTray;
         if (!on) {
+            this._stopBannerFollow?.();
+            this._stopBannerFollow = null;
             if (this._bannerPaintId)
                 global.stage.disconnect(this._bannerPaintId);
             this._bannerPaintId = 0;
@@ -888,15 +890,14 @@ export class Tweaks {
         const [, height] = banner.get_preferred_height(width);
         const gap = this._config.values.layout.gap * s;
         const bottom = monitor.y + monitor.height - gap;
-        const rect = apartRect({
-            x: anchor.x,
-            y: Math.max(monitor.y + gap, Math.min(anchor.y, bottom - height)),
-            width,
-            height,
-        }, windowRects(this.tiling, monitor.index), {
-            xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
-            yLo: monitor.y + gap, yHi: bottom,
-        });
+        // Level with the top of the card: only its x moves away from the
+        // edges of the windows.
+        const y = Math.max(monitor.y + gap, Math.min(anchor.y, bottom - height));
+        const rect = apartRect({x: anchor.x, y, width, height},
+            windowRects(this.tiling, monitor.index), {
+                xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
+                yLo: y, yHi: y + height,
+            });
         // The bin's corner is that of the tray, which has the work area.
         const [trayX, trayY] = tray.get_transformed_position();
         return {x: Math.round(rect.x - trayX - margin), y: Math.round(rect.y - trayY - margin)};
@@ -921,6 +922,9 @@ export class Tweaks {
         // moves to the place of its new size.
         const fresh = !this._bannerNear;
         this._bannerNear = true;
+        // It follows the card while it is shown.
+        this._stopBannerFollow?.();
+        this._stopBannerFollow = this.sidebar?.onBannerAnchorMoved(() => this._settleBanner(tray)) ?? null;
         comeOut(bin, place.x, {
             fresh,
             onComplete: () => {
@@ -928,18 +932,26 @@ export class Tweaks {
                 tray._showNotificationCompleted();
                 tray._updateState();
                 // The card may have been on its way to its place.
-                const now = this._bannerPlace(tray);
-                if (now && !now.pending && this._bannerNear &&
-                    (now.x !== bin.translation_x || now.y !== bin.translation_y)) {
-                    bin.ease({
-                        translation_x: now.x,
-                        translation_y: now.y,
-                        duration: BANNER_SETTLE_MS,
-                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                    });
-                }
+                this._settleBanner(tray);
             },
         });
+    }
+
+    /** The banner by the card moves to where the card is now. */
+    _settleBanner(tray) {
+        const bin = tray._bannerBin;
+        if (!bin || !this._bannerNear || tray._notificationState !== MessageTray.State.SHOWN)
+            return;
+        const now = this._bannerPlace(tray);
+        if (now && !now.pending &&
+            (now.x !== bin.translation_x || now.y !== bin.translation_y)) {
+            bin.ease({
+                translation_x: now.x,
+                translation_y: now.y,
+                duration: BANNER_SETTLE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        }
     }
 
     /** _hideNotification of the shell, with the banner going into the sidebar. */
@@ -950,6 +962,8 @@ export class Tweaks {
         tray._resetNotificationLeftTimeout();
         bin.remove_all_transitions();
         tray._notificationState = MessageTray.State.HIDING;
+        this._stopBannerFollow?.();
+        this._stopBannerFollow = null;
         goIn(bin, {
             animate,
             onStopped: () => {

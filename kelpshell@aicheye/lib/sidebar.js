@@ -7131,6 +7131,28 @@ export class Sidebar {
         return {x: this.rightEdge + 8 * scaleFactor(), y};
     }
 
+    /**
+     * Call fn when the notification card moves on the screen, as the cards
+     * over it change their heights. The card keeps its place in the bin
+     * that holds it, so where it is drawn is read after each frame. Returns
+     * what stops that.
+     */
+    onBannerAnchorMoved(fn) {
+        const card = this._notifications?.actor;
+        if (!card)
+            return () => {};
+        const top = () => (card._child ?? card).get_transformed_position()[1];
+        let last = top();
+        const id = global.stage.connect('after-paint', () => {
+            const y = top();
+            if (y === last)
+                return;
+            last = y;
+            fn();
+        });
+        return () => global.stage.disconnect(id);
+    }
+
     /** The cards with the icons of the windows, which the picker leaves clear. */
     get windowCards() {
         if (this._cards.length === 0)
