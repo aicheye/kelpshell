@@ -395,6 +395,7 @@ class Tile {
         this.places = new WeakMap();
         this.placed = false;
         this.arriving = false;  // sent from another monitor by a drop, see Tiling._leaveFor
+        this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
         this._request = null;
@@ -5799,8 +5800,14 @@ export class Tiling {
             // space past an end. The least scrolling that shows it would
             // put it at the right edge. Any other window that takes the
             // focus is shown with the least scrolling.
+            // A key or a click on its icon puts it in the middle too, see
+            // centreOn().
+            const centre = tile.centre;
+            tile.centre = false;
             if (focused && tile.fresh && !tile.column.pending && this._isNew(win)) {
                 tile.fresh = false;
+                strip.place(tile.column, 'middle');
+            } else if (focused && centre && !tile.column.pending) {
                 strip.place(tile.column, 'middle');
             } else {
                 strip.ensureVisible(tile.column);
@@ -6819,9 +6826,33 @@ export class Tiling {
         if (!tile)
             return;
         const strip = tile.strip;
+        this._centreNext(tile);
         strip.focus = tile;
         tile.column.active = tile;
         tile.win.activate(global.get_current_time());
+    }
+
+    /**
+     * A window that a key or a click on its icon brings to the focus is
+     * put in the middle of the view, as a swipe leaves it, or as near to
+     * that as the ends of the strip allow. Already in focus, it goes there
+     * now; otherwise when the focus comes, see _onFocus.
+     */
+    centreOn(win) {
+        const tile = this.tiles.get(win);
+        if (tile)
+            this._centreNext(tile);
+    }
+
+    _centreNext(tile) {
+        if (!tile.strip || tile.column?.pending)
+            return;
+        if (!tile.win.has_focus()) {
+            tile.centre = true;
+            return;
+        }
+        tile.strip.place(tile.column, 'middle');
+        tile.strip.layout(true);
     }
 
     /**
