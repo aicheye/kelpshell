@@ -1591,13 +1591,20 @@ class Minimap {
         // same icons under the same numbers, and stand for other
         // workspaces.
         const signature = JSON.stringify([
-            model.map(ids), active, focus?.get_id() ?? 0,
+            model.map(ids), active,
             others.map(o => [o.monitor, ids(o.wins)]),
             spaces.map(space => this._tiling.workspaceId(space)),
         ]);
-        if (signature === this._signature)
+        const focusId = focus?.get_id() ?? 0;
+        if (signature === this._signature) {
+            // Only the focus has moved: the icons are the same, and only
+            // their fill and the title lines change, in place.
+            if (focusId !== this._focusId)
+                this._refocus(focus, activeSpace);
             return;
+        }
         this._signature = signature;
+        this._focusId = focusId;
 
         // The title lines as they are now, before the rows are built again.
         const titleOf = row => row?._reveal
@@ -1764,6 +1771,62 @@ class Minimap {
         this._rebuildMonitors(others, focus, beforeOn);
         if (arrives)
             this._arrive(rows[active] ?? null);
+        this._morphed = false;
+        this._activeSpace = activeSpace;
+    }
+
+    /**
+     * The focus has moved to another window and the rows show the same
+     * icons: what _rebuild() would change, changed on the rows there are.
+     * Building every row and card again takes several milliseconds, more
+     * than a frame at 144 Hz, at the start of the move of the windows.
+     */
+    _refocus(focus, activeSpace) {
+        this._focusId = focus?.get_id() ?? 0;
+        const rows = this._rows.rows;
+        const ease = !this._plain && rows.length > 0 && this._rows.mapped &&
+            St.Settings.get().enable_animations;
+        this._plain = false;
+        this._stillIcons = false;
+        this._hidePreview();
+        const titleOf = row => row?._reveal
+            ? {space: row._space, share: row._reveal.share, text: row._caption.text} : null;
+        // The title line keeps the title it showed while it closes.
+        const settle = row => {
+            const before = titleOf(row);
+            row._named = row._slots.refocus(focus) !== null;
+            if (!row._reveal)
+                return;
+            // A new line has no transition: it starts where this one is.
+            row._reveal.remove_transition('share');
+            this._settleCaption(row, before);
+        };
+        for (const row of rows) {
+            if (row._slots?.refocus)
+                settle(row);
+        }
+        for (const card of this._monitorCards.values()) {
+            const row = card.row;
+            if (!row?._slots?.refocus)
+                continue;
+            settle(row);
+            if (row._named)
+                row.add_style_pseudo_class('checked');
+            else
+                row.remove_style_pseudo_class('checked');
+        }
+        const cellOf = id => {
+            let cell = null;
+            for (const row of rows)
+                cell ??= row._slots?.find(slot => slot.win.get_id() === id)?.cell ?? null;
+            return cell;
+        };
+        const focused = focus ? cellOf(focus.get_id()) : null;
+        const mark = this._marked.cellMark;
+        const left = mark.key ?? mark.last;
+        mark.moveTo(focused, focus?.get_id(), ease,
+            focused || left === null ? null : cellOf(left), false);
+        this._syncBetween();
         this._morphed = false;
         this._activeSpace = activeSpace;
     }
@@ -2028,10 +2091,11 @@ class Minimap {
      * Add the icons of wins to a row, and show in its title line (caption,
      * or null) the title of the focused window or of the icon under the
      * pointer. slots collects {win, cell} for the drop position. Returns
-     * the focused window if it is one of wins, else null.
+     * the focused window if it is one of wins, else null, and slots.refocus
+     * gives the icons and the title line another focused window in place.
      */
     _fillCells(cells, wins, focus, active, caption, slots) {
-        const named = wins.includes(focus) ? focus : null;
+        let named = wins.includes(focus) ? focus : null;
         let shown = named;
         const showTitle = (win, hovered) => {
             shown = win;
@@ -2047,17 +2111,33 @@ class Minimap {
             if (shown === win)
                 caption.text = win.title ?? '';
         }, caption);
+        const onHover = (cell, win) => showTitle(cell.hover ? win : named, cell.hover);
         for (const win of wins) {
             const cell = this._buildCell(win, win === focus, active);
             slots.push({win, cell});
             this._addCell(cells, cell);
             if (!caption)
                 continue;
-            cell.connect('notify::hover', () => showTitle(cell.hover ? win : named, cell.hover));
+            cell.connect('notify::hover', () => onHover(cell, win));
             followTitle(win);
         }
         if (caption)
             showTitle(named, false);
+        slots.refocus = to => {
+            named = wins.includes(to) ? to : null;
+            for (const {win, cell} of slots) {
+                if (win === to)
+                    cell.add_style_pseudo_class('checked');
+                else
+                    cell.remove_style_pseudo_class('checked');
+            }
+            // The icon under the pointer keeps its title, as a new icon
+            // under the pointer would show it.
+            const hovered = slots.find(slot => slot.cell.hover);
+            if (caption)
+                showTitle(hovered ? hovered.win : named, !!hovered);
+            return named;
+        };
         return named;
     }
 
@@ -3171,6 +3251,19 @@ class MediaCard {
             this);
         for (const p of this._source.players)
             p.connectObject('changed', () => this._onChanged(), this);
+        // The position is read every second only while the card is on the
+        // screen, and once when it comes back.
+        this.actor.connect('notify::mapped', () => {
+            if (!this._source)
+                return;
+            // Until the player answers, where the track has got to since
+            // the last reading.
+            const p = this._player;
+            const length = p ? this._trackLength(p) : 0;
+            if (this.actor.mapped && length > 0 && this._positions.get(p)?.length === length)
+                this._showPosition(this._knownPosition(p, length), length);
+            this._syncProgress();
+        });
         this._pick();
     }
 
@@ -3754,7 +3847,7 @@ class MediaCard {
             this._showPosition(position, length);
             this._wantBar(length > 0, true);
         }
-        const playing = p?.status === 'Playing';
+        const playing = p?.status === 'Playing' && this.actor.mapped;
         if (playing && !this._tickId) {
             this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
                 this._readPosition();
@@ -4285,6 +4378,9 @@ class SystemCard {
         this._disks = new Map();      // block device name -> is a whole physical disk
         this._ticks = 0;
         this._timerId = 0;
+        this._polling = false;
+        this._tickedAt = 0;
+        this.actor.connect('notify::mapped', () => this._syncTimer());
     }
 
     /**
@@ -4293,18 +4389,36 @@ class SystemCard {
      * readings, so the readings from before a pause are dropped.
      */
     setPolling(polling) {
-        if (polling === !!this._timerId)
+        if (polling === this._polling)
             return;
-        if (!polling) {
+        this._polling = polling;
+        if (polling) {
+            this._lastCpu = this._lastNet = this._lastIo = null;
+            this._ticks = 0;
+            this._io.set(0, formatRate(0));
+            this._net.set(0, formatRate(0));
+            this._tick();
+        }
+        this._syncTimer();
+    }
+
+    /**
+     * The timer runs while the card is on the screen. Hidden, behind a
+     * fullscreen window or crowded out, the card reads nothing; it reads
+     * at once when it is shown again. A rate after a pause is the average
+     * over the pause, as the rates use the time between readings.
+     */
+    _syncTimer() {
+        const run = this._polling && this.actor.mapped;
+        if (run === !!this._timerId)
+            return;
+        if (!run) {
             GLib.source_remove(this._timerId);
             this._timerId = 0;
             return;
         }
-        this._lastCpu = this._lastNet = this._lastIo = null;
-        this._ticks = 0;
-        this._io.set(0, formatRate(0));
-        this._net.set(0, formatRate(0));
-        this._tick();
+        if (GLib.get_monotonic_time() - this._tickedAt >= SYSTEM_POLL_S * 1e6)
+            this._tick();
         this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, SYSTEM_POLL_S, () => {
             this._tick();
             return GLib.SOURCE_CONTINUE;
@@ -4321,6 +4435,7 @@ class SystemCard {
     }
 
     _tick() {
+        this._tickedAt = GLib.get_monotonic_time();
         this._tickCpu();
         this._tickMemory();
         this._tickIo();
@@ -4445,6 +4560,7 @@ class SystemCard {
     }
 
     destroy() {
+        this._polling = false;
         if (this._timerId)
             GLib.source_remove(this._timerId);
         this._timerId = 0;
