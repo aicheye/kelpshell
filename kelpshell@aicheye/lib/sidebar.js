@@ -2980,7 +2980,7 @@ const MEDIA_SCROLL_QUIET_MS = 200;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
-const MEDIA_SWAP_MS = 240;
+const MEDIA_SWAP_MS = 260;
 const MEDIA_SWAP_DIP = 26;
 const MEDIA_SWAP_RISE = 8;
 // The share of the switch, to each side of its middle, over which what the
@@ -3407,8 +3407,10 @@ class MediaCard {
     _swapPose(t, direction, ghost) {
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const peek = MEDIA_STACK_PEEK * s;
-        const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
-        const arc = Math.sin(Math.PI * t);
+        // Eased out: the cards move at once and pass each other early,
+        // when e is 0.5, then settle.
+        const e = 1 - (1 - t) ** 3;
+        const arc = Math.sin(Math.PI * e);
         const lerp = (a, b) => a + (b - a) * e;
         // To the next the card that goes back dips under; to the one before
         // the card that comes forward dips out from under it.
@@ -3427,12 +3429,12 @@ class MediaCard {
         // what the one under it shows would be seen through it. It goes out
         // and in again around the moment the card in front changes,
         // MEDIA_SWAP_BLINK of the way to each side of it.
-        const shown = Math.round(255 * Math.min(1, Math.abs(t - 0.5) / MEDIA_SWAP_BLINK));
-        ghost.image.opacity = t < 0.5 ? shown : 0;
-        this._inner.opacity = t < 0.5 ? 0 : shown;
+        const shown = Math.round(255 * Math.min(1, Math.abs(e - 0.5) / MEDIA_SWAP_BLINK));
+        ghost.image.opacity = e < 0.5 ? shown : 0;
+        this._inner.opacity = e < 0.5 ? 0 : shown;
         // The one going back is in front until they meet.
         const column = card.get_parent();
-        if (t < 0.5)
+        if (e < 0.5)
             this._stackBox.set_child_above_sibling(ghost, column);
         else
             this._stackBox.set_child_below_sibling(ghost, column);
@@ -3468,14 +3470,28 @@ class MediaCard {
         this._syncHover();
     }
 
-    /** Hold the buttons of the stack without hover (true), or let them have it again. */
+    /**
+     * Hold the buttons of the stack without hover, press or key focus
+     * (true), or let them have those again. The fill of a hover fades out
+     * over the theme's transition, so it was still in the picture of the
+     * card and on the moving cards: while held, the change has no
+     * transition.
+     */
     _holdHover(hold) {
         for (const button of [this._stackEdge, this._head, this._prev, this._play, this._next]) {
             if (!button)
                 continue;
             button.track_hover = !hold;
-            if (hold)
-                button.hover = false;
+            if (!hold) {
+                button.style = null;
+                continue;
+            }
+            button.style = 'transition-duration: 0ms;';
+            if (button.pressed)
+                button.fake_release();
+            button.hover = false;
+            if (button.has_key_focus())
+                global.stage.set_key_focus(null);
         }
     }
 
