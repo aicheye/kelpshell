@@ -90,6 +90,7 @@
   background-color: $fill-selected;
 }
 .kelp-icon-button:insensitive {
+  background-color: transparent;
   color: $text-disabled;
 }
 

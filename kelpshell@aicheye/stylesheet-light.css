@@ -114,6 +114,7 @@
 }
 
 .kelp-icon-button:insensitive {
+  background-color: transparent;
   color: rgba(0, 0, 0, 0.3);
 }
 

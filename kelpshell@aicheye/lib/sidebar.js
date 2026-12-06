@@ -1105,6 +1105,27 @@ function iconButton(iconName, styleClass, onClick) {
     return button;
 }
 
+/**
+ * Turn a button on or off. A button turned off under the pointer, held or
+ * with the key focus keeps that state's fill; it is cleared here, so the
+ * button shows no fill while it is off nor when it is turned on again.
+ */
+function setEnabled(button, on) {
+    if (button.reactive === on)
+        return;
+    if (!on) {
+        if (button.pressed)
+            button.fake_release();
+        button.hover = false;
+        if (button.has_key_focus())
+            global.stage.set_key_focus(null);
+    }
+    button.reactive = on;
+    button.can_focus = on;
+    if (on)
+        button.sync_hover();
+}
+
 // ---------------------------------------------------------------- clock
 
 class ClockCard {
@@ -3041,9 +3062,13 @@ class MediaCard {
         inner.add_child(this._bar);
         inner.add_child(this._controls);
         this._inner = inner;
+        // Reactive, so a click anywhere on the card stays on it: a button
+        // that is turned off is not picked, and the card behind, which is
+        // as large as this one, would take the click and switch players.
         const surface = new St.Bin({
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(inner, true),
+            reactive: true,
         });
         const card = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
         card.set_pivot_point(0.5, 1);
@@ -3489,8 +3514,8 @@ class MediaCard {
         this._artist.visible = this._artist.text !== '';
         this._play.child.icon_name = p.status === 'Playing'
             ? 'media-playback-pause-symbolic' : 'media-playback-start-symbolic';
-        this._prev.reactive = p.canGoPrevious;
-        this._next.reactive = p.canGoNext;
+        setEnabled(this._prev, p.canGoPrevious);
+        setEnabled(this._next, p.canGoNext);
 
         const url = p.trackCoverUrl;
         if (url !== this._coverUrl) {
