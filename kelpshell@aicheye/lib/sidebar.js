@@ -2966,15 +2966,19 @@ class MediaDetails {
     }
 }
 
+// Draws an actor into a texture as it paints it, for a picture of it, see
+// MediaCard._snapshot().
+const SnapshotEffect = GObject.registerClass(
+class SnapshotEffect extends Clutter.OffscreenEffect {});
+
 // px of a smooth scroll over the media card that goes to the next player.
 const MEDIA_SCROLL = 30;
-// The switch between players, see MediaCard._choose(): ms the shown card
-// takes to go, ms the next takes to settle in front, and px up and scale
-// of the place above the stack that a card goes to or comes from.
-const MEDIA_AWAY_MS = 140;
-const MEDIA_COME_MS = 320;
-const MEDIA_SWITCH_LIFT = 14;
-const MEDIA_SWITCH_GROW = 1.03;
+// The switch between players, see MediaCard._choose(): ms it takes, px
+// the card that goes under the other dips down on the way, and px the
+// other rises over it.
+const MEDIA_SWAP_MS = 420;
+const MEDIA_SWAP_DIP = 18;
+const MEDIA_SWAP_RISE = 6;
 // ms the next card waits for its cover at most, see MediaCard._choose().
 const MEDIA_COVER_WAIT_MS = 400;
 // Covers kept on disk: those of the open players, and at least this many.
@@ -3083,6 +3087,7 @@ class MediaCard {
         // forward.
         const edge = new St.Button({style_class: 'kelp-card kelp-media-back', can_focus: true});
         edge.connect('clicked', () => this._step(1));
+        this._stackEdge = edge;
         const back = sidebar.backdrop.wrap(edge, 'kelp-media-back-shadow', {
             x_expand: true, y_expand: true, opacity: 0,
         }, true);
@@ -3261,52 +3266,177 @@ class MediaCard {
      * Show player p, chosen here: it stays until a player starts after the
      * choice. direction: 1 for the next player, -1 for the one before.
      *
-     * As a stack of cards, and the two ways are mirrors of each other. To
-     * the next, the shown card is flicked up and away and the next comes
-     * forward out of the stack; to the one before, the shown card sinks
-     * back into the stack and the one before comes down from above. The
-     * card behind stays where it is. The next card waits for its cover,
-     * MEDIA_COVER_WAIT_MS at most, so the cover of the last track is not
-     * seen on it.
+     * The card behind stands for the next player, so the two cards change
+     * places. To the next, the shown card dips down, goes under and back
+     * to the place of the card behind, while the next comes forward from
+     * there. To the one before, the same played backwards: the card coming
+     * forward dips down out of the stack and over, while the shown card
+     * goes back. The card that goes back is a copy of the shown card with
+     * a picture of what it showed (_swapGhost); the card itself shows the
+     * player that comes forward. What each shows fades out as it passes
+     * the other, so the two are bare cards at the moment the one in front
+     * changes, and the cover of the next is waited for, see _afterCover().
      */
     _choose(p, direction = 1) {
         if (p === this._player)
             return;
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
-        const card = this._card;
-        card.remove_all_transitions();
-        this._stopCoverWait();
-        const front = {scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255};
+        this._endSwap();
         if (!this.actor.mapped || !St.Settings.get().enable_animations) {
-            card.set(front);
             this._pick();
             return;
         }
-        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const above = {
-            scale_x: MEDIA_SWITCH_GROW, scale_y: MEDIA_SWITCH_GROW,
-            translation_y: -MEDIA_SWITCH_LIFT * s, opacity: 0,
-        };
-        // The place of the card behind: its scale, and its lower edge
-        // MEDIA_STACK_PEEK lower.
-        const behind = {
-            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE,
-            translation_y: MEDIA_STACK_PEEK * s, opacity: 0,
-        };
-        const [to, from] = direction > 0 ? [above, behind] : [behind, above];
-        card.ease({
-            ...to, duration: MEDIA_AWAY_MS, mode: Clutter.AnimationMode.EASE_IN_QUAD,
-            onStopped: finished => {
-                if (!finished)
-                    return;
-                this._pick();
-                card.set(from);
-                this._afterCover(() => card.ease({
-                    ...front, duration: MEDIA_COME_MS, mode: Clutter.AnimationMode.EASE_OUT_QUINT,
-                }));
-            },
+        this._snapshot(shot => {
+            this._pick();
+            if (!shot || !this.actor.mapped) {
+                this._syncHover();
+                return;
+            }
+            const ghost = this._swapGhost(shot);
+            // Until it starts: the shown card as it was, the card that comes
+            // in the place of the one behind.
+            this._swapPose(0, direction, ghost);
+            this._afterCover(() => this._runSwap(direction, ghost));
         });
+    }
+
+    /**
+     * fn(content): a picture of what the shown card shows, as a
+     * Clutter.Content, taken at the next frame; null when it was not drawn.
+     */
+    _snapshot(fn) {
+        const inner = this._inner;
+        const effect = new SnapshotEffect();
+        inner.add_effect(effect);
+        inner.queue_redraw();
+        const id = global.stage.connect('after-paint', () => {
+            global.stage.disconnect(id);
+            this._snapshotId = 0;
+            let content = null;
+            try {
+                const texture = effect.get_texture();
+                if (texture)
+                    content = Clutter.TextureContent.new_from_texture(texture, null);
+            } catch (e) {
+                console.warn(`kelpshell: media card picture: ${e.message}`);
+            }
+            inner.remove_effect(effect);
+            fn(content);
+        });
+        this._snapshotId = id;
+    }
+
+    /** A copy of the shown card, over the card behind, showing shot. */
+    _swapGhost(shot) {
+        const [ok, width, height] = shot.get_preferred_size();
+        const image = new Clutter.Actor({content: shot});
+        if (ok)
+            image.set_size(width, height);
+        const holder = new Clutter.Actor({x_expand: true, y_expand: true});
+        holder.add_child(image);
+        const surface = new St.Bin({
+            style_class: 'kelp-card kelp-card-cut',
+            child: holder,
+            x_expand: true,
+            y_expand: true,
+        });
+        const ghost = this._sidebar.backdrop.wrap(surface, '', {
+            x_expand: true,
+            y_align: Clutter.ActorAlign.START,
+            height: this._card.height,
+        }, true);
+        ghost.set_pivot_point(0.5, 1);
+        ghost.image = image;
+        this._stackBox.insert_child_above(ghost, this._back);
+        this._back.opacity = 0;
+        return ghost;
+    }
+
+    _runSwap(direction, ghost) {
+        const timeline = new Clutter.Timeline({
+            actor: this._card,
+            duration: MEDIA_SWAP_MS * St.Settings.get().slow_down_factor,
+        });
+        timeline.connect('new-frame', () => this._swapPose(timeline.get_progress(), direction, ghost));
+        timeline.connect('stopped', () => this._endSwap());
+        this._swap = {timeline, ghost};
+        timeline.start();
+    }
+
+    /**
+     * The two cards at progress t, 0 to 1: the shown card, as ghost, goes
+     * from the front to the place of the card behind, and the card comes
+     * from there to the front.
+     */
+    _swapPose(t, direction, ghost) {
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const peek = MEDIA_STACK_PEEK * s;
+        const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+        const arc = Math.sin(Math.PI * t);
+        const lerp = (a, b) => a + (b - a) * e;
+        // To the next the card that goes back dips under; to the one before
+        // the card that comes forward dips out from under it.
+        const [goDip, comeDip] = direction > 0
+            ? [MEDIA_SWAP_DIP, -MEDIA_SWAP_RISE] : [-MEDIA_SWAP_RISE, MEDIA_SWAP_DIP];
+        const goScale = lerp(1, MEDIA_STACK_SCALE);
+        ghost.set_scale(goScale, goScale);
+        ghost.translation_y = lerp(0, peek) + goDip * s * arc;
+        ghost.opacity = Math.round(lerp(255, MEDIA_STACK_OPACITY));
+        const card = this._card;
+        const comeScale = lerp(MEDIA_STACK_SCALE, 1);
+        card.set_scale(comeScale, comeScale);
+        card.translation_y = lerp(peek, 0) + comeDip * s * arc;
+        card.opacity = Math.round(lerp(MEDIA_STACK_OPACITY, 255));
+        // What each card shows: out as they meet, in after.
+        const fade = (a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
+        ghost.image.opacity = Math.round(255 * (1 - fade(0.1, 0.45)));
+        this._inner.opacity = Math.round(255 * fade(0.55, 0.9));
+        // The one going back is in front until they meet.
+        const column = card.get_parent();
+        if (t < 0.5)
+            this._stackBox.set_child_above_sibling(ghost, column);
+        else
+            this._stackBox.set_child_below_sibling(ghost, column);
+    }
+
+    /** End a switch at once: the card at the front, the card behind in its place. */
+    _endSwap() {
+        if (this._snapshotId) {
+            global.stage.disconnect(this._snapshotId);
+            this._snapshotId = 0;
+            for (const effect of this._inner.get_effects()) {
+                if (effect instanceof SnapshotEffect)
+                    this._inner.remove_effect(effect);
+            }
+        }
+        this._stopCoverWait();
+        const swap = this._swap;
+        this._swap = null;
+        swap?.timeline.stop();
+        swap?.ghost.destroy();
+        for (const ghost of this._stackBox.get_children().filter(c => c.image))
+            ghost.destroy();
+        const card = this._card;
+        card.set({scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255});
+        this._inner.opacity = 255;
+        this._back.opacity = this._stackShown ? MEDIA_STACK_OPACITY : 0;
+        this._syncHover();
+    }
+
+    /**
+     * The hover of the buttons of the stack, from what is under the pointer
+     * now. Clutter finds that again only when the pointer moves, so a card
+     * that moved or changed under a pointer that stayed kept the hover of
+     * the last player, or of the card behind.
+     */
+    _syncHover() {
+        const [x, y] = global.get_pointer();
+        const under = global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y);
+        for (const button of [this._stackEdge, this._head, this._prev, this._play, this._next]) {
+            if (button?.reactive)
+                button.hover = !!under && button.contains(under);
+        }
     }
 
     /** Run fn once the cover of the shown track is on the card, or after MEDIA_COVER_WAIT_MS. */
@@ -3663,7 +3793,7 @@ class MediaCard {
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;
         this._details.destroy();
-        this._stopCoverWait();
+        this._endSwap();
         this._coverCancel.cancel();
         for (const file of this._covers.values()) {
             try {
