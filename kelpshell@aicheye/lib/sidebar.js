@@ -2481,6 +2481,7 @@ class Minimap {
 
     _activate(win, cell) {
         this._toIcon(win, cell);
+        this._tiling.centreOn(win);
         Main.activateWindow(win);
     }
 
