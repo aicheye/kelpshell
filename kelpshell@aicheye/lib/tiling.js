@@ -374,9 +374,12 @@ class Tile {
         this.w = new Spring();
         this.h = new Spring();
         this._sized = false;     // w and h hold a size
-        // Stage x of the middle of the place, while the window is drawn
-        // around it at whatever width it has (setTarget). null otherwise.
+        // Stage x of the middle of the place, or of its right edge, while
+        // the window is drawn around it at whatever width it has
+        // (setTarget). null otherwise. _pinShare is where that is across the
+        // window: 0.5 for the middle, 1 for the right edge.
         this._middle = null;
+        this._pinShare = 0.5;
         this._middleX = null;    // the x last written for it
         // Where the tile was drawn when the sidebar began to change its
         // width, while it goes to its new place with the cards: {x, w,
@@ -901,24 +904,34 @@ class Tile {
      * and its width following when the client has taken the new size, 30
      * to 150 ms later, the window would move to the left first and then
      * grow to the right.
+     *
+     * A column at the right edge of the view keeps its right edge the same
+     * way: drawn from that edge at every width.
      */
     setTarget(rect, animate) {
         const old = this.target;
-        const middle = rect.x + rect.width / 2;
         const animated = this.placed && animate && this.wm.animator.enabled;
         let around = false;
+        let share = this._pinShare;
         if (animated && old && this._sized && !this.opening) {
-            // Still around this middle from the last change, or drawn
-            // around it now and given another width.
-            around = this._middle !== null
-                ? Math.abs(middle - this._middle) <= 1
-                : rect.width !== old.width &&
-                    Math.abs(middle - (old.x + old.width / 2)) <= 1 &&
-                    Math.abs(middle - (this.x.value + this.w.value / 2)) <= 1;
+            // Still around this point from the last change, or drawn around
+            // it now and given another width: the middle first, then the
+            // right edge.
+            const at = k => rect.x + rect.width * k;
+            const kept = k => rect.width !== old.width &&
+                Math.abs(at(k) - (old.x + old.width * k)) <= 1 &&
+                Math.abs(at(k) - (this.x.value + this.w.value * k)) <= 1;
+            if (this._middle !== null) {
+                around = Math.abs(at(share) - this._middle) <= 1;
+            } else {
+                share = [0.5, 1].find(kept) ?? 0.5;
+                around = kept(share);
+            }
         }
         if (!around || this._middle === null)
             this._middleX = null;
-        this._middle = around ? middle : null;
+        this._pinShare = share;
+        this._middle = around ? rect.x + rect.width * share : null;
         this.target = rect;
         if (!animated) {
             this.x.set(rect.x);
@@ -1221,7 +1234,8 @@ class Tile {
     }
 
     /**
-     * Put x where a window of width w is around the middle of its place.
+     * Put x where a window of width w is around the middle of its place,
+     * or has the right edge of its place (_pinShare).
      * That ends when the window has the width of its place, and when
      * something else has moved the tile since the last time (a swipe, a
      * drag, a workspace switch): it goes on from where that put it.
@@ -1237,7 +1251,7 @@ class Tile {
             this._middle = this._middleX = null;
             return;
         }
-        this.x.set(this._middle - w / 2);
+        this.x.set(this._middle - w * this._pinShare);
         this._middleX = this.x.value;
     }
 
