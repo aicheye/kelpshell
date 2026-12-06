@@ -312,7 +312,7 @@ export class Overview {
         this._grab = grab;
         this.isOpen = true;
         this._scrollY = 0;
-        this._press = this._drag = null;
+        this._press = this._drag = this._rowDrag = null;
         this._place(monitor);
         this._cover();
         this._stack();
@@ -412,6 +412,8 @@ export class Overview {
         clearTimeout(this._settleId);
         this._settleId = 0;
         this._endDrag(false);
+        // A held row goes back: the order stays as it was.
+        this._rowDrag = null;
         this._setHover(null);
         // The buttons go at once: they do not fly back with the window.
         this._controls.hide();
@@ -1331,7 +1333,7 @@ export class Overview {
 
     /** The places of everything after a change of the strips. */
     _sync(ms = MOVE_MS) {
-        if (!this.isOpen || this._drag)
+        if (!this.isOpen || this._drag || this._rowDrag)
             return;
         const model = this._model();
         const signature = this._signatureOf(model);
@@ -1390,11 +1392,17 @@ export class Overview {
             this._dragTo(x, y);
             return Clutter.EVENT_STOP;
         }
+        if (this._rowDrag) {
+            this._rowDragTo(y);
+            return Clutter.EVENT_STOP;
+        }
         const node = this._press.node;
         const threshold = DRAG_THRESHOLD * scaleFactor();
-        if (node?.kind === 'thumb' && !node.win.minimized && !this._closing &&
-            Math.hypot(x - this._press.x, y - this._press.y) >= threshold)
+        const moved = Math.hypot(x - this._press.x, y - this._press.y) >= threshold;
+        if (node?.kind === 'thumb' && !node.win.minimized && !this._closing && moved)
             this._startDrag(node, this._press.x, this._press.y, x, y);
+        else if (node?.kind === 'row' && !this._closing && moved && this._movableRow(node))
+            this._startRowDrag(node, this._press.y, y);
         return Clutter.EVENT_STOP;
     }
 
@@ -1405,6 +1413,10 @@ export class Overview {
         this._press = null;
         if (this._drag) {
             this._endDrag(true);
+            return Clutter.EVENT_STOP;
+        }
+        if (this._rowDrag) {
+            this._endRowDrag();
             return Clutter.EVENT_STOP;
         }
         if (!press)
@@ -1451,16 +1463,129 @@ export class Overview {
         return Clutter.EVENT_PROPAGATE;
     }
 
-    /** The places of the model as it is, or with a held window put in its drop place. */
+    /**
+     * The places of the model as it is, with a held window put in its drop
+     * place, or with a held workspace row in the place it would go to.
+     */
     _relayout(ms) {
-        const model = this._drag
+        let model = this._drag
             ? this._dragModel(this._drag.node.win, this._drag.target) : this._model();
+        if (this._rowDrag)
+            model = this._rowModel(model);
         const layout = this._layout(model);
         this._syncRows(layout);
         this._syncThumbs(layout);
         if (this._drag)
             this._holdSlot(layout);
+        if (this._rowDrag)
+            this._holdRow(layout);
         this._animate(ms);
+    }
+
+    // ---- dragging a workspace row ----
+
+    /** The rows of workspaces, in order, but the empty one at the end of dynamic workspaces. */
+    _movableCount() {
+        const wm = global.workspace_manager;
+        const n = wm.get_n_workspaces();
+        const last = wm.get_workspace_by_index(n - 1);
+        const spare = Meta.prefs_get_dynamic_workspaces() &&
+            !this._model().find(row => row.ws === last)?.columns.length;
+        return spare ? n - 1 : n;
+    }
+
+    _movableRow(node) {
+        return node.ws.monitor === undefined && node.ws.index() < this._movableCount();
+    }
+
+    /**
+     * A workspace row is dragged by its number or the room around its
+     * windows: it and its windows follow the pointer up and down, the
+     * other rows move to make room, and the numbers follow the order the
+     * rows are in. The drop puts the workspace there.
+     */
+    _startRowDrag(node, py, y) {
+        this._setHover(null);
+        this._rowDrag = {
+            node,
+            from: node.ws.index(),
+            to: node.ws.index(),
+            grab: py - node.now.y,
+            y,
+            count: this._movableCount(),
+        };
+        this._rowLayer.set_child_above_sibling(node.actor, null);
+        for (const thumb of this._thumbs.values()) {
+            if (thumb.ws === node.ws)
+                this._windowLayer.set_child_above_sibling(thumb.actor, null);
+        }
+        this._relayout(SHIFT_MS);
+    }
+
+    /** The model with the held workspace's row moved to its place. */
+    _rowModel(model) {
+        const drag = this._rowDrag;
+        const rows = [...model];
+        const [row] = rows.splice(drag.from, 1);
+        rows.splice(drag.to, 0, row);
+        return rows;
+    }
+
+    /** The held row and its windows: under the pointer, where it took the row. */
+    _holdRow(layout) {
+        const drag = this._rowDrag;
+        const slot = layout.rows.find(r => r.ws === drag.node.ws)?.rect;
+        if (!slot)
+            return;
+        const dy = () => this._rowDrag ? this._rowDrag.y - this._rowDrag.grab - slot.y : 0;
+        drag.node.to = () => ({...slot, y: slot.y + dy()});
+        drag.held = [drag.node];
+        for (const [win, thumb] of this._thumbs) {
+            if (layout.wsOf.get(win) !== drag.node.ws)
+                continue;
+            const r = layout.wins.get(win);
+            thumb.to = () => ({...r, y: r.y + dy()});
+            drag.held.push(thumb);
+        }
+    }
+
+    _rowDragTo(y) {
+        const drag = this._rowDrag;
+        drag.y = y;
+        // The place among the other rows that the middle of the held row
+        // has passed the middle of.
+        const {rowH} = this._metrics(this._primaryRows ?? 1);
+        const step = rowH + ROW_GAP * scaleFactor();
+        const top = this._inOverlay(global.display.get_primary_monitor()).y +
+            this._metrics(this._primaryRows ?? 1).top - this._scrollY;
+        const middle = y - drag.grab + rowH / 2;
+        const to = clamp(Math.floor((middle - top) / step), 0, drag.count - 1);
+        if (to !== drag.to) {
+            drag.to = to;
+            this._relayout(SHIFT_MS);
+            return;
+        }
+        if (!this._timeline) {
+            for (const node of drag.held ?? [])
+                this._apply(node, node.to());
+        }
+    }
+
+    _endRowDrag() {
+        const drag = this._rowDrag;
+        this._rowDrag = null;
+        // Where it is now, so that it eases to its place from there.
+        for (const node of drag.held ?? [])
+            node.to = {...node.now};
+        if (drag.to !== drag.from) {
+            const ws = global.workspace_manager.get_workspace_by_index(drag.from);
+            if (ws)
+                global.workspace_manager.reorder_workspace(ws, drag.to);
+        }
+        if (!this.isOpen)
+            return;
+        this._signature = null;
+        this._sync(MOVE_MS);
     }
 
     // ---- dragging a window ----

@@ -2148,9 +2148,14 @@ class Minimap {
                 return;
             for (const mark of [this._marked.rowMark, this._marked.cellMark])
                 mark.ease({opacity: 255, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-            // Not dropped, or dropped where it was: back in place.
-            if (!gone) {
+            // Not dropped, or dropped where it was: back in place. Dropped
+            // in another place, the rows are already where the rebuild puts
+            // them, with their new numbers.
+            const dropped = this._reordered;
+            this._reordered = false;
+            if (!gone && !dropped) {
                 row.opacity = 255;
+                this._renumber(this._movableRows(), -1, null);
                 for (const other of this._rows.rows) {
                     other.ease({
                         translation_y: 0, duration: ROW_MS,
@@ -2193,6 +2198,23 @@ class Minimap {
                 dy = shift;
             r.ease({translation_y: dy, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
         });
+        this._renumber(rows, from, to);
+    }
+
+    /**
+     * The numbers of the rows as they will be after the drop, while they
+     * move there, so none changes at the drop. to null: as they are.
+     */
+    _renumber(rows, from, to) {
+        const order = [...rows];
+        if (to !== null && from >= 0) {
+            const [moved] = order.splice(from, 1);
+            order.splice(to, 0, moved);
+        }
+        order.forEach((r, k) => {
+            if (r._number)
+                r._number.text = `${k + 1}`;
+        });
     }
 
     _moveDrop(row) {
@@ -2203,8 +2225,10 @@ class Minimap {
             return;
         const ws = global.workspace_manager.get_workspace_by_index(rows[from]._index);
         const index = rows[to]._index;
-        if (ws)
+        if (ws) {
+            this._reordered = true;
             global.workspace_manager.reorder_workspace(ws, index);
+        }
     }
 
     /**
