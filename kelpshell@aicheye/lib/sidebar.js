@@ -1678,7 +1678,12 @@ class Minimap {
         // they start in the order of the windows from the lowest up.
         const stack = global.display.sort_windows_by_stacking(flights.map(f => f.win));
         flights.sort((a, b) => stack.indexOf(a.win) - stack.indexOf(b.win));
-        for (const {cell, was, opacity} of flights)
+        // Not after a workspace row was dropped in another place: the rows
+        // were drawn there already, and the icons were drawn where the
+        // rows had been laid out.
+        const still = this._stillIcons;
+        this._stillIcons = false;
+        for (const {cell, was, opacity} of still ? [] : flights)
             this._marked.fly(cell, was.box, [was.opacity, opacity]);
         const focused = focus ? cellOf(focus.get_id()) : null;
         // By its workspace: the row of a workspace that has another
@@ -2127,7 +2132,7 @@ class Minimap {
         row._index = index;
         Object.assign(row._delegate, {
             workspaceRow: row,
-            getDragActor: () => new Clutter.Clone({source: row, width: row.width, height: row.height}),
+            getDragActor: () => this._rowPicture(row),
             getDragActorSource: () => row,
         });
         let gone = false;
@@ -2138,22 +2143,41 @@ class Minimap {
             this._moveTo = this._movableRows().indexOf(row);
             this._hidePreview();
             row.opacity = 0;
-            for (const mark of [this._marked.rowMark, this._marked.cellMark])
-                mark.ease({opacity: 0, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            // At once: they would fade where the row was while it moves.
+            for (const mark of [this._marked.rowMark, this._marked.cellMark]) {
+                mark.remove_transition('opacity');
+                mark.opacity = 0;
+            }
         });
         draggable.connect('drag-end', () => {
             this._dragging = false;
             this._moveTo = null;
             if (this._destroyed)
                 return;
-            for (const mark of [this._marked.rowMark, this._marked.cellMark])
-                mark.ease({opacity: 255, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
             // Not dropped, or dropped where it was: back in place. Dropped
             // in another place, the rows are already where the rebuild puts
-            // them, with their new numbers.
+            // them, with their new numbers: it builds them there at once,
+            // with no icons flying from where they were and no heights
+            // easing from the old order.
             const dropped = this._reordered;
             this._reordered = false;
-            if (!gone && !dropped) {
+            const fadeIn = () => {
+                for (const mark of [this._marked.rowMark, this._marked.cellMark]) {
+                    mark.ease({
+                        opacity: mark.key !== null ? 255 : 0,
+                        duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                    });
+                }
+            };
+            if (dropped) {
+                this._pending = false;
+                this._stillIcons = true;
+                this.rebuildNow();
+                fadeIn();
+                return;
+            }
+            fadeIn();
+            if (!gone) {
                 row.opacity = 255;
                 this._renumber(this._movableRows(), -1, null);
                 for (const other of this._rows.rows) {
@@ -2168,6 +2192,34 @@ class Minimap {
                 this.queueRebuild();
             }
         });
+    }
+
+    /**
+     * What follows the pointer while a row is dragged: its number and the
+     * icons of its windows on a small tile. Not a copy of the row, which
+     * changes under it while the other rows move.
+     */
+    _rowPicture(row) {
+        const box = new St.BoxLayout({
+            style_class: 'kelp-ws-drag',
+            orientation: this._collapsed ? VERTICAL : Clutter.Orientation.HORIZONTAL,
+        });
+        if (row._number) {
+            row._dragNumber = new St.Label({
+                text: row._number.text,
+                style_class: 'kelp-ws-number',
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            box.add_child(row._dragNumber);
+            box.connect('destroy', () => (row._dragNumber = null));
+        }
+        for (const {win} of row._slots ?? []) {
+            const app = this._tracker.get_window_app(win);
+            box.add_child(app
+                ? app.create_icon_texture(DRAG_ICON / 2)
+                : new St.Icon({icon_name: 'application-x-executable', icon_size: DRAG_ICON / 2}));
+        }
+        return box;
     }
 
     /** The rows that can move, in order. */
@@ -2214,6 +2266,8 @@ class Minimap {
         order.forEach((r, k) => {
             if (r._number)
                 r._number.text = `${k + 1}`;
+            if (r._dragNumber)
+                r._dragNumber.text = `${k + 1}`;
         });
     }
 
