@@ -891,12 +891,14 @@ export class Tweaks {
         const gap = this._config.values.layout.gap * s;
         const bottom = monitor.y + monitor.height - gap;
         // Level with the top of the card: only its x moves away from the
-        // edges of the windows.
+        // edges of the windows, 12 px as the other cards beside the
+        // sidebar (besidePlace in lib/apart.js). The default 24 px put it
+        // over 30 px from the sidebar, past the edge of the first window.
         const y = Math.max(monitor.y + gap, Math.min(anchor.y, bottom - height));
         const rect = apartRect({x: anchor.x, y, width, height},
             windowRects(this.tiling, monitor.index), {
                 xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
-                yLo: y, yHi: y + height,
+                yLo: y, yHi: y + height, apart: 12,
             });
         // The bin's corner is that of the tray, which has the work area.
         const [trayX, trayY] = tray.get_transformed_position();
