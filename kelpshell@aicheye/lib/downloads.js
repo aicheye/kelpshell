@@ -495,6 +495,17 @@ class KelpPile extends St.Widget {
         return Math.ceil((this._rise(count) + this._layout.icon / 2) * s - own / 2);
     }
 
+    /** Files that show in the spread pile. */
+    spreadFiles() {
+        return this._files();
+    }
+
+    /** Files that show in the pile at rest. */
+    get lying() {
+        const total = this._folder ? this._buttons.length - 1 : this._buttons.length;
+        return Math.min(total, this._layout.lying);
+    }
+
     /** Files of the spread pile, without the folder. */
     _files(count = this._count) {
         const files = this._folder ? this._buttons.length - 1 : this._buttons.length;
@@ -976,13 +987,20 @@ class Fan {
 
     /**
      * The face in the pile (Card.pileFaces()) of the i-th item of the fan,
-     * whose last is the folder. Files the pile has no face for lie under
-     * its last file, and come out from under it. With no faces, the middle
-     * of the pile.
+     * whose last is the folder. Files the pile shows no face for come out
+     * of its last file seen and go back into it, see-through there, so
+     * that they fade in on the way out and out on the way back. With no
+     * faces, the middle of the pile.
      */
     _faceOf(faces, i, last) {
         const files = faces?.files ?? [];
-        const face = i === last ? faces?.folder ?? files[0] : files[Math.min(i, files.length - 1)];
+        let face;
+        if (i === last)
+            face = faces?.folder ?? files[0];
+        else if (i < files.length)
+            face = files[i];
+        else if (files.length > 0)
+            face = {...files[files.length - 1], opacity: 0};
         return face ?? {...this._origin, size: FAN_ICON * scaleFactor() * FAN_FROM, angle: 0, opacity: 0};
     }
 
@@ -1426,14 +1444,18 @@ export class DownloadsCard {
     }
 
     /**
-     * Where the files of the pile are drawn, or with rest where they come
-     * to rest, see Pile.face(): {files, newest first, folder or null}.
+     * Where the files of the pile that show are drawn, or with rest where
+     * they come to rest, see Pile.face(): {files, newest first, folder or
+     * null}. The files under the last of them, covered by it, are left
+     * out: the fan's files past these come out from the last one seen.
      */
     pileFaces(rest = false) {
         const pile = this._pile;
         const folder = pile.folder;
+        const files = pile.buttons.filter(b => b !== folder);
+        const shown = pile.spread ? pile.spreadFiles() : Math.min(files.length, pile.lying);
         return {
-            files: pile.buttons.filter(b => b !== folder).map(b => pile.face(b, rest)),
+            files: files.slice(0, Math.max(1, shown)).map(b => pile.face(b, rest)),
             folder: folder ? pile.face(folder, rest) : null,
         };
     }
