@@ -1342,7 +1342,10 @@ export class DownloadsCard {
         });
         button.connect('clicked', (_b, which) => {
             this._tip.hide();
-            if (which === 1)
+            // With no room to spread, the pile is a way into the fan.
+            if (which === 1 && this._noRoom && !this._pile.spread)
+                this._fan.toggle();
+            else if (which === 1)
                 this.open(item.file);
             else
                 this.reveal(item.file);
@@ -1424,7 +1427,7 @@ export class DownloadsCard {
         // The files of a pile that fades out stay where they are.
         if (this._pile.leaving)
             return;
-        const spread = !this._fan?.isOpen && this._pile.hover && !this._dragging;
+        const spread = !this._fan?.isOpen && this._pile.hover && !this._dragging && !this._noRoom;
         this._pile.setSpread(spread);
         if (!spread) {
             this._pile.setHovered(null);
@@ -1585,15 +1588,23 @@ export class DownloadsCard {
 
     /**
      * The most files the spread pile has room for, from PILE down to
-     * PILE_FEWEST, with room px over the pile, which it then spreads.
-     * Returns whether PILE_FEWEST fit.
+     * fewest, with room px over the pile, which it then spreads. Returns
+     * whether fewest fit. With fewest 1 and not even one file and the
+     * folder in the room, the pile does not spread at all: a click on it
+     * opens the fan, which has the room up to the top of the monitor.
      */
-    fitSpread(room) {
+    fitSpread(room, fewest = PILE_FEWEST) {
         let count = PILE;
-        while (count > PILE_FEWEST && this.spreadRoom(count) > room)
+        while (count > fewest && this.spreadRoom(count) > room)
             count--;
         this._pile.setCount(count);
-        return this.spreadRoom(count) <= room;
+        const fits = this.spreadRoom(count) <= room;
+        const noRoom = fewest <= 1 && !fits;
+        if (noRoom !== this._noRoom) {
+            this._noRoom = noRoom;
+            this._syncSpread();
+        }
+        return fits;
     }
 
     /** Open a file, or the folder, with the program for its type. */

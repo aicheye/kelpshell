@@ -7110,9 +7110,14 @@ export class Sidebar {
             // As many files as fit with the system card; with fewer than
             // the fewest, the card makes way, and the files spread into
             // the room it leaves.
-            crowded = c.system && !this._downloads.fitSpread(room - gap);
+            // With no system card to hide, fewer files spread, down to one,
+            // and none when even that does not fit.
+            const fits = this._downloads.fitSpread(room - gap);
+            crowded = c.system && !fits;
             if (crowded)
                 this._downloads.fitSpread(room - gap + (this._systemHeight ?? 0) + gap);
+            else if (!fits)
+                this._downloads.fitSpread(room - gap, 1);
         }
         this._crowded = crowded;
         const show = c.system && !crowded;
