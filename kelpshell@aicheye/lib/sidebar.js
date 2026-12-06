@@ -38,6 +38,7 @@ import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
 import {comeOut, goIn, isLeaving} from './motion.js';
+import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
 import {Spring} from './spring.js';
@@ -2861,7 +2862,7 @@ function clockTime(us) {
 class MediaDetails {
     constructor(sidebar) {
         this._sidebar = sidebar;
-        this._cover = new St.Bin({style_class: 'kelp-media-details-cover'});
+        this._cover = new St.Bin({style_class: 'kelp-media-details-cover', clip_to_allocation: true});
         this._title = label('', 'kelp-media-details-title');
         this._artist = label('', 'kelp-media-details-artist');
         this._album = label('', 'kelp-media-details-album');
@@ -2994,7 +2995,9 @@ class MediaCard {
         this._sidebar = sidebar;
         this._player = null;
 
-        this._cover = new St.Bin({style_class: 'kelp-media-cover'});
+        // Cut at its box: St draws a background of size cover past the box
+        // for a picture that is not square, as a video's is.
+        this._cover = new St.Bin({style_class: 'kelp-media-cover', clip_to_allocation: true});
         this._title = label('', 'kelp-media-title');
         this._artist = label('', 'kelp-media-artist');
         this._text = new St.BoxLayout({
@@ -3114,6 +3117,7 @@ class MediaCard {
         this._chosen = null;
         this._chosenAt = 0;
         this._wheel = 0;
+        this._queued = 0;      // a step that waits for the switch on its way, see _step()
         // Covers saved to disk by address, the newest last, and the fetches
         // on their way, see _fetchCover().
         this._covers = new Map();
@@ -3366,7 +3370,13 @@ class MediaCard {
             duration: MEDIA_SWAP_MS * St.Settings.get().slow_down_factor,
         });
         timeline.connect('new-frame', () => this._swapPose(timeline.get_progress(), direction, ghost));
-        timeline.connect('stopped', () => this._endSwap());
+        timeline.connect('stopped', (_t, finished) => {
+            this._endSwap();
+            const queued = this._queued;
+            this._queued = 0;
+            if (finished && queued)
+                this._step(queued);
+        });
         this._swap = {timeline, ghost};
         timeline.start();
     }
@@ -3405,6 +3415,11 @@ class MediaCard {
             this._stackBox.set_child_above_sibling(ghost, column);
         else
             this._stackBox.set_child_below_sibling(ghost, column);
+    }
+
+    /** Whether a switch is on its way: its picture, its cover or its motion. */
+    _switching() {
+        return !!(this._snapshotId || this._coverWaitId || this._swap);
     }
 
     /** End a switch at once: the card at the front, the card behind in its place. */
@@ -3494,6 +3509,13 @@ class MediaCard {
         const all = this._source.players;
         if (all.length < 2)
             return;
+        // During a switch the next step waits for it to end, and plays
+        // then: a switch cut short to start the next was not seen. Steps
+        // beyond one are dropped.
+        if (this._switching()) {
+            this._queued = direction;
+            return;
+        }
         const i = all.indexOf(this._player);
         this._choose(all[(i + direction + all.length) % all.length], direction);
     }
@@ -6927,14 +6949,11 @@ class AirPodsPopup {
 
     /**
      * Whether the sidebar is where it stays. At a login it is drawn under
-     * the cover of the shell's start and then slides in, see
+     * the cover of the opening session and then slides in, see
      * lib/tweaks.js; the card beside it comes after it.
      */
     _sidebarIn() {
-        const actor = this._sidebar.actor;
-        return !Main.layoutManager._startingUp && actor.mapped &&
-            actor.translation_x === 0 && actor.opacity === 255 &&
-            !actor.get_transition('translation-x');
+        return !Main.layoutManager._startingUp && sidebarSettled(this._sidebar);
     }
 
     _show(pods, battery) {

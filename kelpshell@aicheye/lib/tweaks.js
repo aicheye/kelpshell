@@ -20,7 +20,7 @@ import {apartRect, windowRects} from './apart.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
-import {PEEL_MS, SIDEBAR_AT, sidebarIn, whenQuiet, windowsOut} from './peel.js';
+import {PEEL_MS, SIDEBAR_AT, setOpening, sidebarIn, whenQuiet, windowsOut} from './peel.js';
 import {holdTransitions} from './settle.js';
 
 // The wallpaper, blurred and a little darker, is what a session starts from
@@ -358,6 +358,7 @@ export class Tweaks {
         // stays until the fade is over.
         const backdrop = wallpaperCover(LOGIN_BRIGHTNESS);
         this._startupBackdrop = backdrop;
+        setOpening(true);
         // The sidebar is made later in the same enable(), before the first
         // frame. While the blurred wallpaper covers the desktop it is drawn
         // in its place under it, so the work of its first frame is done
@@ -367,6 +368,7 @@ export class Tweaks {
         let made = false;
         let fading = false;
         const slideIn = () => {
+            setOpening(false);
             if (this._startupBackdrop)
                 this._stopSidebarIn = sidebarIn(this.sidebar, SIDEBAR_AT);
         };
@@ -672,6 +674,7 @@ export class Tweaks {
         Main.layoutManager.uiGroup.opacity = 255;
         this._startupBackdrop?.destroy();
         this._startupBackdrop = null;
+        setOpening(false);
         if (this._sidebarLater)
             global.compositor.get_laters().remove(this._sidebarLater);
         this._sidebarLater = 0;
