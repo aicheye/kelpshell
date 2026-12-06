@@ -318,8 +318,11 @@ const CONNECT_TRIES = 3;
 const KEYS_DELAY_MS = 2000;
 
 // Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
-// Shorter here than there: the switch is to feel instant.
-const HANDOFF_KEEP_MS = 150;
+// What plays here is paused only once another device has kept the AirPods
+// this long. A phone takes them for a short sound of its own, a
+// notification or its Spotify showing what plays here, and gives them
+// back about 2 s later: with 150 ms that paused the music here each time.
+const HANDOFF_KEEP_MS = 3000;
 // How long after the sound to the AirPods stopped they are taken for
 // another device's, unless they say they play from here.
 const HANDOFF_LOST_MS = 1500;
