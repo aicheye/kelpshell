@@ -7367,14 +7367,15 @@ export class Tiling {
             this._flyOut(win, Math.sign(index - fromIndex));
         if (fromIndex !== index)
             win.change_workspace_by_index(index, false);
-        this._placeBetween(win, prev, next, crossed);
+        this._placeBetween(win, prev, next, crossed, joins);
         if (joins)
             this._flyIn(win, Math.sign(fromIndex - index));
     }
 
     /**
      * The window leaves the monitor it is on towards a side, a whole
-     * monitor away: the way back of _flyIn, with the same time and curve.
+     * monitor away: _flyIn played backwards, with the same time and the
+     * reversed curve.
      * A copy of it at the place it is drawn moves, cut at the edges of
      * the monitor; the window itself is moved or hidden by the caller
      * right after. side and horizontal as for _flyIn.
@@ -7394,7 +7395,9 @@ export class Tiling {
             x: at.x + (vertical ? 0 : side * monitor.width),
             y: at.y + (vertical ? side * monitor.height : 0),
             duration: FLY_IN_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            // The time-reverse of _flyIn's EASE_OUT_CUBIC, so a window sent
+            // to a workspace and back draws one motion and its reverse.
+            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
             onStopped: () => cut.destroy(),
         });
     }
@@ -7537,7 +7540,7 @@ export class Tiling {
      * monitor its place in the strip there. crossed: it came from another
      * monitor, and starts at its new place. On the same monitor it glides.
      */
-    _placeBetween(win, prev, next, crossed) {
+    _placeBetween(win, prev, next, crossed, arrives = false) {
         const tile = this.tiles.get(win);
         if (!tile)
             return;
@@ -7555,7 +7558,11 @@ export class Tiling {
         };
         const before = inStrip(prev);
         const after = inStrip(next);
-        const was = strip.columns.indexOf(tile.column);
+        // The animation follows from the order the drop makes, not from
+        // which of the windows was dragged: dragging one window past
+        // another and dragging the other back past it draw the same.
+        const lead = strip.focus;
+        const was = lead?.column ? strip.columns.indexOf(lead.column) : -1;
         const focused = strip.focus === tile;
         if (before || after) {
             const proportion = tile.column.proportion;
@@ -7569,25 +7576,23 @@ export class Tiling {
 
             if (focused)
                 strip.focus = tile;
-            // The moved window goes over the others on its way, as the
-            // focused one does with the keys.
-            if (!crossed)
-                win.raise();
-        } else if (!crossed) {
+        } else if (!crossed && !arrives) {
             return;
         }
-        tile.placed = !crossed;
+        // From another monitor or another workspace it starts at its place,
+        // and _arriveAcross or _flyIn moves a copy of it there.
+        tile.placed = !crossed && !arrives;
         this._relayout(strip, strip.focus);
         if (crossed) {
             this._arriveAcross(tile);
             return;
         }
-        // A focused fullscreen or full-width window stays where it is
-        // drawn, as with the keys (moveColumn): it is nudged the way it
-        // moved on the strip.
-        const now = strip.columns.indexOf(tile.column);
-        if (focused && strip === home && was >= 0 && now !== was)
-            this._nudgeFull(tile, Math.sign(now - was));
+        // The focused window stays on top, and a fullscreen or full-width
+        // one stays where it is drawn: it is nudged the way its column
+        // moved on the strip, as with the keys (moveColumn).
+        const now = lead?.column ? strip.columns.indexOf(lead.column) : -1;
+        if (lead && strip === home && was >= 0 && now >= 0 && now !== was)
+            this._nudgeFull(lead, Math.sign(now - was));
     }
 
     /**
