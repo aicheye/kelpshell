@@ -5543,7 +5543,8 @@ class WindowMenu extends SideMenu {
         if (win.can_close())
             add('window-close-symbolic', 'Close', () => win.delete(global.get_current_time()));
         this._list.add_child(menuSeparator());
-        add('process-stop-symbolic', 'Force Quit', () => win.kill(), 'kelp-win-menu-kill');
+        // Not an X: Close has that. A door with an arrow out, as a quit.
+        add('application-exit-symbolic', 'Force Quit', () => win.kill(), 'kelp-win-menu-kill');
     }
 
     _onKey(event) {

@@ -1376,7 +1376,15 @@ export class Overview {
         return [x - this._origin.x, y - this._origin.y];
     }
 
+    /** The event is on the close and minimize buttons, which take it themselves. */
+    _onControls(event) {
+        const target = global.stage.get_event_actor(event);
+        return !!target && !!this._controls?.contains(target);
+    }
+
     _onPress(event) {
+        if (this._onControls(event))
+            return Clutter.EVENT_PROPAGATE;
         if (!this.isOpen || event.get_button() !== Clutter.BUTTON_PRIMARY)
             return Clutter.EVENT_STOP;
         const [x, y] = this._local(event);
@@ -1407,6 +1415,12 @@ export class Overview {
     }
 
     _onRelease(event) {
+        // A click on a button there is the button's: it does not also close
+        // the overview, which then left the button nothing to act on.
+        if (this._onControls(event) && !this._drag && !this._rowDrag) {
+            this._press = null;
+            return Clutter.EVENT_PROPAGATE;
+        }
         if (!this.isOpen || event.get_button() !== Clutter.BUTTON_PRIMARY)
             return Clutter.EVENT_STOP;
         const press = this._press;
