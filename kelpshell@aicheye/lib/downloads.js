@@ -603,6 +603,23 @@ class KelpPile extends St.Widget {
     }
 
     /**
+     * Where the file `button` is drawn on the stage, or with rest, where
+     * it comes to rest: {x, y} of its middle, size, angle and opacity.
+     */
+    face(button, rest = false) {
+        const [px, py] = this.get_transformed_position();
+        const box = this.get_allocation_box();
+        const t = rest ? this._target(button, this._buttons.indexOf(button)) : button;
+        return {
+            x: px + box.get_width() / 2 + t.translation_x,
+            y: py + box.get_height() / 2 + t.translation_y,
+            size: this._layout.icon * scaleFactor() * t.scale_x,
+            angle: t.rotation_angle_z,
+            opacity: t.opacity,
+        };
+    }
+
+    /**
      * Where a file is on the stage once it has come to rest:
      * {x, y, width, height}. Its own box is on the way there while the
      * pile spreads and while the file grows.
@@ -782,6 +799,9 @@ class Fan {
         // The middle of the pile, taken before the grab, which closes the
         // spread pile.
         this._origin = this._card.origin();
+        // Where the files of the pile are drawn now: the files of the fan
+        // start there, so the pile's own files go into the column.
+        this._faces = this._card.pileFaces();
         this.isOpen = true;
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab) {
@@ -813,8 +833,10 @@ class Fan {
         this._card.released();
         const items = this._items;
         const hidden = () => {
-            if (serial === this._serial)
-                this._overlay.hide();
+            if (serial !== this._serial)
+                return;
+            this._overlay.hide();
+            this._card.setPileShown(true);
         };
         if (!animate || !St.Settings.get().enable_animations || items.length === 0) {
             for (const item of items)
@@ -822,6 +844,9 @@ class Fan {
             hidden();
             return;
         }
+        // Each file goes back to its place in the pile, as it lies there,
+        // and the pile is drawn again once the newest is in it.
+        const faces = this._card.pileFaces(true);
         const last = items.length - 1;
         items.forEach((item, i) => {
             const {actor, icon, name} = item;
@@ -829,20 +854,28 @@ class Fan {
             actor.remove_all_transitions();
             icon.remove_all_transitions();
             goIn(name);
+            const face = this._faceOf(faces, i, last);
             const delay = (last - i) * FAN_IN_STAGGER;
             const mode = Clutter.AnimationMode.EASE_IN_OUT_CUBIC;
             actor.ease({
-                translation_x: item.fromX, translation_y: item.fromY,
+                translation_x: Math.round(face.x - item.midX),
+                translation_y: Math.round(face.y - item.midY),
                 delay, duration: FAN_IN_MS, mode,
                 // The newest goes in last.
                 onComplete: i === 0 ? hidden : undefined,
             });
-            actor.ease({
-                opacity: 0,
-                delay: delay + FAN_IN_MS / 2, duration: FAN_IN_MS / 2,
-                mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            const scale = face.size / item.size;
+            icon.ease({
+                scale_x: scale, scale_y: scale, rotation_angle_z: face.angle,
+                delay, duration: FAN_IN_MS, mode,
             });
-            icon.ease({scale_x: FAN_FROM, scale_y: FAN_FROM, delay, duration: FAN_IN_MS, mode});
+            if (face.opacity < 255) {
+                actor.ease({
+                    opacity: face.opacity,
+                    delay: delay + FAN_IN_MS / 2, duration: FAN_IN_MS / 2,
+                    mode: Clutter.AnimationMode.EASE_IN_QUAD,
+                });
+            }
         });
         // The chosen name goes in drawn as the others.
         this._select(-1);
@@ -902,17 +935,22 @@ class Fan {
             const left = x + bend(i * step);
             const top = y + height - size - i * step;
             actor.set_position(Math.round(left - monitor.x), Math.round(top - monitor.y));
-            // From the middle of the pile to the middle of the file.
-            item.fromX = Math.round(origin.x - (left + size / 2));
-            item.fromY = Math.round(origin.y - (top + size / 2));
+            // The middle of the file's icon in the column, on the stage.
+            item.midX = left + size / 2;
+            item.midY = top + size / 2;
+            item.size = size;
             if (!animate) {
                 actor.reactive = true;
                 return;
             }
+            // It starts where its file of the pile is drawn, at its size
+            // and angle, and the pile is hidden: the file comes out of it.
+            const face = this._faceOf(this._faces, i, this._items.length - 1);
             actor.reactive = false;
-            actor.set_translation(item.fromX, item.fromY, 0);
-            actor.opacity = 0;
-            icon.set_scale(FAN_FROM, FAN_FROM);
+            actor.set_translation(Math.round(face.x - item.midX), Math.round(face.y - item.midY), 0);
+            actor.opacity = face.opacity;
+            icon.set_scale(face.size / size, face.size / size);
+            icon.rotation_angle_z = face.angle;
             name.opacity = 0;
             const delay = i * FAN_OUT_STAGGER;
             // The file takes the pointer once it is in its place: on its
@@ -940,7 +978,26 @@ class Fan {
                 delay, duration: FAN_OUT_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_BACK,
             });
+            easeSettled(icon, {
+                rotation_angle_z: 0,
+                delay, duration: FAN_OUT_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
         });
+        if (animate)
+            this._card.setPileShown(false);
+    }
+
+    /**
+     * The face in the pile (Card.pileFaces()) of the i-th item of the fan,
+     * whose last is the folder. Files the pile has no face for lie under
+     * its last file, and come out from under it. With no faces, the middle
+     * of the pile.
+     */
+    _faceOf(faces, i, last) {
+        const files = faces?.files ?? [];
+        const face = i === last ? faces?.folder ?? files[0] : files[Math.min(i, files.length - 1)];
+        return face ?? {...this._origin, size: FAN_ICON * scaleFactor() * FAN_FROM, angle: 0, opacity: 0};
     }
 
     /** One file of the fan, or the folder: icon, then its name. */
@@ -1380,6 +1437,28 @@ export class DownloadsCard {
         const [x, y] = this._pile.get_transformed_position();
         const box = this._pile.get_allocation_box();
         return {x: x + box.get_width() / 2, y: y + box.get_height() / 2};
+    }
+
+    /**
+     * Where the files of the pile are drawn, or with rest where they come
+     * to rest, see Pile.face(): {files, newest first, folder or null}.
+     */
+    pileFaces(rest = false) {
+        const pile = this._pile;
+        const folder = pile.folder;
+        return {
+            files: pile.buttons.filter(b => b !== folder).map(b => pile.face(b, rest)),
+            folder: folder ? pile.face(folder, rest) : null,
+        };
+    }
+
+    /**
+     * The pile is hidden while its files are in the fan: the files of the
+     * fan are them, out of the pile, and the pile is not drawn twice.
+     */
+    setPileShown(shown) {
+        this._pile.remove_transition('opacity');
+        this._pile.opacity = shown ? 255 : 0;
     }
 
     /**
