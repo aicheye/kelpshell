@@ -148,6 +148,7 @@
   color: $icon;
   -kelp-fail-color: pick(#ff7b72, #d01b24);
   -kelp-done-color: -st-accent-color;
+  -kelp-check-color: #ffffff;
   margin: $space-5 0;
 }
 .kelp-dialog .caps-lock-warning-label {

@@ -266,6 +266,31 @@ export class EdgeFade {
     }
 
     /**
+     * The blur over everything under sibling, the darkening where it was:
+     * for the overview, whose copies of the windows are over the windows.
+     */
+    stackFrostOver(sibling) {
+        if (!this.frost)
+            return;
+        this.frost.get_parent().set_child_above_sibling(this.frost, sibling);
+    }
+
+    /**
+     * Blur actors in the place of the windows of the primary monitor, the
+     * sidebar's (lib/glass.js, as for the copies the shell slides between
+     * workspaces), until what this returns is called.
+     */
+    blurInstead(actors) {
+        const glass = this._wm.glass;
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!glass || !monitor)
+            return () => {};
+        const end = new Clutter.Actor();
+        glass.setSliding(end, monitor, actors);
+        return () => end.destroy();
+    }
+
+    /**
      * Draw the darkening and the blur at level (0 to 1) of their strength,
      * eased there over ms: they come and go with the sidebar, when it
      * slides out for the overview, at the end of a session and at its

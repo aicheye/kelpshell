@@ -84,6 +84,8 @@ export default class Kelpshell extends Extension {
         try {
             this.lockMotion = new LockMotion();
             this.lockMotion.enable();
+            // An unlock with a fingerprint shows the match first.
+            this.lockMotion.beforeUnlock = () => this.lock?.confirmUnlock() ?? 0;
         } catch (e) {
             console.warn(`kelpshell: lock motion: ${e.message}`);
         }
