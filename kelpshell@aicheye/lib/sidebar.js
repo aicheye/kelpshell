@@ -2978,8 +2978,11 @@ const MEDIA_SCROLL = 30;
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
 const MEDIA_SWAP_MS = 300;
-const MEDIA_SWAP_DIP = 18;
-const MEDIA_SWAP_RISE = 6;
+const MEDIA_SWAP_DIP = 26;
+const MEDIA_SWAP_RISE = 8;
+// The share of the switch, to each side of its middle, over which what the
+// cards show goes out and comes in again.
+const MEDIA_SWAP_BLINK = 0.08;
 // ms the next card waits for its cover at most, see MediaCard._choose().
 const MEDIA_COVER_WAIT_MS = 400;
 // Covers kept on disk: those of the open players, and at least this many.
@@ -3277,9 +3280,9 @@ class MediaCard {
      * forward dips down out of the stack and over, while the shown card
      * goes back. The card that goes back is a copy of the shown card with
      * a picture of what it showed (_swapGhost); the card itself shows the
-     * player that comes forward. What each shows fades out as it passes
-     * the other, so the two are bare cards at the moment the one in front
-     * changes, and the cover of the next is waited for, see _afterCover().
+     * player that comes forward. What each shows fades out just before the
+     * one in front changes and in just after, and the cover of the next is
+     * waited for, see _afterCover().
      */
     _choose(p, direction = 1) {
         if (p === this._player)
@@ -3405,10 +3408,13 @@ class MediaCard {
         card.set_scale(comeScale, comeScale);
         card.translation_y = lerp(peek, 0) + comeDip * s * arc;
         card.opacity = Math.round(lerp(MEDIA_STACK_OPACITY, 255));
-        // What each card shows: out as they meet, in after.
-        const fade = (a, b) => Math.min(1, Math.max(0, (t - a) / (b - a)));
-        ghost.image.opacity = Math.round(255 * (1 - fade(0.1, 0.45)));
-        this._inner.opacity = Math.round(255 * fade(0.55, 0.9));
+        // Only the card in front shows what it has: the cards are glass, and
+        // what the one under it shows would be seen through it. It goes out
+        // and in again around the moment the card in front changes,
+        // MEDIA_SWAP_BLINK of the way to each side of it.
+        const shown = Math.round(255 * Math.min(1, Math.abs(t - 0.5) / MEDIA_SWAP_BLINK));
+        ghost.image.opacity = t < 0.5 ? shown : 0;
+        this._inner.opacity = t < 0.5 ? 0 : shown;
         // The one going back is in front until they meet.
         const column = card.get_parent();
         if (t < 0.5)
