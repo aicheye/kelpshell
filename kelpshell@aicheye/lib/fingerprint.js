@@ -16,11 +16,17 @@
 //     -kelp-check-color is drawn on it, over DONE_MS,
 //   - it goes: it fades out.
 //
+// With Apple's touchid symbol written by dev/fingerprint-symbol.sh, that is
+// what is drawn, filled, and it comes from the core outwards as a circle
+// that grows with a soft edge (REVEAL_EDGE) in place of ridges drawn
+// along their length. A miss and a match are the same for both.
+//
 // The colours are the node's: color for the ridges, -kelp-fail-color for a
 // miss, -kelp-done-color and -kelp-check-color for a match, and -kelp-shadow-color, if it has
 // one, for a soft shadow under what is drawn (see the stylesheet). Its size
 // is its width and height.
 
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -62,8 +68,49 @@ const RIDGES = [
     return {ring, points, lengths};
 });
 
+// Apple's touchid symbol, if the user has written it (its licence keeps it
+// out of this repository): path commands in a box of 1 by 1, see
+// dev/sf-path.py. It is drawn GLYPH_SCALE of the size, in the middle, and
+// comes from CORE, the middle of its loops, out to REVEAL_REACH.
+const GLYPH_FILE = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'symbols', 'touchid.json']);
+const GLYPH_SCALE = 0.88;
+const CORE = [0.52, 0.56];
+const REVEAL_REACH = 0.85;
+const REVEAL_EDGE = 0.14;
+// undefined: not read yet, null: there is none.
+let glyph;
+
+function touchGlyph() {
+    if (glyph !== undefined)
+        return glyph;
+    glyph = null;
+    try {
+        const [ok, bytes] = GLib.file_get_contents(GLYPH_FILE);
+        if (ok)
+            glyph = JSON.parse(new TextDecoder().decode(bytes)).commands ?? null;
+    } catch (e) {
+        if (!e.matches?.(GLib.FileError, GLib.FileError.NOENT))
+            console.warn(`kelpshell: ${GLYPH_FILE}: ${e.message}`);
+    }
+    return glyph;
+}
+
+function glyphPath(cr, commands) {
+    cr.newPath();
+    for (const [op, ...v] of commands) {
+        if (op === 'M')
+            cr.moveTo(v[0], v[1]);
+        else if (op === 'L')
+            cr.lineTo(v[0], v[1]);
+        else if (op === 'C')
+            cr.curveTo(v[0], v[1], v[2], v[3], v[4], v[5]);
+        else if (op === 'Z')
+            cr.closePath();
+    }
+}
+
 // The width of a ridge, as a share of the size, and at least this many px.
-const WIDTH = 0.068;
+const WIDTH = 0.05;
 const MIN_WIDTH = 1.5;
 // The faint copy under the ridges that are not drawn yet.
 const GHOST = 0.2;
@@ -288,6 +335,14 @@ class KelpFingerprintIcon extends St.DrawingArea {
         return easeOut(clamp(ms / layer.draw));
     }
 
+    /** The share of the glyph's reach that is drawn. */
+    _reveal(layer, now) {
+        if (!layer.draw)
+            return 1;
+        const ms = (now - layer.start) / 1000;
+        return easeOut(clamp(ms / (layer.draw + 3 * layer.stagger)));
+    }
+
     _alpha(layer, now) {
         if (!layer.fade)
             return 1;
@@ -337,15 +392,60 @@ class KelpFingerprintIcon extends St.DrawingArea {
             });
             cr.restore();
         };
+        const commands = touchGlyph();
+        // Apple's glyph: what is drawn of it is a group, laid on with a
+        // mask that is reveal of the way out from the core.
+        const paint = (c, alpha, reveal, grow = 0, drop = 0) => {
+            alpha *= ridgesAlpha;
+            if (alpha <= 0 || reveal <= 0)
+                return;
+            cr.save();
+            cr.translate(0, drop / size);
+            cr.pushGroup();
+            cr.translate(0.5 * (1 - GLYPH_SCALE), 0.5 * (1 - GLYPH_SCALE));
+            cr.scale(GLYPH_SCALE, GLYPH_SCALE);
+            rgba(c, 1);
+            glyphPath(cr, commands);
+            if (grow > 0) {
+                cr.setLineWidth(2 * grow / size / GLYPH_SCALE);
+                cr.strokePreserve();
+            }
+            cr.fill();
+            cr.popGroupToSource();
+            if (reveal >= 1) {
+                cr.paintWithAlpha(alpha);
+            } else {
+                // Whole inside r less the edge, none from r out.
+                const r = reveal * REVEAL_REACH;
+                const mask = new Cairo.RadialGradient(CORE[0], CORE[1], 0, CORE[0], CORE[1], r);
+                mask.addColorStopRGBA(0, 0, 0, 0, alpha);
+                mask.addColorStopRGBA(Math.max(0, 1 - REVEAL_EDGE / r), 0, 0, 0, alpha);
+                mask.addColorStopRGBA(1, 0, 0, 0, 0);
+                cr.mask(mask);
+            }
+            cr.restore();
+        };
+        if (commands) {
+            if (hasShadow) {
+                const drawn = Math.max(0, ...this._layers.map(layer => this._reveal(layer, now)));
+                paint(shadow, 1, drawn, SHADOW_SPREAD, SHADOW_DROP);
+            }
+            paint(colors.ridge, GHOST, 1);
+            for (const layer of this._layers)
+                paint(colors[layer.color], this._alpha(layer, now), this._reveal(layer, now));
+        }
+
         // The shadow is under the whole of what is drawn, so that it does
         // not darken where two layers are drawn over each other.
-        if (hasShadow) {
+        if (!commands && hasShadow) {
             const drawn = i => Math.max(0, ...this._layers.map(layer => this._progress(layer, i, now)));
             stroke(shadow, 1, drawn, SHADOW_SPREAD, SHADOW_DROP);
         }
-        stroke(colors.ridge, GHOST, () => 1);
-        for (const layer of this._layers)
-            stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
+        if (!commands) {
+            stroke(colors.ridge, GHOST, () => 1);
+            for (const layer of this._layers)
+                stroke(colors[layer.color], this._alpha(layer, now), i => this._progress(layer, i, now));
+        }
 
         if (done > 0) {
             const disc = clamp((done - DISC_AT) / DISC);
