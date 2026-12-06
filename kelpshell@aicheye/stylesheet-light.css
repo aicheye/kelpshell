@@ -63,6 +63,16 @@
   -kelp-shadow-color: rgba(0, 0, 0, 0.36);
 }
 
+/* A small surface beside the sidebar, the volume level: the shadow of the
+   cards, as the deep one of a panel is a grey band around a thin bar. */
+.kelp-shadow-small {
+  border-radius: 16px;
+  box-shadow: none;
+  -kelp-shadow-y: 3px;
+  -kelp-shadow-blur: 7px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.16);
+}
+
 .kelp-shadow-launcher {
   border-radius: 20px;
   box-shadow: 0 22px 60px rgba(0, 0, 0, 0.48);
