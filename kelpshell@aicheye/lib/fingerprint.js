@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The fingerprint of the lock screen and the authentication prompt, drawn
-// here with Cairo: a whorl of six oval rings around an oval core, each one
-// a line with round ends, open at the bottom by more the further out it
-// is. Drawn as lines, each ridge can be drawn along its length, which is
-// what the motions are made of:
+// here with Cairo: seven ridges, nested loops around a core, each one a
+// line with round ends. Drawn as lines, each ridge can be drawn along its
+// length, which is what the motions are made of:
 //
 //   - it comes: the ridges show faint at once (GHOST of the colour), and
-//     each is drawn over its faint copy, from its lower left over the top,
-//     from the core outwards, one ring after the other,
+//     each is drawn over its faint copy, from the core outwards, one ring
+//     after the other (DRAW_MS each, STAGGER_MS apart),
 //   - a finger that does not match: the ridges turn red, what the
 //     fingerprint is in shakes as the fields of macOS do, and the ridges
 //     are drawn again over the red, which fades,
@@ -28,55 +27,43 @@ import GObject from 'gi://GObject';
 import St from 'gi://St';
 
 // The ridges, in a box of 1 by 1, as lines through points. Clock degrees:
-// 0 is the top, and they turn clockwise. Ring k is an oval of half width
-// INNER + SPACING k and half height ASPECT times that plus TALLER, round
-// the middle, open at the bottom over OPEN + OPEN_STEP k degrees. Whatever
-// of it lies further than REACH from the middle is not drawn.
-const RINGS = 6;
-const INNER = 0.045;
-const SPACING = 0.07;
-const ASPECT = 1.22;
-const TALLER = 0.025;
-const OPEN = 40;
-const OPEN_STEP = 26;
-const REACH = 0.47;
+// 0 is the top, and they turn clockwise.
+const MIDDLE = [0.5, 0.53];
 
-function ring(k) {
-    const rx = INNER + SPACING * k;
-    const ry = rx * ASPECT + TALLER;
-    const open = OPEN + OPEN_STEP * k;
-    const from = 180 + open / 2, to = 540 - open / 2;
-    const n = Math.ceil((to - from) / 4);
-    // The parts of the oval inside REACH.
-    const parts = [];
-    let part = [];
+function arc(r, from, to) {
+    const points = [];
+    const n = Math.max(4, Math.ceil(Math.abs(to - from) / 6));
     for (let i = 0; i <= n; i++) {
         const a = (from + (to - from) * i / n) * Math.PI / 180;
-        const x = 0.5 + rx * Math.sin(a), y = 0.5 - ry * Math.cos(a);
-        if (Math.hypot(x - 0.5, y - 0.5) <= REACH) {
-            part.push([x, y]);
-        } else if (part.length > 0) {
-            parts.push(part);
-            part = [];
-        }
+        points.push([MIDDLE[0] + r * Math.sin(a), MIDDLE[1] - r * Math.cos(a)]);
     }
-    if (part.length > 0)
-        parts.push(part);
-    return parts.filter(p => p.length > 2).map(points => [k, points]);
+    return points;
+}
+
+function leg(r, side, y) {
+    return [[MIDDLE[0] + side * r, MIDDLE[1] + y]];
 }
 
 // [ring, points]: the ring says when a ridge is drawn, the core first.
-const RIDGES = Array.from({length: RINGS}, (_, k) => ring(k)).flat().map(([k, points]) => {
+const RIDGES = [
+    [0, [...leg(0.075, -1, 0.14), ...arc(0.075, -90, 90), ...leg(0.075, 1, 0.26)]],
+    [1, [...leg(0.19, -1, 0.30), ...arc(0.19, -90, -12)]],
+    [1, [...arc(0.19, 14, 90), ...leg(0.19, 1, 0.12)]],
+    [2, [...leg(0.305, -1, 0.10), ...arc(0.305, -90, 58)]],
+    [2, [...arc(0.305, 82, 90), ...leg(0.305, 1, 0.28)]],
+    [3, arc(0.42, -118, -56)],
+    [3, arc(0.42, -38, 96)],
+].map(([ring, points]) => {
     const lengths = [0];
     for (let i = 1; i < points.length; i++) {
         const [ax, ay] = points[i - 1], [bx, by] = points[i];
         lengths.push(lengths[i - 1] + Math.hypot(bx - ax, by - ay));
     }
-    return {ring: k, points, lengths};
+    return {ring, points, lengths};
 });
 
 // The width of a ridge, as a share of the size, and at least this many px.
-const WIDTH = 0.038;
+const WIDTH = 0.048;
 const MIN_WIDTH = 1.5;
 // The faint copy under the ridges that are not drawn yet.
 const GHOST = 0.2;
@@ -85,10 +72,10 @@ const GHOST = 0.2;
 const SHADOW_SPREAD = 1;
 const SHADOW_DROP = 1;
 
-// ms of the motions. A ridge is drawn in draw, and each ring starts
-// stagger after the one inside it.
-const TRACE = {draw: 520, stagger: 45};
-const RETRACE = {draw: 380, stagger: 32};
+// ms of the motions. A ridge is drawn in DRAW_MS, and each ring starts
+// STAGGER_MS after the one inside it.
+const TRACE = {draw: 520, stagger: 70};
+const RETRACE = {draw: 380, stagger: 50};
 const FADE_MS = 180;
 // The red fades over this, from the miss.
 const FAIL_FADE_MS = 900;
