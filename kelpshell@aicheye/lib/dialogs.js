@@ -25,6 +25,8 @@
 // there already are wrapped in enable().
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
 
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -39,6 +41,11 @@ import {holdTransitions} from './settle.js';
 // of .kelp-sheet-overlay in the stylesheet. The shell's own is a vignette
 // from 0.5 in the middle of the screen to 0.85 in its corners.
 const DIM = 0.36;
+
+// The close of a prompt: the dim and the card fade over CLOSE_MS while the
+// card shrinks to CLOSE_SCALE. The shell's own close is a fade of 100 ms.
+const CLOSE_MS = 200;
+const CLOSE_SCALE = 0.96;
 
 export class Dialogs {
     constructor(backdrop) {
@@ -69,6 +76,12 @@ export class Dialogs {
             original => function () {
                 original.call(this);
                 dialogs._opened(this);
+            });
+        this._injections.overrideMethod(ModalDialog.ModalDialog.prototype, 'close',
+            original => function (...args) {
+                if (!dialogs._wrapped.has(this.dialogLayout))
+                    return original.apply(this, args);
+                return dialogs._close(this, () => original.apply(this, args));
             });
         /* eslint-enable no-invalid-this */
         for (const actor of Main.layoutManager.modalDialogGroup.get_children()) {
@@ -145,10 +158,60 @@ export class Dialogs {
         if (!this._wrapped.has(modal.dialogLayout))
             return;
         modal._lightbox?.get_effect('radial')?.set({brightness: 1 - DIM, sharpness: 0});
+        // A prompt that is kept (the run prompt) shrank at its last close.
+        const card = this._wrapped.get(modal.dialogLayout).wrapper;
+        card.remove_transition('scale-x');
+        card.remove_transition('scale-y');
+        card.set_scale(1, 1);
         this._addFingerprint(modal);
         // The fade starts once the first frame of the prompt is drawn, see
         // settle.js.
         holdTransitions(modal, ['opacity']);
+    }
+
+    /**
+     * A prompt closes. After a fingerprint match it stays until the check
+     * mark is drawn, with the input already given back. Then the shell's
+     * close (closeShell) runs and its fade is made longer, and the card
+     * shrinks a little as it fades.
+     */
+    _close(modal, closeShell) {
+        const State = ModalDialog.State;
+        if (modal._kelpHold)
+            return;
+        const hold = modal._kelpCloseHold ?? 0;
+        modal._kelpCloseHold = 0;
+        if (hold > 0 && (modal.state === State.OPENED || modal.state === State.OPENING)) {
+            modal.popModal();
+            modal._kelpHold = GLib.timeout_add(GLib.PRIORITY_DEFAULT, hold, () => {
+                modal._kelpHold = 0;
+                this._close(modal, closeShell);
+                return GLib.SOURCE_REMOVE;
+            });
+            modal.connectObject('destroy', () => {
+                if (modal._kelpHold)
+                    GLib.source_remove(modal._kelpHold);
+                modal._kelpHold = 0;
+            }, this);
+            return;
+        }
+        const closing = modal.state !== State.CLOSED && modal.state !== State.CLOSING;
+        closeShell();
+        const fade = modal.get_transition('opacity');
+        if (!closing || !fade || !St.Settings.get().enable_animations)
+            return;
+        fade.set_duration(CLOSE_MS);
+        fade.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        const card = this._wrapped.get(modal.dialogLayout)?.wrapper;
+        if (!card)
+            return;
+        card.set_pivot_point(0.5, 0.5);
+        card.ease({
+            scale_x: CLOSE_SCALE,
+            scale_y: CLOSE_SCALE,
+            duration: CLOSE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
     }
 
     /**
@@ -182,6 +245,18 @@ export class Dialogs {
             icon.visible = shown;
             icon.setShown(shown);
         };
+        // A match: the prompt is done and not dismissed, and closes next
+        // (_close()) once the check mark is drawn. The shell's agent closes
+        // the prompt from its own handler of 'done', which was connected
+        // first, so the check mark starts before the signal.
+        const emitDone = modal._emitDone;
+        if (typeof emitDone === 'function') {
+            modal._emitDone = function (dismissed, ...rest) {
+                if (!dismissed && !this._doneEmitted && icon.shown)
+                    this._kelpCloseHold = icon.succeed();
+                return emitDone.call(this, dismissed, ...rest);
+            };
+        }
         info.connectObject('notify::visible', sync, 'notify::text', sync, icon);
         entry.connectObject('notify::visible', sync, icon);
         error.connectObject('notify::visible', () => {
