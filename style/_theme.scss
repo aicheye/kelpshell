@@ -90,12 +90,12 @@ $radius-least: 6px;
 // The paddings of the cards, and what sits behind them.
 $card-padding: $space-3;            // the notifications and controls cards
 $card-padding-collapsed: $space-2;  // a collapsed card
-$popup-padding: $space-4;
-$panel-padding: $space-5;
+$popup-padding: $space-3;
+$panel-padding: 10px;
 $radius-card-row: inset($radius-card, $card-padding, $border);                      // 9
 $radius-card-row-collapsed: inset($radius-card, $card-padding-collapsed, $border);  // 11
-$radius-popup-row: inset($radius-popup, $popup-padding, $border);                   // 7
-$radius-panel-row: inset($radius-panel, $panel-padding, $border);                   // 7
+$radius-popup-row: inset($radius-popup, $popup-padding, $border);                   // 9
+$radius-panel-row: inset($radius-panel, $panel-padding, $border);                   // 9
 
 // Icons, px.
 $icon-small: 14px;          // a check mark, a mark at the end of a row
@@ -111,8 +111,8 @@ $motion: 120ms;
 
 // Rows of a menu or a popup (lib/ui.js menuRow()). As libadwaita's: 32px
 // high whatever their text, 12px of room at the sides.
-$row-height: 36px;
-$row-padding-y: $space-4;
+$row-height: 32px;
+$row-padding-y: $space-3;
 $row-padding-x: $space-5;
 $row-spacing: $space-4;     // between the icon, the title and the rest
 // Where the title of a row starts, from the row's edge: a row part that

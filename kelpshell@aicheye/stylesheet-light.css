@@ -1102,7 +1102,7 @@
 .kelp-airpods-entry {
   margin: 2px 2px 4px 2px;
   padding: 8px 8px;
-  border-radius: 7px;
+  border-radius: 9px;
   border: none;
   background-color: rgba(0, 0, 0, 0.07);
   color: #1c1e22;
@@ -1118,8 +1118,8 @@
 
 /* ---------- parts of menus and popups (lib/ui.js) ---------- */
 .kelp-row {
-  border-radius: 7px;
-  padding: 8px 12px;
+  border-radius: 9px;
+  padding: 6px 12px;
   transition-duration: 80ms;
 }
 
@@ -1167,7 +1167,7 @@
 }
 
 .kelp-row-empty {
-  padding: 8px 12px;
+  padding: 6px 12px;
   color: rgba(0, 0, 0, 0.62);
 }
 
@@ -1190,13 +1190,13 @@
 }
 
 .kelp-tile {
-  border-radius: 7px;
+  border-radius: 9px;
   background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-tile-main,
 .kelp-tile-more {
-  border-radius: 7px;
+  border-radius: 9px;
   transition-duration: 80ms;
 }
 
@@ -1229,8 +1229,8 @@
 }
 
 .kelp-tile-icon {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
@@ -1264,7 +1264,7 @@
 /* A small toggle: the round icon over its name. */
 .kelp-toggle {
   padding: 4px 0;
-  border-radius: 7px;
+  border-radius: 9px;
 }
 
 .kelp-toggle-box {
@@ -1310,8 +1310,8 @@
 }
 
 .kelp-panel-button {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.05);
   color: rgba(0, 0, 0, 0.8);
@@ -1329,6 +1329,18 @@
 
 .kelp-panel-button-icon {
   icon-size: 16px;
+}
+
+/* The account button of Control Center (lib/control.js): the user's
+   picture fills the round button; without one, the shell's person glyph. */
+.kelp-account-button {
+  padding: 0;
+}
+
+.kelp-account-picture {
+  icon-size: 32px;
+  border-radius: 99px;
+  color: rgba(0, 0, 0, 0.8);
 }
 
 /* The row that leads back from a page. */
@@ -1385,8 +1397,8 @@
 
 /* A day is a capsule as high as a row, its dot under the number. */
 .kelp-day {
-  height: 40px;
-  border-radius: 7px;
+  height: 36px;
+  border-radius: 9px;
   transition-duration: 80ms;
 }
 
@@ -1494,17 +1506,17 @@
   margin: 2px 0;
   padding: 2px;
   spacing: 2px;
-  border-radius: 7px;
+  border-radius: 9px;
   background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-row-group .kelp-row {
-  border-radius: 6px;
+  border-radius: 7px;
 }
 
 /* ---------- menus beside the sidebar ---------- */
 .kelp-side-menu {
-  padding: 8px;
+  padding: 6px;
   border-radius: 16px;
   min-width: 190px;
   max-width: 340px;
@@ -1651,7 +1663,7 @@
   caret-color: #101114;
   selection-background-color: st-transparentize(-st-accent-color, 0.3);
   background-color: rgba(0, 0, 0, 0.07);
-  border-radius: 7px;
+  border-radius: 9px;
   padding: 12px 12px;
 }
 
@@ -1667,7 +1679,7 @@
 }
 
 .kelp-result {
-  border-radius: 7px;
+  border-radius: 9px;
   padding: 8px 12px 8px 12px;
   transition-duration: 80ms;
 }
@@ -2565,7 +2577,7 @@
    less its padding. */
 .kelp-note {
   padding: 12px;
-  border-radius: 7px;
+  border-radius: 9px;
   background-color: rgba(0, 0, 0, 0.05);
   transition-duration: 80ms;
 }
@@ -2633,7 +2645,7 @@
 
 .kelp-banner .message-header .message-source-icon,
 .kelp-note-app-icon {
-  width: 36px;
+  width: 32px;
   icon-size: 16px;
   color: rgba(0, 0, 0, 0.62);
 }
@@ -2688,7 +2700,7 @@
 
 .kelp-banner .message-box .message-icon,
 .kelp-note-picture {
-  icon-size: 36px;
+  icon-size: 32px;
   margin: 0;
 }
 
@@ -2697,15 +2709,15 @@
 .kelp-banner .message-box .message-icon.message-themed-icon,
 .kelp-note-picture-themed {
   icon-size: 16px;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 32px;
+  min-height: 32px;
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
 }
 
 .kelp-note-picture-themed {
-  padding: 10px;
+  padding: 8px;
 }
 
 .kelp-banner .message-box .message-content,
