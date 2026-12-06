@@ -351,6 +351,14 @@
   margin-top: 4px;
 }
 
+/* In the tile of a dragged row, in the middle of the tile's height and
+   not on the first line of icons of a row. */
+.kelp-ws-drag .kelp-ws-number {
+  height: auto;
+  padding-top: 0;
+  margin-top: 0;
+}
+
 .kelp-ws:checked .kelp-ws-number {
   color: #ffffff;
 }
