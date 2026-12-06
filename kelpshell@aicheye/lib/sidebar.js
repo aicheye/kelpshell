@@ -2173,6 +2173,21 @@ class Minimap {
         let gone = false;
         row.connect('destroy', () => (gone = true));
         const draggable = DND.makeDraggable(row, {dragActorOpacity: 230});
+        // Not dropped on the list, the tile flies back to the row. The
+        // shell scales it to the width of the row on the way, about three
+        // times its own: it goes back at its own size, to the start of the
+        // row, where its number and icons are in the row too.
+        const restore = draggable._getRestoreLocation;
+        if (typeof restore === 'function') {
+            draggable._getRestoreLocation = function () {
+                const tile = this._dragActor;
+                if (!row.visible || !tile)
+                    return restore.call(this);
+                const [x, y] = row.get_transformed_position();
+                const [, h] = row.get_transformed_size();
+                return [x, y + (h - tile.height) / 2, 1];
+            };
+        }
         draggable.connect('drag-begin', () => {
             this._dragging = true;
             this._moveTo = this._movableRows().indexOf(row);
