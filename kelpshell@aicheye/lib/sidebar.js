@@ -2677,12 +2677,13 @@ class MediaDetails {
 
 // px of a smooth scroll over the media card that goes to the next player.
 const MEDIA_SCROLL = 30;
-// ms: the shown player goes into the stack and the next comes out.
-const MEDIA_SWITCH_MS = 240;
-// px, logical: how far the content moves as it goes and comes.
-const MEDIA_SWITCH_RISE = 10;
-// The edge of the stack, 0 to 255: further back than the card.
-const MEDIA_STACK_OPACITY = 170;
+// ms: the shown card goes back into the stack and the next comes forward.
+const MEDIA_SWITCH_MS = 280;
+// px, logical: how far the card behind shows under the media card.
+const MEDIA_STACK_PEEK = 8;
+// The card behind: its scale, around its lower edge, and its opacity, 0 to 255.
+const MEDIA_STACK_SCALE = 0.92;
+const MEDIA_STACK_OPACITY = 150;
 
 class MediaCard {
     constructor(sidebar) {
@@ -2768,28 +2769,45 @@ class MediaCard {
             child: new FullHeight(inner, true),
         });
         const card = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        card.set_pivot_point(0.5, 1);
+        this._card = card;
 
-        // With more than one player, the edge of a second card shows under
-        // this one, as a stack of widgets on iOS. A click on the edge, or
-        // the mouse wheel over the card, brings the next player forward.
-        const edge = new St.Button({style_class: 'kelp-card kelp-media-stack', x_expand: true, can_focus: true});
+        // With more than one player, a second card is behind this one, as
+        // in a stack of widgets on iOS: a whole card, a little smaller and
+        // dimmer, whose lower edge shows MEDIA_STACK_PEEK under it. A click
+        // there, or the mouse wheel over the card, brings the next player
+        // forward.
+        const edge = new St.Button({style_class: 'kelp-card kelp-media-back', can_focus: true});
         edge.connect('clicked', () => this._step(1));
-        // Further back: dimmer than the card, and brighter under the pointer.
-        edge.opacity = MEDIA_STACK_OPACITY;
-        edge.connect('notify::hover', () => edge.ease({
-            opacity: edge.hover ? 255 : MEDIA_STACK_OPACITY, duration: BAR_MS,
+        const back = sidebar.backdrop.wrap(edge, 'kelp-media-back-shadow', {
+            x_expand: true, y_expand: true, opacity: 0,
+        }, true);
+        back.set_pivot_point(0.5, 1);
+        back.set_scale(MEDIA_STACK_SCALE, MEDIA_STACK_SCALE);
+        edge.connect('notify::hover', () => back.ease({
+            opacity: edge.hover ? 220 : MEDIA_STACK_OPACITY, duration: BAR_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         }));
-        this._stack = new Reveal(sidebar.backdrop.wrap(edge, 'kelp-media-stack-shadow', {x_expand: true}, true));
-        this._stack.share = 0;
+        this._back = back;
+        // The room it shows in under the card.
+        this._peek = new Reveal(new St.Widget({height: MEDIA_STACK_PEEK * scaleFactor()}));
+        this._peek.share = 0;
         this._stackShown = false;
+        const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        column.add_child(card);
+        column.add_child(this._peek);
+        // The card behind fills the stack from the peek down to its
+        // bottom: as high as the card, MEDIA_STACK_PEEK lower.
+        back.margin_top = MEDIA_STACK_PEEK * scaleFactor();
+        this._stackBox = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true});
+        this._stackBox.add_child(back);
+        this._stackBox.add_child(column);
         this._chosen = null;
         this._chosenAt = 0;
         this._wheel = 0;
 
         this.actor = new St.BoxLayout({orientation: VERTICAL, x_expand: true, visible: false, reactive: true});
-        this.actor.add_child(card);
-        this.actor.add_child(this._stack);
+        this.actor.add_child(this._stackBox);
         this.actor.connect('scroll-event', (_a, event) => this._onScroll(event));
         this.slot = new CardSlot(this.actor, true);
 
@@ -2933,33 +2951,35 @@ class MediaCard {
             return;
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
-        // The shown player goes back into the stack and the next comes up
-        // out of it: the content leaves upward and the new one rises from
-        // under the card.
-        const inner = this._inner;
+        // The shown card goes back into the stack and the next comes
+        // forward out of it, as cards do: the card sinks to the place of
+        // the card behind, smaller and dimmer, takes the next player there
+        // and grows forward again.
+        const card = this._card;
+        card.remove_all_transitions();
+        if (!this.actor.mapped || !St.Settings.get().enable_animations) {
+            card.set_scale(1, 1);
+            card.translation_y = 0;
+            card.opacity = 255;
+            this._pick();
+            return;
+        }
+        const peek = MEDIA_STACK_PEEK * St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const half = MEDIA_SWITCH_MS / 2;
-        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        inner.remove_all_transitions();
-        inner.ease({
-            opacity: 0, translation_y: -MEDIA_SWITCH_RISE * s, duration: half,
-            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+        card.ease({
+            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: peek,
+            opacity: MEDIA_STACK_OPACITY / 2, duration: half,
+            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
             onStopped: finished => {
                 if (!finished)
                     return;
                 this._pick();
-                inner.translation_y = MEDIA_SWITCH_RISE * s;
-                inner.ease({
-                    opacity: 255, translation_y: 0, duration: half,
-                    mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                card.ease({
+                    scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255, duration: half,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                 });
             },
         });
-        if (!this.actor.mapped) {
-            inner.remove_all_transitions();
-            inner.opacity = 255;
-            inner.translation_y = 0;
-            this._pick();
-        }
     }
 
     /** The next player (1) or the one before (-1), in the order of the players. */
@@ -3007,11 +3027,16 @@ class MediaCard {
         if (shown === this._stackShown)
             return;
         this._stackShown = shown;
-        this._stack.remove_transition('share');
-        if (!this.actor.mapped)
-            this._stack.share = shown ? 1 : 0;
-        else
-            this._stack.ease_property('share', shown ? 1 : 0, {duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        this._peek.remove_transition('share');
+        this._back.remove_transition('opacity');
+        const opacity = shown ? MEDIA_STACK_OPACITY : 0;
+        if (!this.actor.mapped) {
+            this._peek.share = shown ? 1 : 0;
+            this._back.opacity = opacity;
+        } else {
+            this._peek.ease_property('share', shown ? 1 : 0, {duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            this._back.ease({opacity, duration: BAR_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        }
     }
 
     /** A player's status or track changed. _pick() also draws the card again. */
