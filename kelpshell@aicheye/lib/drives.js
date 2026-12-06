@@ -8,6 +8,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ShellMountOperation} from 'resource:///org/gnome/shell/ui/shellMountOperation.js';
 
 // gvfs mounts of a phone or a camera, which have no drive.
@@ -30,6 +31,27 @@ function removable(mount) {
     return mount.can_eject() || !!mount.get_volume()?.can_eject();
 }
 
+// How long the shell's autorun may offer to open a drive mounted here, as
+// for one the shell mounted itself (AUTORUN_EXPIRE_TIMEOUT_SECS there).
+const AUTORUN_S = 10;
+
+/**
+ * Whether a volume that has just appeared is one to mount here. The shell
+ * mounts a volume whose should_automount() is true. A udev rule of
+ * e2fsprogs gives every ext2, ext3 and ext4 file system UDISKS_AUTO=0, so
+ * the shell leaves those alone, also on a USB disk: a disk made to break
+ * the kernel's ext4 code would be read as soon as it is plugged in, also
+ * while the screen is locked. Here such a volume of a removable drive is
+ * mounted only when it appears while the session is unlocked, that is,
+ * while the user is at the computer.
+ */
+function toMount(volume) {
+    if (volume.get_mount() || !volume.can_mount() || volume.should_automount())
+        return false;
+    const drive = volume.get_drive();
+    return !!drive && (drive.is_removable() || drive.can_eject());
+}
+
 export class Drives {
     constructor() {
         this._listeners = [];
@@ -40,7 +62,11 @@ export class Drives {
         this._key = '[]';
         this._cancellable = new Gio.Cancellable();
         this._monitor = Gio.VolumeMonitor.get();
+        this._media = new Gio.Settings({schema_id: 'org.gnome.desktop.media-handling'});
+        // The list is built again at every unlock: a volume that appeared
+        // while the screen was locked is there before it, and is not mounted.
         this._monitor.connectObject(
+            'volume-added', (_m, volume) => this._onVolumeAdded(volume),
             'mount-added', () => this._sync(),
             'mount-removed', () => this._sync(),
             'mount-changed', () => this._sync(), this);
@@ -51,6 +77,28 @@ export class Drives {
         this._cancellable.cancel();
         this._monitor.disconnectObject(this);
         this._listeners = [];
+    }
+
+    _onVolumeAdded(volume) {
+        if (Main.sessionMode.isLocked || !this._media.get_boolean('automount') ||
+            !toMount(volume))
+            return;
+        const operation = new ShellMountOperation(volume);
+        volume.allowAutorun = true;
+        volume.mount(Gio.MountMountFlags.NONE, operation.mountOp, this._cancellable, (source, result) => {
+            operation.close();
+            try {
+                source.mount_finish(result);
+            } catch (e) {
+                if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.FAILED_HANDLED) &&
+                    !e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                    console.warn(`kelpshell: could not mount ${volume.get_name()}: ${e.message}`);
+            }
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, AUTORUN_S, () => {
+                volume.allowAutorun = false;
+                return GLib.SOURCE_REMOVE;
+            });
+        });
     }
 
     /** fn(seen) when the list has changed, as in lib/bgapps.js. */
