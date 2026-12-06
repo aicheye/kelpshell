@@ -203,3 +203,21 @@
   spacing: $space-3;
   box-shadow: 0 3px 7px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
 }
+
+/* Over the top or bottom edge of a list of workspaces that scrolls, while
+   more of it is that way: a small opaque chip with a chevron. */
+.kelp-ws-more {
+  background-color: $overview-chip;
+  border: $border solid $line;
+  border-radius: $radius-pill;
+  padding: 0 $space-2;
+  box-shadow: 0 2px 5px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.14));
+  color: $icon;
+  transition-duration: $motion;
+}
+.kelp-ws-more-icon {
+  icon-size: 12px; /* own: a chevron in a chip on the card's padding */
+}
+.kelp-ws-more:hover {
+  color: $text-strong;
+}

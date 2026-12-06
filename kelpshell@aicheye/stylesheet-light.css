@@ -462,6 +462,26 @@
   box-shadow: 0 3px 7px rgba(0, 0, 0, 0.16);
 }
 
+/* Over the top or bottom edge of a list of workspaces that scrolls, while
+   more of it is that way: a small opaque chip with a chevron. */
+.kelp-ws-more {
+  background-color: rgba(241, 242, 244, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 99px;
+  padding: 0 4px;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.14);
+  color: rgba(0, 0, 0, 0.8);
+  transition-duration: 120ms;
+}
+
+.kelp-ws-more-icon {
+  icon-size: 12px; /* own: a chevron in a chip on the card's padding */
+}
+
+.kelp-ws-more:hover {
+  color: #101114;
+}
+
 /* ---------- title bar of a cropped window ---------- */
 /* The apps this bar is drawn for are dark in both styles. */
 .kelp-titlebar {
