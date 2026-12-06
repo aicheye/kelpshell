@@ -2946,8 +2946,15 @@ class MediaDetails {
 
 // px of a smooth scroll over the media card that goes to the next player.
 const MEDIA_SCROLL = 30;
-// ms: the shown card goes back into the stack and the next comes forward.
-const MEDIA_SWITCH_MS = 280;
+// The switch between players, see MediaCard._choose(): ms the shown card
+// takes to go, ms the next takes to settle in front, the delay of the new
+// card behind, px the cards move up or down out of the stack, and the scale
+// a new card behind comes from.
+const MEDIA_AWAY_MS = 120;
+const MEDIA_COME_MS = 340;
+const MEDIA_BEHIND_DELAY_MS = 60;
+const MEDIA_SWITCH_LIFT = 14;
+const MEDIA_STACK_DEEPER = 0.84;
 // px, logical: how far the card behind shows under the media card.
 const MEDIA_STACK_PEEK = 8;
 // The card behind: its scale, around its lower edge, and its opacity, 0 to 255.
@@ -3214,39 +3221,82 @@ class MediaCard {
         this._update();
     }
 
-    /** Show player p, chosen here: it stays until a player starts after the choice. */
-    _choose(p) {
+    /**
+     * Show player p, chosen here: it stays until a player starts after the
+     * choice. direction: 1 for the next player, -1 for the one before.
+     *
+     * As a stack of cards. To the next: the shown card is flicked up and
+     * away, the card behind comes forward into its place with the next
+     * player on it, and a new card settles in behind. To the one before,
+     * the other way: the shown card sinks into the stack, the card behind
+     * goes, and the player before comes down onto the front from above.
+     */
+    _choose(p, direction = 1) {
         if (p === this._player)
             return;
         this._chosen = p;
         this._chosenAt = GLib.get_monotonic_time();
-        // The shown card goes back into the stack and the next comes
-        // forward out of it, as cards do: the card sinks to the place of
-        // the card behind, smaller and dimmer, takes the next player there
-        // and grows forward again.
         const card = this._card;
+        const back = this._back;
         card.remove_all_transitions();
+        back.remove_all_transitions();
+        const front = {scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255};
+        const behind = {
+            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: 0,
+            opacity: this._stackShown ? MEDIA_STACK_OPACITY : 0,
+        };
         if (!this.actor.mapped || !St.Settings.get().enable_animations) {
-            card.set_scale(1, 1);
-            card.translation_y = 0;
-            card.opacity = 255;
+            card.set(front);
+            back.set(behind);
             this._pick();
             return;
         }
-        const peek = MEDIA_STACK_PEEK * St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const half = MEDIA_SWITCH_MS / 2;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const peek = MEDIA_STACK_PEEK * s;
+        const lift = MEDIA_SWITCH_LIFT * s;
+        // The place of the card behind, for the front card: its scale and
+        // its lower edge MEDIA_STACK_PEEK lower.
+        const inStack = {scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: peek};
+        // Where a new card behind comes from: smaller still, and clear.
+        const deeper = {scale_x: MEDIA_STACK_DEEPER, scale_y: MEDIA_STACK_DEEPER, opacity: 0};
+        const out = Clutter.AnimationMode.EASE_IN_QUAD;
+        const settle = Clutter.AnimationMode.EASE_OUT_QUINT;
+
+        if (direction > 0) {
+            // The card goes up and away; the card behind starts forward.
+            back.ease({
+                scale_x: 0.97, scale_y: 0.97, translation_y: -peek * 0.5, opacity: 200,
+                duration: MEDIA_AWAY_MS, mode: out,
+            });
+            card.ease({
+                translation_y: -lift, scale_x: 1.02, scale_y: 1.02, opacity: 0,
+                duration: MEDIA_AWAY_MS, mode: out,
+                onStopped: finished => {
+                    if (!finished)
+                        return;
+                    this._pick();
+                    // The front card is now the one that came forward.
+                    card.set({scale_x: 0.97, scale_y: 0.97, translation_y: peek * 0.5, opacity: 200});
+                    card.ease({...front, duration: MEDIA_COME_MS, mode: settle});
+                    back.set(deeper);
+                    back.ease({...behind, delay: MEDIA_BEHIND_DELAY_MS, duration: MEDIA_COME_MS, mode: settle});
+                },
+            });
+            return;
+        }
+        // The card sinks into the stack; the card behind goes deeper.
+        back.ease({...deeper, duration: MEDIA_AWAY_MS, mode: out});
         card.ease({
-            scale_x: MEDIA_STACK_SCALE, scale_y: MEDIA_STACK_SCALE, translation_y: peek,
-            opacity: MEDIA_STACK_OPACITY / 2, duration: half,
-            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            ...inStack, opacity: 0,
+            duration: MEDIA_AWAY_MS, mode: out,
             onStopped: finished => {
                 if (!finished)
                     return;
                 this._pick();
-                card.ease({
-                    scale_x: 1, scale_y: 1, translation_y: 0, opacity: 255, duration: half,
-                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-                });
+                card.set({scale_x: 1.02, scale_y: 1.02, translation_y: -lift, opacity: 0});
+                card.ease({...front, duration: MEDIA_COME_MS, mode: settle});
+                back.set({...inStack, translation_y: 0, opacity: 0});
+                back.ease({...behind, delay: MEDIA_BEHIND_DELAY_MS, duration: MEDIA_COME_MS, mode: settle});
             },
         });
     }
@@ -3257,7 +3307,7 @@ class MediaCard {
         if (all.length < 2)
             return;
         const i = all.indexOf(this._player);
-        this._choose(all[(i + direction + all.length) % all.length]);
+        this._choose(all[(i + direction + all.length) % all.length], direction);
     }
 
     /** A step of the mouse wheel over the card, or MEDIA_SCROLL px of a smooth scroll, goes to the next player. */

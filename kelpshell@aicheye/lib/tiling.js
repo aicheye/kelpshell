@@ -174,10 +174,10 @@ const ARRIVE_FADE_MS = 150;
 const ARRIVE_PEEK_PX = 140;
 const ARRIVE_PEEK_MS = 450;
 // A window a drop brings to the workspace on the screen from another one
-// (Tiling._flyIn): it flies from the pointer, at FLY_IN_FROM of its size,
-// to its place over FLY_IN_MS, over the other windows.
+// (Tiling._flyIn): it comes in from the side of the screen that workspace
+// is on, as a slide between workspaces would bring it, to its place over
+// FLY_IN_MS, over the other windows.
 const FLY_IN_MS = 360;
-const FLY_IN_FROM = 0.25;
 
 // The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
@@ -7309,13 +7309,14 @@ export class Tiling {
             this._leaveFor(win);
             win.move_to_monitor(primary);
         }
-        const joins = !crossed && win.get_workspace()?.index() !== index &&
+        const fromIndex = win.get_workspace()?.index() ?? index;
+        const joins = !crossed && fromIndex !== index &&
             index === wm.get_active_workspace_index();
-        if (win.get_workspace()?.index() !== index)
+        if (fromIndex !== index)
             win.change_workspace_by_index(index, false);
         this._placeBetween(win, prev, next, crossed);
         if (joins)
-            this._flyIn(win);
+            this._flyIn(win, Math.sign(fromIndex - index));
     }
 
     /**
@@ -7344,19 +7345,20 @@ export class Tiling {
 
     /**
      * A window dropped on the workspace on the screen from another one
-     * flies from the pointer to its place, over the other windows and the
-     * sidebar, so it
-     * is seen where it went: it came in behind the focused window, and
-     * behind a full-width one it was not seen at all. A copy of it flies,
-     * following the place as the strip moves; the window itself is hidden
-     * until the copy lands. A place out of view ends the flight at the
-     * edge it is behind.
+     * comes in from the side that workspace is on, a whole monitor away,
+     * as the slide between the workspaces would bring it: from the top for
+     * a workspace above (side -1), from the bottom for one below (1); from
+     * the left and right with workspaces side by side. It flies over the
+     * other windows and the sidebar, so it is seen where it went: it came
+     * in behind the focused window, and behind a full-width one it was not
+     * seen at all. A copy of it flies, following the place as the strip
+     * moves; the window itself is hidden until the copy lands. A place out
+     * of view ends the flight at the edge it is behind.
      */
-    _flyIn(win) {
+    _flyIn(win, side) {
         const actor = win.get_compositor_private();
         if (!actor || !this.animator.enabled || !St.Settings.get().enable_animations)
             return;
-        const [px, py] = global.get_pointer();
         // The surfaces, not the window actor: the actor carries the clip of
         // a window that is partly out of view, and a copy would repeat it.
         const source = actor.get_first_child() ?? actor;
@@ -7374,15 +7376,18 @@ export class Tiling {
             return {x: to.x - (frame.x - buffer.x) * k, y: to.y - (frame.y - buffer.y) * k, k, w: to.width};
         };
         const start = place();
-        const from = {x: px - start.w * FLY_IN_FROM / 2, y: py, k: start.k * FLY_IN_FROM};
+        const monitor = global.display.get_monitor_geometry(win.get_monitor());
+        const vertical = this.config.values.layout.verticalWorkspaces;
+        const from = {
+            x: start.x + (vertical ? 0 : side * monitor.width),
+            y: start.y + (vertical ? side * monitor.height : 0),
+        };
         const timeline = new Clutter.Timeline({actor: clone, duration: FLY_IN_MS * St.Settings.get().slow_down_factor});
         timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
         const step = t => {
             const to = place();
             clone.set_position(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
-            const k = from.k + (to.k - from.k) * t;
-            clone.set_scale(k, k);
-            clone.opacity = Math.round(255 * Math.min(1, t * 4));
+            clone.set_scale(to.k, to.k);
         };
         step(0);
         timeline.connect('new-frame', () => step(timeline.get_progress()));
