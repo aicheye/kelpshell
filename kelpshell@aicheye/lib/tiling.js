@@ -7352,12 +7352,16 @@ export class Tiling {
         const primary = global.display.get_primary_monitor();
         const crossed = win.get_monitor() !== primary;
         if (crossed) {
-            this._leaveFor(win);
+            this._leaveFor(win, primary);
             win.move_to_monitor(primary);
         }
         const fromIndex = win.get_workspace()?.index() ?? index;
-        const joins = !crossed && fromIndex !== index &&
-            index === wm.get_active_workspace_index();
+        const active = wm.get_active_workspace_index();
+        const joins = !crossed && fromIndex !== index && index === active;
+        // Off the workspace on the screen: it leaves towards the side the
+        // other workspace is on, as it comes in from there (_flyIn).
+        if (!crossed && fromIndex !== index && fromIndex === active && !win.is_on_all_workspaces())
+            this._flyOut(win, Math.sign(index - fromIndex));
         if (fromIndex !== index)
             win.change_workspace_by_index(index, false);
         this._placeBetween(win, prev, next, crossed);
@@ -7390,6 +7394,71 @@ export class Tiling {
     }
 
     /**
+     * The window leaves the monitor it is on towards a side, a whole
+     * monitor away: the way back of _flyIn, with the same time and curve.
+     * A copy of it at the place it is drawn moves, cut at the edges of
+     * the monitor; the window itself is moved or hidden by the caller
+     * right after. side and horizontal as for _flyIn.
+     */
+    _flyOut(win, side, horizontal = null) {
+        const actor = win.get_compositor_private();
+        if (!actor || !actor.visible || !this.animator.enabled || !St.Settings.get().enable_animations)
+            return;
+        const monitor = global.display.get_monitor_geometry(win.get_monitor());
+        const at = this._copyPlace(win, monitor);
+        const {clone, cut} = this._copyOn(actor, monitor);
+        clone.set_position(at.x, at.y);
+        clone.set_scale(at.k, at.k);
+        const vertical = horizontal === null
+            ? this.config.values.layout.verticalWorkspaces : !horizontal;
+        clone.ease({
+            x: at.x + (vertical ? 0 : side * monitor.width),
+            y: at.y + (vertical ? side * monitor.height : 0),
+            duration: FLY_IN_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: () => cut.destroy(),
+        });
+    }
+
+    /**
+     * A copy of the surfaces of a window actor, in an actor over the
+     * whole stage that cuts it at the edges of a monitor.
+     *
+     * The surfaces, not the window actor: the actor carries the clip of a
+     * window that is partly out of view, and a copy would repeat it.
+     */
+    _copyOn(actor, monitor) {
+        const source = actor.get_first_child() ?? actor;
+        const clone = new Clutter.Clone({source, reactive: false});
+        clone.set_pivot_point(0, 0);
+        const cut = new Clutter.Actor({
+            x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
+            clip_to_allocation: true,
+            reactive: false,
+        });
+        cut.add_child(clone);
+        // Over the sidebar too: drags start there.
+        Main.layoutManager.uiGroup.add_child(cut);
+        return {clone, cut};
+    }
+
+    /**
+     * Where a copy from _copyOn draws the window as it is drawn now, in
+     * the coordinates of monitor: {x, y, k}, k the scale.
+     */
+    _copyPlace(win, monitor) {
+        const to = this.tiles.has(win) ? this.drawnRect(win) : visibleRect(this.config, win);
+        const frame = visibleRect(this.config, win);
+        const buffer = win.get_buffer_rect();
+        const k = frame.width > 0 ? to.width / frame.width : 1;
+        return {
+            x: to.x - (frame.x - buffer.x) * k - monitor.x,
+            y: to.y - (frame.y - buffer.y) * k - monitor.y,
+            k,
+        };
+    }
+
+    /**
      * A window dropped on the workspace on the screen from another one
      * comes in from the side that workspace is on, a whole monitor away,
      * as the slide between the workspaces would bring it: from the top for
@@ -7413,34 +7482,11 @@ export class Tiling {
         const actor = win.get_compositor_private();
         if (!actor || !this.animator.enabled || !St.Settings.get().enable_animations)
             return false;
-        // The surfaces, not the window actor: the actor carries the clip of
-        // a window that is partly out of view, and a copy would repeat it.
-        const source = actor.get_first_child() ?? actor;
-        const clone = new Clutter.Clone({source, reactive: false});
-        clone.set_pivot_point(0, 0);
         const monitor = global.display.get_monitor_geometry(win.get_monitor());
-        const cut = new Clutter.Actor({
-            x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
-            clip_to_allocation: true,
-            reactive: false,
-        });
-        cut.add_child(clone);
-        // Over the sidebar too: the drag started there.
-        Main.layoutManager.uiGroup.add_child(cut);
+        const {clone, cut} = this._copyOn(actor, monitor);
         actor.remove_transition('opacity');
         actor.opacity = 0;
-        // In the coordinates of the monitor.
-        const place = () => {
-            const to = this.drawnRect(win);
-            const frame = visibleRect(this.config, win);
-            const buffer = win.get_buffer_rect();
-            const k = frame.width > 0 ? to.width / frame.width : 1;
-            return {
-                x: to.x - (frame.x - buffer.x) * k - monitor.x,
-                y: to.y - (frame.y - buffer.y) * k - monitor.y,
-                k,
-            };
-        };
+        const place = () => this._copyPlace(win, monitor);
         const start = place();
         const vertical = horizontal === null
             ? this.config.values.layout.verticalWorkspaces : !horizontal;
@@ -7484,7 +7530,7 @@ export class Tiling {
             return;
         const crossed = win.get_monitor() !== monitor;
         if (crossed) {
-            this._leaveFor(win);
+            this._leaveFor(win, monitor);
             win.move_to_monitor(monitor);
         }
         // With workspaces on every monitor, the card lists the windows of
@@ -7507,6 +7553,7 @@ export class Tiling {
         // The handlers of the monitor and the workspace change have moved
         // the tile to its strip, except for a window that was dragged over
         // the edge of its monitor: a grabbed tile stays in its strip.
+        const home = tile.strip;
         this._rehome(win);
         const strip = tile.strip;
         if (!strip || !tile.column)
@@ -7517,8 +7564,9 @@ export class Tiling {
         };
         const before = inStrip(prev);
         const after = inStrip(next);
+        const was = strip.columns.indexOf(tile.column);
+        const focused = strip.focus === tile;
         if (before || after) {
-            const focused = strip.focus === tile;
             const proportion = tile.column.proportion;
             strip.remove(tile);
             if (before && after && before.column === after.column)
@@ -7535,22 +7583,36 @@ export class Tiling {
         }
         tile.placed = !crossed;
         this._relayout(strip, strip.focus);
-        if (crossed)
+        if (crossed) {
             this._arriveAcross(tile);
+            return;
+        }
+        // A focused fullscreen or full-width window stays where it is
+        // drawn, as with the keys (moveColumn): it is nudged the way it
+        // moved on the strip.
+        const now = strip.columns.indexOf(tile.column);
+        if (focused && strip === home && was >= 0 && now !== was)
+            this._nudgeFull(tile, Math.sign(now - was));
     }
 
     /**
-     * A window a drop sends to another monitor is hidden before Mutter
-     * moves it, and the shell does not animate the size change Mutter
-     * reports for the move (_patchMapAnimation): the shell drew the window
-     * flying from its old place, across both monitors and under the
-     * windows there, for 250 ms.
+     * A window that is sent to monitor to, by a drop or a key, is hidden
+     * before Mutter moves it, and the shell does not animate the size
+     * change Mutter reports for the move (_patchMapAnimation): the shell
+     * drew the window flying from its old place, across both monitors and
+     * under the windows there, for 250 ms. A copy of it slides out of its
+     * monitor towards the side to is on (_flyOut), and _arriveAcross brings
+     * it in on the other.
      */
-    _leaveFor(win) {
+    _leaveFor(win, to) {
         const tile = this.tiles.get(win);
         const actor = win.get_compositor_private();
         if (!tile || !actor || !this.animator.enabled)
             return;
+        const shown = win.is_on_all_workspaces() ||
+            win.get_workspace() === global.workspace_manager.get_active_workspace();
+        if (shown && !win.minimized)
+            this._flyOut(win, ...this._sideOf(to, win.get_monitor()));
         tile.arriving = true;
         tile.arrivingFrom = win.get_monitor();
         actor.remove_transition('opacity');
@@ -7761,6 +7823,10 @@ export class Tiling {
         // asked for a new size only when its client has answered.
         this._rehomeHeld = true;
         try {
+            // Out of this monitor and into the next, as a drop on the
+            // minimap sends a window (_leaveFor, _arriveAcross).
+            for (const tile of tiles)
+                this._leaveFor(tile.win, next);
             for (const tile of tiles)
                 tile.win.move_to_monitor(next);
         } finally {
@@ -7769,6 +7835,14 @@ export class Tiling {
         for (const tile of tiles)
             this._rehome(tile.win);
         const moved = tiles.filter(t => t.strip && t.strip !== from);
+        // One Mutter did not move is shown again where it is.
+        for (const tile of tiles) {
+            if (moved.includes(tile) || !tile.arriving)
+                continue;
+            tile.arriving = false;
+            if (tile.actor)
+                tile.actor.opacity = 255;
+        }
         const lead = moved[0];
         if (!lead)
             return true;
@@ -7797,6 +7871,8 @@ export class Tiling {
         }
         from.layout(true);
         this._relayout(to, to.focus);
+        for (const tile of moved)
+            this._arriveAcross(tile);
         return true;
     }
 
