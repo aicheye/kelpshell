@@ -48,13 +48,11 @@ const CLOSE_MS = 200;
 const CLOSE_SCALE = 0.96;
 // The row of messages under the fingerprint or the password field opens to
 // its height and closes to none over ROW_MS. Its text fades in over
-// ROW_FADE_MS once it is open, and out before it closes: the row's layout
-// squeezes what is in it, and a squeezed line of text is cut through.
+// ROW_FADE_MS once it is open, and is hidden before it closes: the row's
+// layout squeezes what is in it, and a squeezed line of text is cut
+// through.
 const ROW_MS = 200;
 const ROW_FADE_MS = 120;
-// ms a finger that did not match stays written there. The reader asks for
-// a finger again at once, and the shell then hides the error.
-const ERROR_HOLD_MS = 2000;
 
 export class Dialogs {
     constructor(backdrop) {
@@ -247,11 +245,12 @@ export class Dialogs {
         modal._kelpFingerprint = icon;
         box.insert_child_below(icon, entry);
         const asks = text => /finger/i.test(text ?? '');
-        const finger = label => label.visible && asks(label.text);
-        // The line that asks for a finger is not shown while the icon is:
-        // the icon asks. The shell shows and hides the line with show() and
-        // hide(), which here only note what it wants, and sync() decides.
+        // The lines about a finger are not written while the icon is shown:
+        // the icon asks for a finger, and shakes and turns red for a miss.
+        // The shell shows and hides the two lines with show() and hide(),
+        // which here only note what it wants, and sync() decides.
         let wanted = info.visible;
+        let errorWanted = error.visible;
         info.show = () => {
             wanted = true;
             sync();
@@ -260,55 +259,25 @@ export class Dialogs {
             wanted = false;
             sync();
         };
-        // The error that a finger did not match stays ERROR_HOLD_MS when
-        // the shell hides it for the next request of a finger, which is not
-        // written. Its show() and hide() are taken over in the same way.
-        let errorWanted = error.visible;
-        let errorHold = 0;
-        const clearHold = () => {
-            if (errorHold)
-                GLib.source_remove(errorHold);
-            errorHold = 0;
-        };
         error.show = () => {
             errorWanted = true;
-            clearHold();
-            if (error.visible) {
-                // Held: no notify::visible, so the miss is traced here,
-                // and the text comes back if it was fading out.
-                if (finger(error))
-                    icon.retrace();
-                if (rowOpen && row.opacity < 255)
-                    easeRow({opacity: 255, duration: ROW_FADE_MS});
-                return;
-            }
-            error.visible = true;
+            sync();
+            if (asks(error.text))
+                icon.retrace();
         };
         error.hide = () => {
             errorWanted = false;
-            if (finger(error) && wanted && asks(info.text) && !entry.visible) {
-                errorHold ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, ERROR_HOLD_MS, () => {
-                    errorHold = 0;
-                    fadeRowOut(() => {
-                        if (!errorWanted)
-                            error.visible = false;
-                    });
-                    return GLib.SOURCE_REMOVE;
-                });
-                return;
-            }
-            clearHold();
-            error.visible = false;
+            sync();
         };
-        icon.connect('destroy', clearHold);
         const sync = () => {
             // Asked for, or not matched and asked for again in a moment.
             const asked = wanted && asks(info.text);
-            const shown = !entry.visible &&
-                (asked || (icon.shown && finger(error)));
+            const missed = errorWanted && asks(error.text);
+            const shown = !entry.visible && (asked || (icon.shown && missed));
             icon.visible = shown;
             icon.setShown(shown);
             info.visible = wanted && !(asked && shown);
+            error.visible = errorWanted && !(missed && shown);
             syncRow(true);
         };
         // The shell keeps the row of the two messages at its height when
@@ -333,14 +302,6 @@ export class Dialogs {
                         then?.();
                 },
             });
-        };
-        /** The text of the row fades out, then done(). */
-        const fadeRowOut = done => {
-            if (!animated() || row.opacity === 0) {
-                done();
-                return;
-            }
-            easeRow({opacity: 0, duration: ROW_FADE_MS}, done);
         };
         const syncRow = animate => {
             const open = info.visible || error.visible;
@@ -386,14 +347,7 @@ export class Dialogs {
         }
         info.connectObject('notify::text', sync, icon);
         entry.connectObject('notify::visible', sync, icon);
-        error.connectObject('notify::visible', () => {
-            if (finger(error))
-                icon.retrace();
-            sync();
-        }, 'notify::text', () => {
-            if (finger(error))
-                icon.retrace();
-        }, icon);
+        error.connectObject('notify::text', sync, icon);
         sync();
         rowOpen = null;
         syncRow(false);
