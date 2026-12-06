@@ -1895,7 +1895,7 @@ class Minimap {
             let card = this._monitorCards.get(monitor);
             if (!card) {
                 const surface = new St.BoxLayout({
-                    style_class: 'kelp-card kelp-minimap',
+                    style_class: 'kelp-card kelp-minimap kelp-monitor-card',
                     orientation: VERTICAL,
                     reactive: true,
                 });
