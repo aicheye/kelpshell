@@ -49,6 +49,9 @@ const CLOSE_SCALE = 0.96;
 // The row of messages under the fingerprint or the password field opens to
 // its height and closes to none over ROW_MS.
 const ROW_MS = 200;
+// ms a finger that did not match stays written there. The reader asks for
+// a finger again at once, and the shell then hides the error.
+const ERROR_HOLD_MS = 2000;
 
 export class Dialogs {
     constructor(backdrop) {
@@ -254,6 +257,40 @@ export class Dialogs {
             wanted = false;
             sync();
         };
+        // The error that a finger did not match stays ERROR_HOLD_MS when
+        // the shell hides it for the next request of a finger, which is not
+        // written. Its show() and hide() are taken over in the same way.
+        let errorWanted = error.visible;
+        let errorHold = 0;
+        const clearHold = () => {
+            if (errorHold)
+                GLib.source_remove(errorHold);
+            errorHold = 0;
+        };
+        error.show = () => {
+            errorWanted = true;
+            clearHold();
+            // Already shown, held: no notify::visible, so the miss is
+            // traced here.
+            if (error.visible && finger(error))
+                icon.retrace();
+            error.visible = true;
+        };
+        error.hide = () => {
+            errorWanted = false;
+            if (finger(error) && wanted && asks(info.text) && !entry.visible) {
+                errorHold ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, ERROR_HOLD_MS, () => {
+                    errorHold = 0;
+                    if (!errorWanted)
+                        error.visible = false;
+                    return GLib.SOURCE_REMOVE;
+                });
+                return;
+            }
+            clearHold();
+            error.visible = false;
+        };
+        icon.connect('destroy', clearHold);
         const sync = () => {
             // Asked for, or not matched and asked for again in a moment.
             const asked = wanted && asks(info.text);
