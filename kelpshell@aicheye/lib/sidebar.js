@@ -3258,9 +3258,10 @@ class MediaCard {
      * window shows the track already. The card would change player with
      * the focus, and show a paused player while the focused one plays.
      *
-     * A change from one open player to another, as when a new one starts
-     * playing, is the switch of _choose(): the new player comes forward
-     * from the card behind. animate: false draws the change in one step.
+     * A change of player, as when a new one starts playing or the shown
+     * one is closed, is the switch of _choose(): the new player comes
+     * forward from the card behind. animate: false draws the change in one
+     * step.
      */
     _pick(animate = true) {
         const all = this._players();
@@ -3286,7 +3287,9 @@ class MediaCard {
         if (!all.includes(this._chosen) || playing.some(p => this._since.get(p) > this._chosenAt))
             this._chosen = null;
         const next = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
-        if (animate && kept && next && next !== kept) {
+        // Also when the shown player has gone: the card that goes back
+        // stands for it, and fades out there when no card stays behind.
+        if (animate && this._player && next && next !== this._player) {
             // The picture for a switch is on its way, and the switch draws
             // the player shown by then.
             if (this._snapshotId)
@@ -3458,7 +3461,9 @@ class MediaCard {
         ghost.set_scale(goScale, goScale);
         ghost.height = lerp(ghost.fromHeight, this._card.height);
         ghost.translation_y = lerp(0, peek) + goDip * s * arc;
-        ghost.opacity = Math.round(lerp(255, MEDIA_STACK_OPACITY));
+        // To the opacity of the card behind, or out when there is none
+        // after the switch: the player it showed has gone.
+        ghost.opacity = Math.round(lerp(255, this._stackShown ? MEDIA_STACK_OPACITY : 0));
         const card = this._card;
         const comeScale = lerp(MEDIA_STACK_SCALE, 1);
         card.set_scale(comeScale, comeScale);
