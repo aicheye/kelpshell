@@ -6840,12 +6840,6 @@ export class Sidebar {
         // The shell would hide the cards in one frame when a window goes
         // fullscreen. They slide out and in here, see _syncFullscreen.
         Main.layoutManager.addChrome(this.actor, {affectsStruts: false, trackFullscreen: false});
-        // Under the lock screen: the shell puts chrome over everything it
-        // added before, the lock screen too, and the cards were drawn over
-        // it as it came down and while it waited to go up.
-        const shield = Main.layoutManager.screenShieldGroup;
-        if (shield?.get_parent() === this.actor.get_parent())
-            this.actor.get_parent().set_child_below_sibling(this.actor, shield);
         this._covered = false;
         this._peek = false;      // shown over a fullscreen window, see peekUpdate
         this._held = false;      // the compositor is kept from unredirecting
