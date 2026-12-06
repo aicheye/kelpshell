@@ -32,6 +32,15 @@ const BLUR_BRIGHTNESS = 0.7;
 // SIDEBAR_IN_MS, with the darkening under it.
 const LOGIN_MS = 800;
 const LOGIN_SIDEBAR_AT = 300;
+// The shell and the session's apps are still starting when the session's
+// first frames are drawn, and the main loop stops for 50 to 200 ms at a
+// time then. The blurred wallpaper stays until 'startup-complete' and then
+// until the main loop has run QUIET_MS without a stop longer than
+// QUIET_GAP_MS, at most QUIET_LIMIT_MS: a fade that runs during the stops
+// skips most of its frames.
+const QUIET_MS = 100;
+const QUIET_GAP_MS = 12;
+const QUIET_LIMIT_MS = 1000;
 // The end of a session (_peelSession): the sidebar slides out and the
 // windows shrink to PEEL_SCALE and fade over PEEL_MS, leaving the wallpaper;
 // from PEEL_BLUR_AT ms the wallpaper blurs over ENDING_MS.
@@ -334,26 +343,27 @@ export class Tweaks {
     _openSession() {
         const layout = Main.layoutManager;
         const ui = layout.uiGroup;
-        // Everything the shell draws is in this group. While it is
-        // transparent every monitor shows the blurred wallpaper behind it,
-        // so the desktop clears out of it as the group comes in. The shell
-        // removes its own grey when its animation ends, so this stays until
-        // the fade is over.
-        ui.opacity = 0;
+        // Everything the shell draws is in this group. Every monitor shows
+        // the blurred wallpaper, and the desktop clears out of it. The shell
+        // removes its own grey when its animation ends, so the wallpaper
+        // stays until the fade is over.
         const backdrop = wallpaperCover();
-        global.stage.insert_child_below(backdrop, null);
         this._startupBackdrop = backdrop;
         // The sidebar is made later in the same enable(), before the first
-        // frame: it waits off screen, with the darkening under it off, and
-        // slides in once the desktop is mostly clear.
-        this._sidebarLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
-            this._sidebarLater = 0;
+        // frame. While the blurred wallpaper covers the desktop it is drawn
+        // in its place under it, so the work of its first frame is done
+        // before the fade. When the fade starts it moves off screen, with
+        // the darkening under it off, and slides in once the fade has
+        // cleared most of the desktop.
+        let made = false;
+        let fading = false;
+        const slideIn = () => {
             const actor = this.sidebar?.actor;
             if (!actor || !this._startupBackdrop)
-                return GLib.SOURCE_REMOVE;
+                return;
+            const fade = this.sidebar.tiling?.fade;
             actor.translation_x = -(actor.x + actor.width);
             actor.opacity = 0;
-            const fade = this.sidebar.tiling?.fade;
             fade?.fadeTo(0);
             actor.ease({
                 translation_x: 0,
@@ -367,6 +377,12 @@ export class Tweaks {
                 fade?.fadeTo(1, SIDEBAR_IN_MS);
                 return GLib.SOURCE_REMOVE;
             });
+        };
+        this._sidebarLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._sidebarLater = 0;
+            made = true;
+            if (fading)
+                slideIn();
             return GLib.SOURCE_REMOVE;
         });
 
@@ -397,14 +413,32 @@ export class Tweaks {
             global.window_group.show();
             global.top_window_group.show();
             reveal();
-            ui.ease({
-                opacity: 255,
-                duration: LOGIN_MS,
-                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
-                onStopped: () => this._endSessionOpening(),
+            // The blurred wallpaper lies over the desktop and fades out.
+            // That is the same cross-fade as the desktop fading in over it,
+            // but the desktop is drawn once per frame: a group with an
+            // opacity below 255 is drawn into a texture the size of the
+            // stage first, every frame, windows and all.
+            global.stage.add_child(backdrop);
+            this._fadeWhenQuiet = () => this._whenQuiet(() => {
+                fading = true;
+                if (made)
+                    slideIn();
+                backdrop.ease({
+                    opacity: 0,
+                    duration: LOGIN_MS,
+                    mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+                    onStopped: finished => {
+                        if (finished)
+                            this._endSessionOpening();
+                    },
+                });
             });
             this._stopOverviewOpening();
         } else {
+            // The shell fades the group in itself, over the backdrop, now.
+            fading = true;
+            ui.opacity = 0;
+            global.stage.insert_child_below(backdrop, null);
             layout.connectObject('startup-prepared', () => {
                 ui.opacity = 0;
                 reveal();
@@ -415,8 +449,11 @@ export class Tweaks {
             // transparent, to fade them in over a second.
             reveal();
             this._restoreStartupOverview();
-            if (!ui.get_transition('opacity'))
+            if (this._fadeWhenQuiet)
+                this._fadeWhenQuiet();
+            else if (!ui.get_transition('opacity'))
                 this._endSessionOpening();
+            this._fadeWhenQuiet = null;
         }, this);
     }
 
@@ -587,7 +624,29 @@ export class Tweaks {
         }
     }
 
+    /** Call fn once the main loop runs without stops, see QUIET_MS. */
+    _whenQuiet(fn) {
+        const start = GLib.get_monotonic_time();
+        let last = start;
+        let quietSince = start;
+        this._quietId = GLib.timeout_add(GLib.PRIORITY_HIGH, 2, () => {
+            const now = GLib.get_monotonic_time();
+            if (now - last > QUIET_GAP_MS * 1000)
+                quietSince = now;
+            last = now;
+            if (now - quietSince < QUIET_MS * 1000 && now - start < QUIET_LIMIT_MS * 1000)
+                return GLib.SOURCE_CONTINUE;
+            this._quietId = 0;
+            fn();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _endSessionOpening() {
+        if (this._quietId)
+            GLib.source_remove(this._quietId);
+        this._quietId = 0;
+        this._fadeWhenQuiet = null;
         Main.layoutManager.uiGroup.opacity = 255;
         this._startupBackdrop?.destroy();
         this._startupBackdrop = null;
