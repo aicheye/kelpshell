@@ -6722,6 +6722,10 @@ class AirPodsLevels {
 // connect by themselves once a bud is out of the case (lib/airpods.js). It
 // goes after a few seconds, when a bud comes out of the case, or when the
 // lid closes.
+// ms between looks at the sidebar while the AirPods card waits for it to
+// come in, see AirPodsPopup._show().
+const AIRPODS_WAIT_POLL_MS = 50;
+
 class AirPodsPopup {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -6748,6 +6752,9 @@ class AirPodsPopup {
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        // A card that waits for the sidebar to come in, see _show().
+        this._waiting = null;
+        this._waitId = 0;
         // The arrivals, by AirPods, made as AirPods are known so that their
         // sheet is read before the card first comes.
         this._turns = new Map();
@@ -6882,6 +6889,11 @@ class AirPodsPopup {
 
     /** ms: hide after this long, 0 for not. */
     _hideAfter(ms) {
+        // A card that waits for the sidebar counts from when it comes.
+        if (this._waiting && ms) {
+            this._waiting.hideMs = ms;
+            return;
+        }
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
@@ -6894,7 +6906,33 @@ class AirPodsPopup {
         });
     }
 
+    /**
+     * Whether the sidebar is where it stays. At a login it is drawn under
+     * the cover of the shell's start and then slides in, see
+     * lib/tweaks.js; the card beside it comes after it.
+     */
+    _sidebarIn() {
+        const actor = this._sidebar.actor;
+        return !Main.layoutManager._startingUp && actor.mapped &&
+            actor.translation_x === 0 && actor.opacity === 255 &&
+            !actor.get_transition('translation-x');
+    }
+
     _show(pods, battery) {
+        if (!this._sidebarIn()) {
+            this._waiting = {pods, battery, hideMs: this._waiting?.hideMs ?? 0};
+            this._waitId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, AIRPODS_WAIT_POLL_MS, () => {
+                if (!this._sidebarIn())
+                    return GLib.SOURCE_CONTINUE;
+                this._waitId = 0;
+                const waiting = this._waiting;
+                this._waiting = null;
+                this._show(waiting.pods, waiting.battery);
+                this._hideAfter(waiting.hideMs);
+                return GLib.SOURCE_REMOVE;
+            });
+            return;
+        }
         const fresh = !this.actor.visible || this.actor.opacity === 0 || isLeaving(this.actor) || pods !== this._pods;
         this._pods = pods;
         if (fresh) {
@@ -6967,11 +7005,20 @@ class AirPodsPopup {
     }
 
     hide() {
+        this._stopWaiting();
         this._hideAfter(0);
         hideBeside(this.actor);
     }
 
+    _stopWaiting() {
+        if (this._waitId)
+            GLib.source_remove(this._waitId);
+        this._waitId = 0;
+        this._waiting = null;
+    }
+
     destroy() {
+        this._stopWaiting();
         this._hideAfter(0);
         this._unwatchMenus();
         if (this._placeLater)
