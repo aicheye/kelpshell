@@ -5553,7 +5553,7 @@ class VolumeFlyout {
         });
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
         surface.add_child(this._bar);
-        this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
+        this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
