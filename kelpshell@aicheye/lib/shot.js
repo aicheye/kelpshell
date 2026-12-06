@@ -197,7 +197,7 @@ export class Shot {
         this._cell = null;       // the icon in the sidebar the pointer is on
         this._cards = new Map(); // a card of the sidebar -> its picture over the darkening
         this._cardTickId = 0;
-        this.sidebar = null;     // set by extension.js
+        this.sidebar = null;     // set by lib/kelpshell.js
     }
 
     enable() {

@@ -155,7 +155,7 @@ export class Overview {
         this._thumbs = new Map();    // Meta.Window -> node
         this._rows = new Map();      // workspace -> node
         this._pool = [];             // row widgets that are not used now
-        this.sidebar = null;         // lib/sidebar.js, set by extension.js
+        this.sidebar = null;         // lib/sidebar.js, set by lib/kelpshell.js
         this._away = false;          // the sidebar is sent away for the overview
     }
 

@@ -94,6 +94,7 @@ import {KineticScroll} from './kinetic.js';
 import {picture} from './picture.js';
 import {easeSettled} from './settle.js';
 import {endRehearsal} from './warm.js';
+import {kept} from './kept.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
@@ -147,7 +148,7 @@ const TERMINALS = ['ghostty', 'kitty', 'alacritty', 'foot', 'wezterm', 'ptyxis',
     'gnome-terminal', 'console', 'tilix', 'konsole', 'terminator', 'blackbox', 'xterm'];
 
 // Kept across disable and enable.
-let saved = [];
+const clipStore = kept('clipboard', () => ({saved: []}));
 
 // What tells two entries apart. For an image it is a checksum of its data.
 function textKey(text) {
@@ -186,7 +187,7 @@ export class Clipboard {
     }
 
     enable() {
-        this._entries = saved;
+        this._entries = clipStore.saved;
         this._selection = global.display.get_selection();
         this._selection.connectObject('owner-changed',
             (_s, type) => this._onOwnerChanged(type), this);
@@ -340,7 +341,7 @@ export class Clipboard {
         this._glyphs.disable();
         this._keyboard = null;
         this._caret = null;
-        saved = this._entries;
+        clipStore.saved = this._entries;
     }
 
     // ---- the text cursor ----
@@ -476,7 +477,7 @@ export class Clipboard {
     _add(entry) {
         this._entries = [entry, ...this._entries.filter(e => e.key !== entry.key)]
             .slice(0, this._max());
-        saved = this._entries;
+        clipStore.saved = this._entries;
         if (this.isOpen)
             this._render(0);
     }
@@ -485,12 +486,12 @@ export class Clipboard {
         if (!this._entries[index])
             return;
         this._entries = this._entries.filter((_e, i) => i !== index);
-        saved = this._entries;
+        clipStore.saved = this._entries;
         this._render(Math.min(index, this._entries.length - 1));
     }
 
     _clear() {
-        this._entries = saved = [];
+        this._entries = clipStore.saved = [];
         this._render(0);
     }
 

@@ -35,6 +35,7 @@ import {decorateSwitch} from './wsslide.js';
 import {cropOf, hasRule, holdFrame, visibleRect} from './crop.js';
 import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
+import {kept as keptStore} from './kept.js';
 
 const MIN_COLUMN_WIDTH = 160;
 const MIN_PROPORTION = 0.1;
@@ -197,8 +198,8 @@ const FLY_IN_MS = 250;
 
 // The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
-// (extension.js). See Tiling._save() for what is kept.
-let savedLayout = null;
+// (lib/kelpshell.js). See Tiling._save() for what is kept.
+const layoutStore = keptStore('tiling', () => ({savedLayout: null}));
 
 /**
  * The extension is disabled while the screen is locked. The window actors
@@ -206,7 +207,7 @@ let savedLayout = null;
  * to their frames, and the windows floated by hand are no longer kept above.
  */
 export function dropSavedLayout() {
-    const saved = savedLayout;
+    const saved = layoutStore.savedLayout;
     if (!saved?.kept)
         return;
     saved.kept = false;
@@ -4224,7 +4225,7 @@ export class Tiling {
         this._flying = new Set();   // windows a copy of which moves to their place, see _flyIn
         this.ring = new FocusRing(this);
         this.dropHint = new DropHint();
-        // this.glass: the Glass of lib/glass.js, set by extension.js before
+        // this.glass: the Glass of lib/glass.js, set by lib/kelpshell.js before
         // this, because the fade asks it for a layer.
         this.fade = new EdgeFade(this);
         this.fade.enable();
@@ -4334,7 +4335,7 @@ export class Tiling {
     }
 
     /**
-     * Give the windows that are open their tiles. extension.js calls this
+     * Give the windows that are open their tiles. lib/kelpshell.js calls this
      * once the sidebar is enabled: the places on a strip with a fullscreen
      * window depend on the room the sidebar takes (peekSink).
      *
@@ -4356,7 +4357,7 @@ export class Tiling {
      * unlock is the last one before the lock.
      */
     disable(keep = false) {
-        savedLayout = this._save(keep);
+        layoutStore.savedLayout = this._save(keep);
 
         global.display.disconnectObject(this);
         global.window_manager.disconnectObject(this);
@@ -5677,8 +5678,8 @@ export class Tiling {
     _adopt() {
         const wins = global.display.list_all_windows();
         const live = new Set(wins);
-        const saved = savedLayout;
-        savedLayout = null;
+        const saved = layoutStore.savedLayout;
+        layoutStore.savedLayout = null;
         if (saved) {
             for (const win of saved.floating.filter(w => live.has(w)))
                 this.floating.add(win);

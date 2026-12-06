@@ -220,6 +220,8 @@ gnome-extensions enable kelpshell@aicheye
 
 The script links the extension into `~/.local/share/gnome-shell/extensions`, so a `git pull` updates it at the next login. It also creates `~/.config/kelpshell/config.jsonc` if there is none.
 
+`dev/reload.sh` loads the code in `lib/` and the stylesheets again in the running session, without logging out. A change to `extension.js` or to a native module still needs a new login.
+
 ### Native modules
 
 Five small C modules add what a shell extension cannot do in JavaScript: a title bar for apps that would otherwise draw a fallback frame (Spotify and other Chromium apps), dragging a file from the downloads pile into a window, even touchpad scrolling, the right size for X11 windows (a fullscreen VLC, for example) after a monitor with another scale is connected or removed, and the glow on a monitor that is recorded or shared. `install.sh` builds them when `gcc` is installed. Everything else works without them.

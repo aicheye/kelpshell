@@ -21,14 +21,14 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import * as ShellConfig from 'resource:///org/gnome/shell/misc/config.js';
+import {kept} from './kept.js';
 
 // The module stays in the shell once loaded, so these outlive this part of
 // the extension being disabled and enabled, as it is on every lock of the
 // screen.
-let loaded = false;
+const nativeStore = kept('decorations', () => ({loaded: false, before: new Set()}));
 // The windows that were open when the module was loaded, by id. Their
 // clients had drawn their frames already.
-let before = new Set();
 
 export class Decorations {
     /**
@@ -91,20 +91,20 @@ export class Decorations {
      * its decorations, so the window has no frame of the client's.
      */
     serves(win) {
-        return this._pids.has(win.get_pid()) && !before.has(win.get_id());
+        return this._pids.has(win.get_pid()) && !nativeStore.before.has(win.get_id());
     }
 
     _load() {
-        if (loaded)
+        if (nativeStore.loaded)
             return;
         const [major] = ShellConfig.PACKAGE_VERSION.split('.');
         const dir = GLib.build_filenamev([this._path, 'native', major]);
         if (!GLib.file_test(GLib.build_filenamev([dir, 'libkelp-decorations.so']),
             GLib.FileTest.EXISTS))
             return;
-        before = new Set(global.display.list_all_windows().map(w => w.get_id()));
+        nativeStore.before = new Set(global.display.list_all_windows().map(w => w.get_id()));
         Gio.io_modules_load_all_in_directory(dir);
-        loaded = true;
+        nativeStore.loaded = true;
     }
 
     /** Read the served pids. True when they have changed. */
