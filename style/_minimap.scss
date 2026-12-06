@@ -198,6 +198,14 @@
   spacing: $space-3;
   padding: $space-2 0;
 }
+/* The card of a secondary monitor has its one row and no list: the list's
+   padding over and under the rows is the card's own. */
+.kelp-minimap.kelp-monitor-card {
+  padding: $space-4 $space-3;
+}
+.collapsed .kelp-minimap.kelp-monitor-card {
+  padding: $space-2 $space-2;
+}
 /* Collapsed, the card is 52px wide, so the row is 42px and a 34px cell has
    $space-2 on every side. */
 .collapsed .kelp-ws {
