@@ -1349,6 +1349,8 @@ class Preview {
 const REST_OPACITY = 150;
 // Size of the icon that follows the pointer in a drag, px.
 const DRAG_ICON = 36;
+// px the chevron of a list that scrolls stands out of the list into the card's padding
+const MORE_OUT = 7;
 // The title line of the active workspace opens and closes in this time.
 const CAPTION_MS = 180;
 // The icons of a workspace grow in when it becomes the active one.
@@ -1398,7 +1400,40 @@ class Minimap {
             orientation: VERTICAL,
             reactive: true,
         });
-        surface.add_child(this._scroll);
+        // The list and, over its top and bottom edge, a chevron while there
+        // is more of it that way: a full list scrolls, which nothing showed.
+        const view = new St.Widget({layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true});
+        this._scroll.y_expand = true;
+        view.add_child(this._scroll);
+        this._more = [-1, 1].map(dir => {
+            const more = new St.Button({
+                style_class: 'kelp-ws-more',
+                child: new St.Icon({
+                    icon_name: dir < 0 ? 'pan-up-symbolic' : 'pan-down-symbolic',
+                    style_class: 'kelp-ws-more-icon',
+                }),
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: dir < 0 ? Clutter.ActorAlign.START : Clutter.ActorAlign.END,
+                x_expand: true,
+                y_expand: true,
+                // On the card's own padding at that edge, not over the icons.
+                translation_y: dir * MORE_OUT * scaleFactor(),
+                opacity: 0,
+                visible: false,
+            });
+            more.connect('clicked', () => {
+                const adj = this._scroll.vadjustment;
+                adj.ease(adj.value + dir * adj.page_size * 0.8, {
+                    duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                });
+            });
+            view.add_child(more);
+            return more;
+        });
+        const adj = this._scroll.vadjustment;
+        adj.connectObject('notify::value', () => this._syncMore(),
+            'changed', () => this._syncMore(), this);
+        surface.add_child(view);
         surface.connect('scroll-event', (_a, event) => this._onScroll(event));
         this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
 
@@ -2220,6 +2255,33 @@ class Minimap {
                 : new St.Icon({icon_name: 'application-x-executable', icon_size: DRAG_ICON / 2}));
         }
         return box;
+    }
+
+    /** A chevron at each end of the list that has more of it out of view. */
+    _syncMore() {
+        const adj = this._scroll?.vadjustment;
+        if (!adj || !this._more)
+            return;
+        const slack = 1;
+        const hidden = [adj.value > adj.lower + slack,
+            adj.value + adj.page_size < adj.upper - slack];
+        this._more.forEach((more, i) => {
+            const show = hidden[i];
+            if (show === more._shown)
+                return;
+            more._shown = show;
+            more.reactive = show;
+            if (show)
+                more.show();
+            more.ease({
+                opacity: show ? 255 : 0,
+                duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => {
+                    if (!more._shown)
+                        more.hide();
+                },
+            });
+        });
     }
 
     /** The rows that can move, in order. */
