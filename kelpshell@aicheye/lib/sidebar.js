@@ -2998,6 +2998,10 @@ const MEDIA_STACK_PEEK = 8;
 // The card behind: its scale, around its lower edge, and its opacity, 0 to 255.
 const MEDIA_STACK_SCALE = 0.92;
 const MEDIA_STACK_OPACITY = 150;
+// ms a player that leaves the list of players stays on the card and in the
+// stack. Firefox and Chromium turn CanPlay off and on again as a tab changes
+// its media, and GNOME's MprisSource takes the player out and puts it back.
+const MEDIA_LEAVE_MS = 1500;
 
 class MediaCard {
     constructor(sidebar) {
@@ -3151,17 +3155,19 @@ class MediaCard {
 
         this._source = new Mpris.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
+        this._leaving = new Map();   // player that left -> timeout id, see _players()
+        this._positions = new Map();   // player -> {position, length, at}, see _knownPosition()
+        this._barPlayer = null;   // the player whose position the bar shows
         // Every player is watched, because a player that starts playing
         // while the shown one is paused sends 'changed' only on itself.
         this._source.connectObject(
             'player-added', (_s, p) => {
+                this._stopLeaving(p);
+                p.disconnectObject(this);
                 p.connectObject('changed', () => this._onChanged(), this);
                 this._pick();
             },
-            'player-removed', (_s, p) => {
-                p.disconnectObject(this);
-                this._pick();
-            },
+            'player-removed', (_s, p) => this._onRemoved(p),
             this);
         for (const p of this._source.players)
             p.connectObject('changed', () => this._onChanged(), this);
@@ -3253,10 +3259,14 @@ class MediaCard {
      * the focus, and show a paused player while the focused one plays.
      */
     _pick() {
-        const all = this._source.players;
+        const all = this._players();
         for (const p of [...this._since.keys()]) {
             if (!all.includes(p))
                 this._since.delete(p);
+        }
+        for (const p of [...this._positions.keys()]) {
+            if (!all.includes(p))
+                this._positions.delete(p);
         }
         for (const p of all) {
             if (p.status !== 'Playing')
@@ -3275,6 +3285,7 @@ class MediaCard {
         this._syncStack();
         this._update();
         this._fetchCovers();
+        this._readOtherPositions();
     }
 
     /**
@@ -3377,6 +3388,10 @@ class MediaCard {
         }, true);
         ghost.set_pivot_point(0.5, 1);
         ghost.image = image;
+        // Going back it takes the height of the card in front, which opens
+        // or closes its bar for the player that comes: the card behind has
+        // that height.
+        ghost.fromHeight = this._card.height;
         this._stackBox.insert_child_above(ghost, this._back);
         this._back.opacity = 0;
         return ghost;
@@ -3418,6 +3433,7 @@ class MediaCard {
             ? [MEDIA_SWAP_DIP, -MEDIA_SWAP_RISE] : [-MEDIA_SWAP_RISE, MEDIA_SWAP_DIP];
         const goScale = lerp(1, MEDIA_STACK_SCALE);
         ghost.set_scale(goScale, goScale);
+        ghost.height = lerp(ghost.fromHeight, this._card.height);
         ghost.translation_y = lerp(0, peek) + goDip * s * arc;
         ghost.opacity = Math.round(lerp(255, MEDIA_STACK_OPACITY));
         const card = this._card;
@@ -3541,9 +3557,46 @@ class MediaCard {
         return !!url && !url.startsWith('file://') && !this._covers.has(url);
     }
 
+    /**
+     * The open players, in the order they came. A player that left stays
+     * for MEDIA_LEAVE_MS, so one that comes back by then does not take the
+     * stack away and back, or the card to another player and back. A player
+     * whose bus name is gone is not kept: it has closed.
+     */
+    _players() {
+        if (!this._source)
+            return [];
+        return [...this._source._players.values()]
+            .filter(p => p.canPlay || this._leaving.has(p));
+    }
+
+    _onRemoved(p) {
+        const open = this._source._players.get(p._busName) === p;
+        this._stopLeaving(p);
+        if (open) {
+            this._leaving.set(p, GLib.timeout_add(GLib.PRIORITY_DEFAULT, MEDIA_LEAVE_MS, () => {
+                this._leaving.delete(p);
+                if (!p.canPlay)
+                    p.disconnectObject(this);
+                this._pick();
+                return GLib.SOURCE_REMOVE;
+            }));
+            return;
+        }
+        p.disconnectObject(this);
+        this._pick();
+    }
+
+    _stopLeaving(p) {
+        const id = this._leaving.get(p);
+        if (id)
+            GLib.source_remove(id);
+        this._leaving.delete(p);
+    }
+
     /** The next player (1) or the one before (-1), in the order of the players. */
     _step(direction) {
-        const all = this._source.players;
+        const all = this._players();
         if (all.length < 2)
             return;
         // During a switch the next step waits for it to end, and plays
@@ -3559,7 +3612,7 @@ class MediaCard {
 
     /** A step of the mouse wheel over the card, or MEDIA_SCROLL px of a smooth scroll, goes to the next player. */
     _onScroll(event) {
-        if (this._source.players.length < 2)
+        if (this._players().length < 2)
             return Clutter.EVENT_PROPAGATE;
         switch (event.get_scroll_direction()) {
         case Clutter.ScrollDirection.DOWN:
@@ -3602,7 +3655,7 @@ class MediaCard {
 
     /** The edge of the stack shows while there is more than one player. */
     _syncStack() {
-        const shown = this._source.players.length > 1;
+        const shown = this._players().length > 1;
         if (shown === this._stackShown)
             return;
         this._stackShown = shown;
@@ -3652,9 +3705,26 @@ class MediaCard {
         });
     }
 
-    /** Read the position now, and keep reading it while the player plays. */
+    /**
+     * Read the position now, and keep reading it while the player plays.
+     *
+     * On a change of player the bar shows the new player's position at
+     * once: the one last read, moved on by the time since while it plays,
+     * see _knownPosition(). Without it the bar showed the last player's
+     * position until the read came back, and a player with no position
+     * kept the last player's bar for BAR_CLOSE_MS, a wait meant for one
+     * player between two videos.
+     */
     _syncProgress() {
-        const playing = this._player?.status === 'Playing';
+        const p = this._player;
+        if (p !== this._barPlayer) {
+            this._barPlayer = p;
+            const length = p ? this._trackLength(p) : 0;
+            const position = this._knownPosition(p, length);
+            this._showPosition(position, length);
+            this._wantBar(length > 0, true);
+        }
+        const playing = p?.status === 'Playing';
         if (playing && !this._tickId) {
             this._tickId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
                 this._readPosition();
@@ -3675,6 +3745,50 @@ class MediaCard {
             this._details.setPosition(NaN, 0);
             return;
         }
+        this._queryPosition(p, position => {
+            // The card was destroyed, or the player or track changed,
+            // while the call was out.
+            if (!this._source || this._player !== p || this._trackLength(p) !== length)
+                return;
+            this._wantBar(Number.isFinite(position));
+            this._showPosition(position, length);
+        });
+    }
+
+    /** Read the position of the players that are not shown, for a switch to one. */
+    _readOtherPositions() {
+        for (const p of this._players()) {
+            if (p !== this._player && this._trackLength(p) > 0)
+                this._queryPosition(p, () => {});
+        }
+    }
+
+    _showPosition(position, length) {
+        if (Number.isFinite(position) && length > 0) {
+            this._progress.fraction = Math.max(0, Math.min(1, position / length));
+            this._elapsed.text = clockTime(Math.min(position, length));
+            this._length.text = clockTime(length);
+        }
+        this._details.setPosition(position, length);
+    }
+
+    /**
+     * Where p's track is now, from the last position read: moved on by the
+     * time since while p plays. 0 when none was read for this track.
+     */
+    _knownPosition(p, length) {
+        const known = p && this._positions.get(p);
+        if (!known || known.length !== length || length <= 0)
+            return length > 0 ? 0 : NaN;
+        const since = p.status === 'Playing' ? GLib.get_monotonic_time() - known.at : 0;
+        return Math.min(length, known.position + since);
+    }
+
+    /** done(position): p's position in microseconds, NaN when it gives none. It is also kept, see _knownPosition(). */
+    _queryPosition(p, done) {
+        if (!p?._busName)
+            return;
+        const length = this._trackLength(p);
         Gio.DBus.session.call(
             p._busName, '/org/mpris/MediaPlayer2', 'org.freedesktop.DBus.Properties', 'Get',
             new GLib.Variant('(ss)', ['org.mpris.MediaPlayer2.Player', 'Position']),
@@ -3687,23 +3801,22 @@ class MediaCard {
                 } catch {
                     position = NaN;
                 }
-                // The card was destroyed, or the player or track changed,
-                // while the call was out.
-                if (!this._source || this._player !== p || this._trackLength(p) !== length)
+                if (!this._source)
                     return;
-                this._wantBar(Number.isFinite(position));
-                if (Number.isFinite(position)) {
-                    this._progress.fraction = Math.max(0, Math.min(1, position / length));
-                    this._elapsed.text = clockTime(Math.min(position, length));
-                    this._length.text = clockTime(length);
-                }
-                this._details.setPosition(position, length);
+                if (Number.isFinite(position))
+                    this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
+                else
+                    this._positions.delete(p);
+                done(position);
             });
     }
 
-    /** Whether there is a position to show. */
-    _wantBar(open) {
-        if (open || !this.actor.mapped) {
+    /**
+     * Whether there is a position to show. now: close without the wait of
+     * BAR_CLOSE_MS, for a change of player.
+     */
+    _wantBar(open, now = false) {
+        if (open || now || !this.actor.mapped) {
             if (this._barCloseId)
                 GLib.source_remove(this._barCloseId);
             this._barCloseId = 0;
@@ -3852,7 +3965,7 @@ class MediaCard {
 
     /** Fetch the covers of the players that are not shown. */
     _fetchCovers() {
-        for (const p of this._source.players) {
+        for (const p of this._players()) {
             const url = p.trackCoverUrl;
             if (url && !url.startsWith('file://'))
                 this._fetchCover(url, () => {});
@@ -3864,7 +3977,7 @@ class MediaCard {
      * MEDIA_COVERS_KEPT.
      */
     _trimCovers() {
-        const shown = new Set(this._source.players.map(p => p.trackCoverUrl));
+        const shown = new Set(this._players().map(p => p.trackCoverUrl));
         for (const [url, file] of this._covers) {
             if (this._covers.size <= MEDIA_COVERS_KEPT)
                 break;
@@ -3900,6 +4013,9 @@ class MediaCard {
         if (this._barCloseId)
             GLib.source_remove(this._barCloseId);
         this._barCloseId = 0;
+        for (const id of this._leaving.values())
+            GLib.source_remove(id);
+        this._leaving.clear();
         for (const p of this._source._players.values())
             p.disconnectObject(this);
         this._source.disconnectObject(this);
