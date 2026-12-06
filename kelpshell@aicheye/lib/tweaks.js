@@ -27,6 +27,10 @@ import {holdTransitions} from './settle.js';
 // blurred: radius px before the scale factor, brightness from 0 to 1.
 const BLUR_RADIUS = 40;
 const BLUR_BRIGHTNESS = 0.7;
+// The start of a session shows the wallpaper blurred at full brightness:
+// at BLUR_BRIGHTNESS the screen went darker as the session took over from
+// the login screen and lighter again as the fade cleared it.
+const LOGIN_BRIGHTNESS = 1;
 // The start of a session: the desktop clears out of the blurred wallpaper
 // over LOGIN_MS; from LOGIN_SIDEBAR_AT ms the sidebar slides in over
 // SIDEBAR_IN_MS, with the darkening under it.
@@ -80,7 +84,7 @@ const BANNER_ALIGN = {
  * on black. It is a clone of the shell's backgrounds, so it is drawn while
  * the group they are in is hidden or clear.
  */
-function wallpaperCover() {
+function wallpaperCover(brightness = BLUR_BRIGHTNESS) {
     const cover = new Clutter.Actor({
         background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
     });
@@ -92,7 +96,7 @@ function wallpaperCover() {
     const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
     wallpaper.add_effect(new Shell.BlurEffect({
         radius: BLUR_RADIUS * scale,
-        brightness: BLUR_BRIGHTNESS,
+        brightness,
         mode: Shell.BlurMode.ACTOR,
     }));
     cover.add_child(wallpaper);
@@ -347,7 +351,7 @@ export class Tweaks {
         // the blurred wallpaper, and the desktop clears out of it. The shell
         // removes its own grey when its animation ends, so the wallpaper
         // stays until the fade is over.
-        const backdrop = wallpaperCover();
+        const backdrop = wallpaperCover(LOGIN_BRIGHTNESS);
         this._startupBackdrop = backdrop;
         // The sidebar is made later in the same enable(), before the first
         // frame. While the blurred wallpaper covers the desktop it is drawn
