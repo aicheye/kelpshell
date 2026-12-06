@@ -5885,6 +5885,25 @@ class VolumeRow {
         this._flyout = new VolumeFlyout(sidebar);
         this._stream = null;
         this._collapsed = false;
+        // GNOME's volume OSD, the large card with the device name, is not
+        // shown while the sidebar shows the level, see _levelPlace().
+        const osd = Main.osdWindowManager;
+        const isVolume = icon => (icon?.names ?? []).some(n => n.startsWith('audio-volume')) ||
+            String(icon?.to_string?.() ?? '').includes('audio-volume');
+        const ownLevel = () => this._levelPlace() !== null;
+        this._osdShow = osd.show;
+        this._osdShowAll = osd.showAll;
+        const show = this._osdShow, showAll = this._osdShowAll;
+        osd.show = function (monitor, icon, ...rest) {
+            if (isVolume(icon) && ownLevel())
+                return;
+            show.call(this, monitor, icon, ...rest);
+        };
+        osd.showAll = function (icon, ...rest) {
+            if (isVolume(icon) && ownLevel())
+                return;
+            showAll.call(this, icon, ...rest);
+        };
         // Told each level the slider shows, also the ones AirPods send
         // before PipeWire has them: fn(level, fromUser).
         this._levelWatchers = new Set();
@@ -6009,8 +6028,21 @@ class VolumeRow {
         this._toldStream = this._stream;
         for (const fn of this._levelWatchers)
             fn(level);
-        if (changed && this._collapsed && this._mute.mapped)
-            this._flyout.show(level, this._mute);
+        const place = changed ? this._levelPlace() : null;
+        if (place && place !== true)
+            this._flyout.show(level, place);
+    }
+
+    /**
+     * Where the sidebar shows a change of the level: the speaker icon of
+     * the collapsed sidebar, which the flyout comes out beside; true while
+     * the slider of the expanded sidebar is in sight and shows it; null
+     * while neither is.
+     */
+    _levelPlace() {
+        if (this._collapsed)
+            return this._mute?.mapped ? this._mute : null;
+        return this._slider?.mapped ? true : null;
     }
 
     _write(value) {
@@ -6034,6 +6066,8 @@ class VolumeRow {
     }
 
     destroy() {
+        Main.osdWindowManager.show = this._osdShow;
+        Main.osdWindowManager.showAll = this._osdShowAll;
         this._flyout.destroy();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
