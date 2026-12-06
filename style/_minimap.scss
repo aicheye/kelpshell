@@ -41,6 +41,21 @@
 .collapsed .kelp-ws-mark {
   border-radius: $radius-card-row-collapsed;
 }
+/* Collapsed, each workspace is a column of icons with no number, so each
+   one has a faint fill of its own, and more room between them: with the
+   same 4px as between the icons, the columns read as one. The active one
+   has the mark in place of it. */
+.collapsed .kelp-ws-list {
+  spacing: $space-3;
+}
+.collapsed .kelp-ws {
+  border-radius: $radius-card-row-collapsed;
+  background-color: $fill-subtle;
+}
+.collapsed .kelp-ws:hover,
+.collapsed .kelp-ws:focus {
+  background-color: $fill-hover;
+}
 .kelp-ws-list .kelp-ws:checked,
 .kelp-ws-list .kelp-ws:checked:hover,
 .kelp-ws-list .kelp-ws:checked:focus,

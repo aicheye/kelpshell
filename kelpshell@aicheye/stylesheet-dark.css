@@ -271,6 +271,24 @@
   border-radius: 11px;
 }
 
+/* Collapsed, each workspace is a column of icons with no number, so each
+   one has a faint fill of its own, and more room between them: with the
+   same 4px as between the icons, the columns read as one. The active one
+   has the mark in place of it. */
+.collapsed .kelp-ws-list {
+  spacing: 6px;
+}
+
+.collapsed .kelp-ws {
+  border-radius: 11px;
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.collapsed .kelp-ws:hover,
+.collapsed .kelp-ws:focus {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
 .kelp-ws-list .kelp-ws:checked,
 .kelp-ws-list .kelp-ws:checked:hover,
 .kelp-ws-list .kelp-ws:checked:focus,
