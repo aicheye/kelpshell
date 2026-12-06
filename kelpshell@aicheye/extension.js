@@ -152,6 +152,7 @@ export default class Kelpshell extends Extension {
                 // screen has moved: they stay until then.
                 global.window_group.show();
                 global.top_window_group.show();
+                this._shieldOverSidebar();
                 this._locking = {windows: windowsOut()};
                 sidebarOut(this.sidebar);
                 this.keys?.disable();
@@ -174,8 +175,10 @@ export default class Kelpshell extends Extension {
             this._enableUser();
             // The sidebar starts where its slide in starts, off the left
             // edge, so that it is not seen in its place first.
-            if (unlocking && this._userOn)
+            if (unlocking && this._userOn) {
+                this._shieldOverSidebar();
                 sidebarAway(this.sidebar);
+            }
             // It slides up once the parts have started (lib/lockmotion.js),
             // and the desktop comes in under it as at a login.
             if (unlocking && this._userOn) {
@@ -187,6 +190,21 @@ export default class Kelpshell extends Extension {
                 });
             }
         }
+    }
+
+    /**
+     * The lock screen over the sidebar while it comes down and while it
+     * waits to go up. The shell puts chrome over everything it added
+     * before, the lock screen too. Only the lock screen moves: under it,
+     * the sidebar was also under other chrome that covers the screen, and
+     * a drop on it found that chrome in its place.
+     */
+    _shieldOverSidebar() {
+        const shield = Main.layoutManager.screenShieldGroup;
+        const sidebar = this.sidebar?.actor;
+        const ui = shield?.get_parent();
+        if (ui && sidebar?.get_parent() === ui)
+            ui.set_child_above_sibling(shield, sidebar);
     }
 
     /** The rest of a lock: the user's parts go, the lock screen's come. */
