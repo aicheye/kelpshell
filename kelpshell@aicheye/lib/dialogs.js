@@ -46,6 +46,9 @@ const DIM = 0.36;
 // card shrinks to CLOSE_SCALE. The shell's own close is a fade of 100 ms.
 const CLOSE_MS = 200;
 const CLOSE_SCALE = 0.96;
+// The row of messages under the fingerprint or the password field opens to
+// its height and closes to none over ROW_MS.
+const ROW_MS = 200;
 
 export class Dialogs {
     constructor(backdrop) {
@@ -237,13 +240,58 @@ export class Dialogs {
         });
         modal._kelpFingerprint = icon;
         box.insert_child_below(icon, entry);
-        const finger = label => label.visible && /finger/i.test(label.text ?? '');
+        const asks = text => /finger/i.test(text ?? '');
+        const finger = label => label.visible && asks(label.text);
+        // The line that asks for a finger is not shown while the icon is:
+        // the icon asks. The shell shows and hides the line with show() and
+        // hide(), which here only note what it wants, and sync() decides.
+        let wanted = info.visible;
+        info.show = () => {
+            wanted = true;
+            sync();
+        };
+        info.hide = () => {
+            wanted = false;
+            sync();
+        };
         const sync = () => {
             // Asked for, or not matched and asked for again in a moment.
+            const asked = wanted && asks(info.text);
             const shown = !entry.visible &&
-                (finger(info) || (icon.shown && finger(error)));
+                (asked || (icon.shown && finger(error)));
             icon.visible = shown;
             icon.setShown(shown);
+            info.visible = wanted && !(asked && shown);
+            syncRow(true);
+        };
+        // The shell keeps the row of the two messages at its height when
+        // both are hidden. Here it has no height then.
+        const row = info.get_parent();
+        let rowOpen = null;
+        const syncRow = animate => {
+            const open = info.visible || error.visible;
+            if (!row || open === rowOpen)
+                return;
+            rowOpen = open;
+            const from = row.height;
+            row.remove_transition('height');
+            row.clip_to_allocation = true;
+            row.set_height(-1);
+            const [, natural] = row.get_preferred_height(row.width);
+            if (!animate || !row.mapped || !St.Settings.get().enable_animations) {
+                row.set_height(open ? -1 : 0);
+                return;
+            }
+            row.set_height(from);
+            row.ease({
+                height: open ? natural : 0,
+                duration: ROW_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onStopped: finished => {
+                    if (finished && open)
+                        row.set_height(-1);
+                },
+            });
         };
         // A match: the prompt is done and not dismissed, and closes next
         // (_close()) once the check mark is drawn. The shell's agent closes
@@ -257,7 +305,7 @@ export class Dialogs {
                 return emitDone.call(this, dismissed, ...rest);
             };
         }
-        info.connectObject('notify::visible', sync, 'notify::text', sync, icon);
+        info.connectObject('notify::text', sync, icon);
         entry.connectObject('notify::visible', sync, icon);
         error.connectObject('notify::visible', () => {
             if (finger(error))
@@ -268,5 +316,7 @@ export class Dialogs {
                 icon.retrace();
         }, icon);
         sync();
+        rowOpen = null;
+        syncRow(false);
     }
 }
