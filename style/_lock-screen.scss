@@ -205,7 +205,10 @@
   background-color: rgba(0, 0, 0, 0.25);
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 12px; /* own: the large entry of the lock screen */
-  padding: $space-5 $space-5;
+  /* 8px above and below: the shell gives the entry a height of its own,
+     and with 12px the text had less room than its line. At scale 2 the
+     dots of the password were cut off at their lower edge. */
+  padding: $space-4 $space-5;
 }
 .kelp-lock .login-dialog-prompt-entry:focus {
   box-shadow: inset 0 0 0 2px st-transparentize(st-mix(-st-accent-color, #ffffff, 60%), 0.2) !important;
