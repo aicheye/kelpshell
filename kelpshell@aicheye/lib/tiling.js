@@ -398,6 +398,7 @@ class Tile {
         this.places = new WeakMap();
         this.placed = false;
         this.arriving = false;  // sent from another monitor by a drop, see Tiling._leaveFor
+        this.arrivingFrom = -1; // the monitor it was sent from, see Tiling._leaveFor
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
@@ -7399,30 +7400,50 @@ export class Tiling {
      * seen at all. A copy of it flies, following the place as the strip
      * moves; the window itself is hidden until the copy lands. A place out
      * of view ends the flight at the edge it is behind.
+     *
+     * The copy is cut at the edges of the window's monitor, as the window
+     * is: a window reaching past the edge of the primary drew its part out
+     * of view on the monitor beside it for the whole flight.
+     *
+     * horizontal: fly along x (true) or y (false), as for a window coming
+     * from the monitor on that side; null takes the direction of the
+     * workspaces. Returns whether a flight started.
      */
-    _flyIn(win, side) {
+    _flyIn(win, side, horizontal = null) {
         const actor = win.get_compositor_private();
         if (!actor || !this.animator.enabled || !St.Settings.get().enable_animations)
-            return;
+            return false;
         // The surfaces, not the window actor: the actor carries the clip of
         // a window that is partly out of view, and a copy would repeat it.
         const source = actor.get_first_child() ?? actor;
         const clone = new Clutter.Clone({source, reactive: false});
         clone.set_pivot_point(0, 0);
+        const monitor = global.display.get_monitor_geometry(win.get_monitor());
+        const cut = new Clutter.Actor({
+            x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
+            clip_to_allocation: true,
+            reactive: false,
+        });
+        cut.add_child(clone);
         // Over the sidebar too: the drag started there.
-        Main.layoutManager.uiGroup.add_child(clone);
+        Main.layoutManager.uiGroup.add_child(cut);
         actor.remove_transition('opacity');
         actor.opacity = 0;
+        // In the coordinates of the monitor.
         const place = () => {
             const to = this.drawnRect(win);
             const frame = visibleRect(this.config, win);
             const buffer = win.get_buffer_rect();
             const k = frame.width > 0 ? to.width / frame.width : 1;
-            return {x: to.x - (frame.x - buffer.x) * k, y: to.y - (frame.y - buffer.y) * k, k, w: to.width};
+            return {
+                x: to.x - (frame.x - buffer.x) * k - monitor.x,
+                y: to.y - (frame.y - buffer.y) * k - monitor.y,
+                k,
+            };
         };
         const start = place();
-        const monitor = global.display.get_monitor_geometry(win.get_monitor());
-        const vertical = this.config.values.layout.verticalWorkspaces;
+        const vertical = horizontal === null
+            ? this.config.values.layout.verticalWorkspaces : !horizontal;
         const from = {
             x: start.x + (vertical ? 0 : side * monitor.width),
             y: start.y + (vertical ? side * monitor.height : 0),
@@ -7438,7 +7459,7 @@ export class Tiling {
         timeline.connect('new-frame', () => step(timeline.get_progress()));
         let gone = false;
         timeline.connect('stopped', () => {
-            clone.destroy();
+            cut.destroy();
             if (gone)
                 return;
             actor.opacity = 255;
@@ -7451,6 +7472,7 @@ export class Tiling {
             timeline.stop();
         }, clone);
         timeline.start();
+        return true;
     }
 
     /**
@@ -7530,6 +7552,7 @@ export class Tiling {
         if (!tile || !actor || !this.animator.enabled)
             return;
         tile.arriving = true;
+        tile.arrivingFrom = win.get_monitor();
         actor.remove_transition('opacity');
         actor.opacity = 0;
     }
@@ -7537,9 +7560,11 @@ export class Tiling {
     /**
      * A window a drop sent from another monitor (_leaveFor): Mutter moves
      * it there and the client answers some frames later. It is hidden for
-     * that time, then fades in at its place. When that place is out of
-     * view, behind an edge of the monitor, it is raised and looks in from
-     * that edge for a moment, so it is seen where it went.
+     * that time, then slides in to its place from the side the monitor it
+     * came from is on (_flyIn), or fades in there without animations of
+     * the extension. When that place is out of view, behind an edge of
+     * the monitor, it is raised and looks in from that edge for a moment,
+     * so it is seen where it went.
      */
     _arriveAcross(tile) {
         const actor = tile.actor;
@@ -7558,6 +7583,12 @@ export class Tiling {
                 actor.opacity = 255;
                 return GLib.SOURCE_REMOVE;
             }
+            // Only on the workspace on the screen: on another one the copy
+            // would fly in a window that is not there.
+            const shown = tile.win.is_on_all_workspaces() ||
+                tile.win.get_workspace() === global.workspace_manager.get_active_workspace();
+            if (shown && this._flyIn(tile.win, ...this._sideOf(tile.arrivingFrom, tile.win.get_monitor())))
+                return GLib.SOURCE_REMOVE;
             this._peekIn(tile);
             actor.ease({
                 opacity: 255,
@@ -7566,6 +7597,22 @@ export class Tiling {
             });
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    /**
+     * The side of monitor to that monitor from is on, as [side, horizontal]
+     * for _flyIn: -1 left or above, 1 right or below, along the axis
+     * between their middles that is longer.
+     */
+    _sideOf(from, to) {
+        const n = global.display.get_n_monitors();
+        if (from === undefined || from < 0 || from >= n || from === to)
+            return [1, true];
+        const a = global.display.get_monitor_geometry(from);
+        const b = global.display.get_monitor_geometry(to);
+        const dx = (a.x + a.width / 2) - (b.x + b.width / 2);
+        const dy = (a.y + a.height / 2) - (b.y + b.height / 2);
+        return Math.abs(dx) >= Math.abs(dy) ? [Math.sign(dx) || 1, true] : [Math.sign(dy) || 1, false];
     }
 
     moveToWorkspaceBy(delta) {
