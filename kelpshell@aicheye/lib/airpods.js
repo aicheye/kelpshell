@@ -1103,6 +1103,8 @@ class Pods {
         this.openedAt = GLib.get_monotonic_time();
         this._logged = new Set();
         log(`${this.name}: channel open`);
+        // See _receiveSource: the volume shown here goes to them once they play from here.
+        this._playedHere = false;
         this._send(HANDSHAKE);
         this._send(FEATURES);
         this._send(NOTIFICATIONS);
@@ -1379,12 +1381,19 @@ class Pods {
         }
         if (source !== this.source)
             log(`${this.name}: playing from ${source}${type === 0x01 ? ' (call)' : ''}`);
-        // Another device had them since they last played from here.
+        // Another device had them since they last played from here, or they
+        // play from here for the first time since their channel opened (at
+        // login, for one): their own level may not be the one shown here,
+        // which the output of PipeWire restored without telling them.
         if (source === 'other') {
             this._wasOther = true;
-        } else if (source === 'computer' && this._wasOther) {
-            this._wasOther = false;
-            this._manager.resendVolume(this);
+        } else if (source === 'computer' && (this._wasOther || !this._playedHere)) {
+            // Without an output yet nothing is sent: the next message from
+            // them that they play from here tries again.
+            if (this._manager.resendVolume(this)) {
+                this._wasOther = false;
+                this._playedHere = true;
+            }
         }
         this.source = source;
         if (!this._manager.switching)
@@ -2255,6 +2264,7 @@ export class AirPods {
      * in that time is answered with the one kept here, and not shown.
      * Sent to the transport, as BlueZ sends it on: the output of PipeWire
      * may have that level already, and setting it there sends nothing.
+     * Returns whether a level was sent.
      */
     resendVolume(pods) {
         const sink = this._sinkOf(pods);
@@ -2262,12 +2272,13 @@ export class AirPods {
         const max = Volume.getMixerControl().get_vol_max_norm();
         const volume = this._heldVolume?.get(address) ?? sink?.volume ?? null;
         if (volume === null || sink?.is_muted)
-            return;
+            return false;
         const level = Math.round(Math.min(1, volume / max) * TRANSPORT_VOLUME_MAX);
         this._keep ??= new Map();
         this._keep.set(pods, {level, until: GLib.get_monotonic_time() + VOLUME_KEEP_MS * 1000});
-        log(`${pods.name}: back here: the volume here again (${level}/${TRANSPORT_VOLUME_MAX})`);
+        log(`${pods.name}: playing from here: the volume here (${level}/${TRANSPORT_VOLUME_MAX})`);
         this._sendVolume(pods, level);
+        return true;
     }
 
     /** The level kept for pods by resendVolume, while it is kept. */
