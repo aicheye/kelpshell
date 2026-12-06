@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The fingerprint of the lock screen and the authentication prompt, drawn
-// here with Cairo: seven ridges, nested loops around a core, each one a
+// here with Cairo: the ridges of Adwaita's fingerprint icon, each one a
 // line with round ends. Drawn as lines, each ridge can be drawn along its
 // length, which is what the motions are made of:
 //
@@ -26,33 +26,35 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import St from 'gi://St';
 
-// The ridges, in a box of 1 by 1, as lines through points. Clock degrees:
-// 0 is the top, and they turn clockwise.
-const MIDDLE = [0.5, 0.53];
+// The ridges, in a box of 1 by 1, as lines through points: the middle
+// lines of Adwaita's auth-fingerprint-symbolic, whose box is 16 by 16 and
+// whose lines are 2 wide with round ends. Clock degrees: 0 is the top, and
+// they turn clockwise.
+const BOX = 16;
+const MIDDLE = [8, 7];
+
+function at(x, y) {
+    return [x / BOX, y / BOX];
+}
 
 function arc(r, from, to) {
     const points = [];
     const n = Math.max(4, Math.ceil(Math.abs(to - from) / 6));
     for (let i = 0; i <= n; i++) {
         const a = (from + (to - from) * i / n) * Math.PI / 180;
-        points.push([MIDDLE[0] + r * Math.sin(a), MIDDLE[1] - r * Math.cos(a)]);
+        points.push(at(MIDDLE[0] + r * Math.sin(a), MIDDLE[1] - r * Math.cos(a)));
     }
     return points;
 }
 
-function leg(r, side, y) {
-    return [[MIDDLE[0] + side * r, MIDDLE[1] + y]];
-}
-
 // [ring, points]: the ring says when a ridge is drawn, the core first.
 const RIDGES = [
-    [0, [...leg(0.075, -1, 0.14), ...arc(0.075, -90, 90), ...leg(0.075, 1, 0.26)]],
-    [1, [...leg(0.19, -1, 0.30), ...arc(0.19, -90, -12)]],
-    [1, [...arc(0.19, 14, 90), ...leg(0.19, 1, 0.12)]],
-    [2, [...leg(0.305, -1, 0.10), ...arc(0.305, -90, 58)]],
-    [2, [...arc(0.305, 82, 90), ...leg(0.305, 1, 0.28)]],
-    [3, arc(0.42, -118, -56)],
-    [3, arc(0.42, -38, 96)],
+    [0, [at(8, 7), at(8, 12), at(8.14, 13.3), at(8.5, 14.3), at(9, 15)]],
+    [1, [at(5, 8), ...arc(3, -90, 90), at(11, 12), at(11.1, 12.6), at(11.4, 13.1), at(12, 13.7)]],
+    [1, [at(5, 11), at(5, 14)]],
+    [2, [...arc(6, -58, -90), at(2, 12.06)]],
+    [2, [...arc(6, -29, 90), at(14, 8)]],
+    [2, [at(14, 11), at(14, 11.01)]],
 ].map(([ring, points]) => {
     const lengths = [0];
     for (let i = 1; i < points.length; i++) {
@@ -63,7 +65,7 @@ const RIDGES = [
 });
 
 // The width of a ridge, as a share of the size, and at least this many px.
-const WIDTH = 0.048;
+const WIDTH = 0.125;
 const MIN_WIDTH = 1.5;
 // The faint copy under the ridges that are not drawn yet.
 const GHOST = 0.2;
