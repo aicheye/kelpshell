@@ -95,20 +95,13 @@
 .collapsed .kelp-media-controls {
   spacing: 0;
 }
-/* The edge of a second card under the media card while more than one
-   player is open: narrower by the card's padding on each side, its top
-   behind the card. */
-.kelp-media-stack-shadow {
-  margin: 0 $space-5;
-  border-radius: 0 0 $radius-card-row $radius-card-row;
+/* The card behind the media card while more than one player is open: a
+   whole card, scaled down a little round its lower edge, which shows under
+   the media card (MediaCard in lib/sidebar.js). */
+.kelp-media-back-shadow {
+  border-radius: $radius-card;
   box-shadow: none;
 }
-.collapsed .kelp-media-stack-shadow {
-  margin: 0 $space-3;
-}
-.kelp-media-stack {
-  height: $space-3;
+.kelp-media-back {
   padding: 0;
-  border-top-width: 0;
-  border-radius: 0 0 $radius-card-row $radius-card-row;
 }
