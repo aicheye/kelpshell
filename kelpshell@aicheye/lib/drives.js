@@ -67,7 +67,11 @@ export class Drives {
                 id, mount,
                 name: mount.get_name(),
                 message: this._free.get(id) ?? '',
-                gicon: mount.get_icon(),
+                // The full colour icon of a disk in Adwaita is a pale box
+                // with no detail, which reads as a blank square at the
+                // size of the tray. The symbolic one is drawn in the
+                // colour of the text, as the other icons of the row are.
+                gicon: mount.get_symbolic_icon() ?? mount.get_icon(),
             };
         }).sort((a, b) => a.name.localeCompare(b.name));
         const ids = new Set(items.map(item => item.id));
