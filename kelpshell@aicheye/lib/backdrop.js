@@ -69,7 +69,7 @@ function restingPosition(actor) {
 // textures (four corners, four edges one pixel thick, the middle) that are
 // laid out around the wrapper.
 
-const shadowCache = new Map();   // spec as text -> {pad, slice, contents}
+const shadowCache = new Map();   // spec as text -> {pad, sliceX, sliceY, endX, endY, contents}
 
 /** Blur a row-major Float32Array with a box of the given odd width, along x or y. */
 function boxBlur(src, size, width, vertical) {
@@ -96,16 +96,33 @@ function boxBlur(src, size, width, vertical) {
 }
 
 /**
+ * The smallest box side the nine textures of a shadow are made for: two
+ * corners and the reach of the blur past each, plus one pixel.
+ */
+function shadowBody(radius, blur, y) {
+    const sigma = Math.max(0.5, blur / 2);
+    let width = Math.max(1, Math.round(Math.sqrt(4 * sigma * sigma + 1)));
+    if (width % 2 === 0)
+        width++;
+    return 2 * (radius + 3 * (width - 1) / 2 + Math.abs(y)) + 1;
+}
+
+/**
  * The textures of one shadow. radius, blur and y are px, the corner radius
  * of the box, the blur radius and the distance the shadow is moved down, as
  * in a CSS box-shadow. The shadow is black at opacity alpha.
  *
+ * boxW, boxH: the size of the box, given when it is smaller than the box
+ * the textures are made for (shadowBody()). A box that small is drawn from
+ * textures of its own size: squeezed corners would shrink the blur and
+ * spread the dark middle out to the edges.
+ *
  * pad: how far the shadow reaches past the box on every side.
- * slice: the side of a corner texture. Past it the shadow does not change
- * along the edge, so the edges and the middle can be stretched.
+ * sliceX, sliceY: the sides of a corner texture. Past them the shadow does
+ * not change along the edge, so the edges and the middle can be stretched.
  */
-function shadowTextures(radius, blur, y, alpha) {
-    const key = [radius, blur, y, alpha].join(' ');
+function shadowTextures(radius, blur, y, alpha, boxW = 0, boxH = 0) {
+    const key = [radius, blur, y, alpha, boxW, boxH].join(' ');
     let entry = shadowCache.get(key);
     if (entry)
         return entry;
@@ -118,17 +135,21 @@ function shadowTextures(radius, blur, y, alpha) {
         width++;
     const reach = 3 * (width - 1) / 2;
     const pad = reach + Math.abs(y);
-    const slice = pad + radius + reach + Math.abs(y);
-    const size = 2 * slice + 1;
+    const body = shadowBody(radius, blur, y);
+    const sizeX = 2 * pad + (boxW > 0 ? Math.min(boxW, body) : body);
+    const sizeY = 2 * pad + (boxH > 0 ? Math.min(boxH, body) : body);
+    // The blur runs over a square: boxBlur() takes one side.
+    const size = Math.max(sizeX, sizeY);
+    const r = Math.min(radius, (sizeX - 2 * pad) / 2, (sizeY - 2 * pad) / 2);
 
     let mask = new Float32Array(size * size);
-    const x1 = pad, x2 = size - pad, y1 = pad + y, y2 = size - pad + y;
-    for (let py = Math.max(0, y1); py < Math.min(size, y2); py++) {
+    const x1 = pad, x2 = sizeX - pad, y1 = pad + y, y2 = sizeY - pad + y;
+    for (let py = Math.max(0, y1); py < Math.min(sizeY, y2); py++) {
         for (let px = x1; px < x2; px++) {
             // Distance from the centre of the nearest corner circle.
-            const dx = Math.max(x1 + radius - (px + 0.5), px + 0.5 - (x2 - radius), 0);
-            const dy = Math.max(y1 + radius - (py + 0.5), py + 0.5 - (y2 - radius), 0);
-            if (dx * dx + dy * dy <= radius * radius)
+            const dx = Math.max(x1 + r - (px + 0.5), px + 0.5 - (x2 - r), 0);
+            const dy = Math.max(y1 + r - (py + 0.5), py + 0.5 - (y2 - r), 0);
+            if (dx * dx + dy * dy <= r * r)
                 mask[py * size + px] = 1;
         }
     }
@@ -148,14 +169,17 @@ function shadowTextures(radius, blur, y, alpha) {
             Cogl.PixelFormat.RGBA_8888_PRE, w, h, w * 4);
         return content;
     };
-    const far = slice + 1;
+    // Corners of sliceX by sliceY, a middle row and column one pixel wide.
+    const sx = Math.floor((sizeX - 1) / 2), sy = Math.floor((sizeY - 1) / 2);
+    const fx = sx + 1, fy = sy + 1;
+    const ex = sizeX - fx, ey = sizeY - fy;
     entry = {
-        pad, slice,
+        pad, sliceX: sx, sliceY: sy, endX: ex, endY: ey,
         // Rows of three, top to bottom.
         contents: [
-            piece(0, 0, slice, slice), piece(slice, 0, 1, slice), piece(far, 0, slice, slice),
-            piece(0, slice, slice, 1), piece(slice, slice, 1, 1), piece(far, slice, slice, 1),
-            piece(0, far, slice, slice), piece(slice, far, 1, slice), piece(far, far, slice, slice),
+            piece(0, 0, sx, sy), piece(sx, 0, 1, sy), piece(fx, 0, ex, sy),
+            piece(0, sy, sx, 1), piece(sx, sy, 1, 1), piece(fx, sy, ex, 1),
+            piece(0, fy, sx, ey), piece(sx, fy, 1, ey), piece(fx, fy, ex, ey),
         ],
     };
     shadowCache.set(key, entry);
@@ -175,28 +199,58 @@ class KelpSoftShadow extends Clutter.Actor {
             this.add_child(piece);
         }
         this.pad = 0;
-        this._slice = 0;
     }
 
     /** Lengths in stage pixels. `texel` is the size of one texture pixel in them. */
     setSpec(radius, blur, y, alpha, texel) {
-        const t = shadowTextures(
-            Math.round(radius / texel), Math.round(blur / texel), Math.round(y / texel), alpha);
+        this._spec = [
+            Math.round(radius / texel), Math.round(blur / texel), Math.round(y / texel), alpha,
+        ];
+        this._texel = texel;
+        this._body = shadowBody(...this._spec.slice(0, 3));
+        const t = shadowTextures(...this._spec);
         this.pad = t.pad * texel;
-        this._slice = t.slice * texel;
-        this._pieces.forEach((piece, i) => piece.set_content(t.contents[i]));
+        this._boxSize = null;
+        this._use(t);
         this.queue_relayout();
+    }
+
+    _use(t) {
+        this._t = t;
+        this._pieces.forEach((piece, i) => piece.set_content(t.contents[i]));
+    }
+
+    /**
+     * The textures for a box of w by h stage pixels (the box without the
+     * pad): the shared ones, or for a box smaller than they are made for,
+     * ones of its own size.
+     */
+    _fit(w, h) {
+        const bw = Math.round(w / this._texel), bh = Math.round(h / this._texel);
+        const ownW = bw < this._body ? Math.max(1, bw) : 0;
+        const ownH = bh < this._body ? Math.max(1, bh) : 0;
+        const key = `${ownW} ${ownH}`;
+        if (key === this._boxSize)
+            return;
+        this._boxSize = key;
+        this._use(shadowTextures(...this._spec, ownW, ownH));
     }
 
     vfunc_allocate(box) {
         this.set_allocation(box);
         const w = box.get_width();
         const h = box.get_height();
-        // A box smaller than two corners: the corners are squeezed.
-        const cx = Math.min(this._slice, Math.floor(w / 2));
-        const cy = Math.min(this._slice, Math.floor(h / 2));
-        const xs = [0, cx, w - cx, w];
-        const ys = [0, cy, h - cy, h];
+        if (this._spec)
+            this._fit(w - 2 * this.pad, h - 2 * this.pad);
+        const t = this._t;
+        const texel = this._texel ?? 1;
+        // Rounding can leave the box a pixel smaller than the textures.
+        const scaleX = Math.min(1, w / ((t ? t.sliceX + 1 + t.endX : 0) * texel || w));
+        const scaleY = Math.min(1, h / ((t ? t.sliceY + 1 + t.endY : 0) * texel || h));
+        const lx = (t?.sliceX ?? 0) * texel * scaleX, rx = (t?.endX ?? 0) * texel * scaleX;
+        const ty = (t?.sliceY ?? 0) * texel * scaleY, by = (t?.endY ?? 0) * texel * scaleY;
+        const xs = [0, lx, w - rx, w];
+        const ys = [0, ty, h - by, h];
         this._pieces.forEach((piece, i) => {
             const col = i % 3;
             const row = Math.floor(i / 3);
