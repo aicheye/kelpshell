@@ -4754,12 +4754,21 @@ class OutputMenu extends SideMenu {
      * the one in use, Conversation Awareness, and a row for the rest of their settings. A
      * choice leaves the menu open.
      */
-    _addAirPods(pods, menu, key) {
+    _addAirPods(pods, menu, key, open = true) {
         const group = menuGroup();
         const reveal = new Reveal(group);
         menu._list.add_child(reveal);
         this._reveals.set(key, reveal);
-        if (key === this._opening) {
+        if (!open) {
+            // Closed: drawn once out of sight, then hidden, so that it
+            // opens at once (toggleOpen) and its rows are not chosen
+            // with the keys.
+            reveal.share = 0;
+            reveal.prime(() => {
+                if (!this._opened.has(key))
+                    reveal.hide();
+            });
+        } else if (key === this._opening) {
             reveal.share = 0;
             // Once the rows that were just made have been drawn, so that
             // work is not a step of the animation.
@@ -4791,9 +4800,21 @@ class OutputMenu extends SideMenu {
         }, group);
     }
 
+    /**
+     * Opened from the speaker icon, the AirPods that are the output have
+     * their settings open under their row.
+     */
     open(anchor) {
-        if (!this.isOpen)
+        if (!this.isOpen) {
             this._known();
+            const control = this._control;
+            const sink = control.get_state() === Gvc.MixerControlState.READY
+                ? control.get_default_sink() : null;
+            const device = sink ? control.lookup_device_from_stream(sink) : null;
+            const pods = device ? this._podsOf(device, sink) : null;
+            if (pods && pods.source !== 'other')
+                this._opened.add(pods.address ?? outputNames(device, sink)[0]);
+        }
         super.open(anchor);
     }
 
@@ -4860,14 +4881,26 @@ class OutputMenu extends SideMenu {
             // CARD_MS (Reveal), and the menu's height follows it.
             const toggleOpen = () => {
                 const key = pods.address ?? name;
+                const reveal = this._reveals.get(key);
                 if (!this._opened.has(key)) {
                     this._opened.add(key);
+                    // Made and drawn with the menu, hidden: it opens at
+                    // once, with no rows to make first.
+                    if (reveal && reveal.get_stage() !== null) {
+                        this._disclosures.get(key)?.set(true, true);
+                        reveal.remove_transition('share');
+                        reveal.show();
+                        reveal.ease_property('share', 1, {
+                            duration: DISCLOSURE_MS,
+                            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                        });
+                        return;
+                    }
                     this._opening = key;
                     menu._rebuild();
                     this._opening = null;
                     return;
                 }
-                const reveal = this._reveals.get(key);
                 if (!reveal || reveal.get_stage() === null) {
                     this._opened.delete(key);
                     menu._rebuild();
@@ -4882,7 +4915,7 @@ class OutputMenu extends SideMenu {
                         if (!finished)
                             return;
                         this._opened.delete(key);
-                        menu._rebuild();
+                        reveal.hide();
                     },
                 });
             };
@@ -4917,8 +4950,8 @@ class OutputMenu extends SideMenu {
                     pods.claim();
             };
             menu._add(row, run);
-            if (pods && open)
-                this._addAirPods(pods, menu, pods.address ?? name);
+            if (pods)
+                this._addAirPods(pods, menu, pods.address ?? name, open);
         }
         if (!menu._list.get_children().some(c => c.has_style_class_name?.('kelp-row') && !c.has_style_class_name('kelp-row-back')))
             menu._list.add_child(label('No output devices', 'kelp-row-empty'));
@@ -6097,6 +6130,12 @@ class AirPodsPopup {
         });
     }
 
+    /** The cards went out of view or came back: to the corner or beside them. */
+    relocate() {
+        if (this.actor.visible && !isLeaving(this.actor))
+            this._placeSoon(true);
+    }
+
     /** _place() once, before the next frame. animate: if any of the calls asked for it. */
     _placeSoon(animate) {
         this._placeAnimate ||= animate;
@@ -6119,35 +6158,47 @@ class AirPodsPopup {
         // would end a move that is on its way.
         const [, width] = this.actor.get_preferred_width(-1);
         const [, height] = this.actor.get_preferred_height(width);
-        const at = besidePlace(this._sidebar, width, height,
-            anchorRect(this._sidebar.quickSettingsSource ?? this.actor));
-        if (this.actor.x !== at.x)
-            this.actor.x = at.x;
+        const fromX = this.actor.x;
+        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const monitor = Main.layoutManager.primaryMonitor;
+        const margin = this._sidebar.config.values.sidebar.margin * s;
+        // With the cards out of view (a fullscreen window, the overview),
+        // in the lower left corner of the monitor, where they would be.
+        const at = this._sidebar.cardsAway
+            ? {x: monitor.x + margin, y: monitor.y + monitor.height - margin - height}
+            : besidePlace(this._sidebar, width, height,
+                anchorRect(this._sidebar.quickSettingsSource ?? this.actor));
+        const x = at.x;
         const cards = this._sidebar.actor;
         if (cards?.get_parent() === this.actor.get_parent() && this.actor.get_next_sibling() !== cards)
             this.actor.get_parent().set_child_below_sibling(this.actor, cards);
         let y = at.y;
-        const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const gap = AIRPODS_MENU_GAP * s;
-        const monitor = Main.layoutManager.primaryMonitor;
-        const top = monitor.y + this._sidebar.config.values.sidebar.margin * s;
+        const top = monitor.y + margin;
         for (const r of openMenuRects()) {
             if (y + height <= r.y - gap || y >= r.y + r.height + gap)
                 continue;
             y = r.y - gap - height >= top ? r.y - gap - height : r.y + r.height + gap;
         }
         // Already on its way there: left to go on.
-        const going = this.actor.get_transition('y');
-        if (going && going.get_interval().peek_final_value() === y)
+        const headed = (prop, now, value) => {
+            const going = this.actor.get_transition(prop);
+            return going ? going.get_interval().peek_final_value() === value : now === value;
+        };
+        if (headed('x', this.actor.x, x) && headed('y', this.actor.y, y) &&
+            (this.actor.get_transition('x') || this.actor.get_transition('y')))
             return;
+        this.actor.remove_transition('x');
         this.actor.remove_transition('y');
-        if (!animate || from === y) {
+        if (!animate || (fromX === x && from === y)) {
+            if (this.actor.x !== x)
+                this.actor.x = x;
             if (this.actor.y !== y)
                 this.actor.y = y;
             return;
         }
-        this.actor.y = from;
-        this.actor.ease({y, duration: CARD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        this.actor.set_position(fromX, from);
+        this.actor.ease({x, y, duration: CARD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
     }
 
     _makeTurns() {
@@ -7005,6 +7056,7 @@ export class Sidebar {
         this._covered = covered;
         this._placeStrut();
         this._peek = peek;
+        this._airpodsPopup?.relocate();
         this._hold(peek);
         const shown = !covered || peek;
         const shift = -(this._margin() + this._cardWidth());
@@ -7078,6 +7130,7 @@ export class Sidebar {
         const width = this._margin() + this._cardWidth();
         this._peekStop();
         this._peek = true;
+        this._airpodsPopup?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         actor.show();
@@ -7119,6 +7172,7 @@ export class Sidebar {
         if (!this._peek)
             this._peekPos.set(0);
         this._peek = true;
+        this._airpodsPopup?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         this._peekDraw();
@@ -7155,6 +7209,7 @@ export class Sidebar {
         if (this._peekPos.value > 0)
             return;
         this._peek = false;
+        this._airpodsPopup?.relocate();
         this.actor.hide();
         this._hold(false);
     }
@@ -7180,10 +7235,20 @@ export class Sidebar {
         return this._covered !== true ? this._margin() + this._cardWidth() : 0;
     }
 
+    /**
+     * Whether the cards are out of view: over a fullscreen window, not
+     * peeked, or sent away for the overview.
+     */
+    get cardsAway() {
+        return this._overviewAway === true || (this._covered === true && !this._peek);
+    }
+
     overviewAway(away, ms = 0) {
         const actor = this.actor;
         if (!actor)
             return;
+        this._overviewAway = away;
+        this._airpodsPopup?.relocate();
         const slide = this._covered !== true;
         const shift = -(this._margin() + this._cardWidth());
         const opacity = away ? 0 : 255;

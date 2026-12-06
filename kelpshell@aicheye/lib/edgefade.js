@@ -159,7 +159,7 @@ export class EdgeFade {
      * where they are not, so it goes as the overview opens and comes back
      * as the windows land.
      */
-    frostTo(level, ms = 0, delay = 0) {
+    frostTo(level, ms = 0, delay = 0, mode = Clutter.AnimationMode.EASE_OUT_QUAD) {
         this._frostTimeline?.stop();
         this._frostTimeline = null;
         const from = this._frostLevel;
@@ -168,7 +168,7 @@ export class EdgeFade {
             return;
         }
         const timeline = new Clutter.Timeline({actor: global.stage, duration: Math.max(1, ms), delay});
-        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_QUAD);
+        timeline.set_progress_mode(mode);
         timeline.connect('new-frame', () =>
             this._setFrost(from + (level - from) * timeline.get_progress()));
         timeline.connect('stopped', (_t, finished) => {
