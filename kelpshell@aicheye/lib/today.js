@@ -30,6 +30,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const GROUPS = 4;
 // ms the panel waits after the events change before it fills again.
 const EVENTS_WAIT_MS = 250;
+// ms the Today button of the month takes to open or close beside ‹ and ›.
+const BACK_MS = 200;
 
 function label(text, styleClass, props = {}) {
     return new St.Label({text, style_class: styleClass, ...props});
@@ -124,6 +126,7 @@ export class Today extends SideMenu {
             this._day = startOfDay(new Date());
             this._month = new Date(this._day.getFullYear(), this._day.getMonth(), 1);
             this._showAll = false;
+            this._backShown = null;
         }
         super.open(anchor);
     }
@@ -238,8 +241,9 @@ export class Today extends SideMenu {
         };
         // Back to today, while another day or month is shown.
         const now = startOfDay(new Date());
-        if (!sameDay(this._day, now) || !sameMonth(this._month, now)) {
-            const back = sectionButton('Today');
+        const wanted = !sameDay(this._day, now) || !sameMonth(this._month, now);
+        const back = sectionButton('Today');
+        if (wanted) {
             this._rows.push(this._row({
                 actor: back,
                 run: () => {
@@ -248,8 +252,10 @@ export class Today extends SideMenu {
                     this._rebuild();
                 },
             }));
-            head.add_child(back);
         }
+        head.add_child(back);
+        this._showBack(head, back, this._backShown ?? wanted, wanted);
+        this._backShown = wanted;
         step('go-previous-symbolic', -1, 'Previous Month');
         step('go-next-symbolic', 1, 'Next Month');
         group.add_child(head);
@@ -292,6 +298,47 @@ export class Today extends SideMenu {
         }
         group.add_child(days);
         return group;
+    }
+
+    /**
+     * The Today button of the month head, shown at first as was and then
+     * as wanted. When they differ it opens or closes over BACK_MS: its
+     * width grows from 0, or shrinks to it, as it fades, and ‹ and › move
+     * aside with it. A closed one takes no room, the spacing of the head
+     * beside it included, which a margin of minus that spacing cancels.
+     */
+    _showBack(head, back, was, wanted) {
+        if (!was && !wanted) {
+            back.visible = false;
+            return;
+        }
+        if (was && wanted)
+            return;
+        back.opacity = was ? 255 : 0;
+        // Measured once it is on the stage, with its style.
+        const id = back.connect('notify::mapped', () => {
+            back.disconnect(id);
+            const [, width] = back.get_preferred_width(-1);
+            const spacing = head.get_theme_node().get_length('spacing');
+            const shut = {width: 0, margin_left: -spacing, opacity: 0};
+            const open = {width, margin_left: 0, opacity: 255};
+            // Cut at its edge while it is narrow, not shortened to "To…".
+            back.clip_to_allocation = true;
+            back.child.ellipsize = Pango.EllipsizeMode.NONE;
+            back.reactive = wanted;
+            Object.assign(back, was ? open : shut);
+            back.ease({
+                ...wanted ? open : shut,
+                duration: BACK_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onStopped: () => {
+                    if (wanted)
+                        back.width = -1;
+                    else
+                        back.visible = false;
+                },
+            });
+        });
     }
 
     /**
