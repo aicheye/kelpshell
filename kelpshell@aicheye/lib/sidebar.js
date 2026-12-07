@@ -5207,6 +5207,8 @@ class ControlsCard {
      * sidebar.statusFill are added in their order until the places are
      * taken. On battery the time takes a place, so fewer are added than on
      * mains power with a full battery, and the row keeps about its width.
+     * The collapsed sidebar adds none: its icons stand in a column, where
+     * each is a row of its own and the column has no width to keep.
      */
     _syncStatus() {
         this._iconsWillMove();
@@ -5255,7 +5257,7 @@ class ControlsCard {
         for (const name of order) {
             const fill = this._fills.get(name);
             this._statusBox.set_child_at_index(fill.icon, index++);
-            if (fill.able && places < STATUS_PLACES) {
+            if (fill.able && !this._collapsed && places < STATUS_PLACES) {
                 fill.icon.visible = true;
                 places++;
             }
@@ -5416,6 +5418,8 @@ class ControlsCard {
 
     setCollapsed(collapsed) {
         const orientation = collapsed ? VERTICAL : HORIZONTAL;
+        this._collapsed = collapsed;
+        this._syncStatus();
         this._buttons.orientation = orientation;
         this._buttons.set_child_at_index(this._collapse, collapsed ? 2 : 0);
         this._buttons.set_child_at_index(this._search, collapsed ? 0 : 2);
