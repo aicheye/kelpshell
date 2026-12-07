@@ -22,6 +22,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {SideMenu} from './menu.js';
+import {SLIDE} from './motion.js';
 import {menuRow, menuSeparator, panelGroup, sectionButton, sectionHead} from './ui.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -32,6 +33,9 @@ const GROUPS = 4;
 const EVENTS_WAIT_MS = 250;
 // ms the Today button of the month takes to open or close beside ‹ and ›.
 const BACK_MS = 200;
+// ms a month that takes the place of another comes in over, as a page of
+// the panel does (lib/menu.js), from SLIDE px to the side it lies on.
+const MONTH_MS = 200;
 
 function label(text, styleClass, props = {}) {
     return new St.Label({text, style_class: styleClass, ...props});
@@ -127,6 +131,7 @@ export class Today extends SideMenu {
             this._month = new Date(this._day.getFullYear(), this._day.getMonth(), 1);
             this._showAll = false;
             this._backShown = null;
+            this._shownMonth = null;
         }
         super.open(anchor);
     }
@@ -297,6 +302,26 @@ export class Today extends SideMenu {
             layout.attach(button, i % 7, 1 + Math.floor(i / 7), 1, 1);
         }
         group.add_child(days);
+        // Another month than the one shown before comes in from its side.
+        const shown = this._shownMonth;
+        this._shownMonth = this._month;
+        if (shown && !sameMonth(shown, this._month)) {
+            const side = this._month > shown ? 1 : -1;
+            for (const actor of [head.get_first_child(), days]) {
+                actor.opacity = 0;
+                actor.translation_x = side * SLIDE * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+                // Once on the stage: before, an ease ends at once.
+                const id = actor.connect('notify::mapped', () => {
+                    actor.disconnect(id);
+                    actor.ease({
+                        opacity: 255,
+                        translation_x: 0,
+                        duration: MONTH_MS,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    });
+                });
+            }
+        }
         return group;
     }
 
