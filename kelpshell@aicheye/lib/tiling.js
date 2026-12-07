@@ -5564,10 +5564,12 @@ export class Tiling {
             this._unmaximize(win);
             proportion = 1;
         }
-        if (saved)
+        if (saved) {
             this._addSaved(strip, tile, saved);
-        else
+            this._rememberSavedHome(tile, saved);
+        } else {
             strip.addColumn(tile, index, proportion ?? this._rememberedWidth(win));
+        }
         tile.column.pending = pending;
         if (!apply && this._unmapped.has(win))
             this._holdStrip(tile);
@@ -5645,13 +5647,67 @@ export class Tiling {
      * last logout (lib/session.js), before its strip is chosen.
      */
     _sendToSaved(win, place) {
-        if (place.monitor !== null && place.monitor < global.display.get_n_monitors())
-            this._home.set(win, place.monitor);
-        if (place.workspace === null || win.is_on_all_workspaces())
+        const primary = global.display.get_primary_monitor();
+        const monitor = place.monitor !== null && place.monitor < global.display.get_n_monitors()
+            ? place.monitor : primary;
+        this._home.set(win, monitor);
+        // The windows of a monitor without workspaces that open on one
+        // with workspaces (their monitor is not there, or is the primary
+        // one now) go to a workspace of their own, as at an unplug, see
+        // _settleMonitors.
+        let index = place.workspace;
+        if (index === null && (monitor === primary || !Meta.prefs_get_workspaces_only_on_primary()))
+            index = place.spare;
+        if (index === null || win.is_on_all_workspaces())
             return;
-        const ws = ensureWorkspace(place.workspace);
+        const ws = ensureWorkspace(index);
         if (win.get_workspace() !== ws)
             win.change_workspace(ws);
+    }
+
+    /** The make, model and serial number of a monitor's screens, or null. */
+    monitorKey(index) {
+        return this._monitorKeys?.[index] ?? null;
+    }
+
+    /** The monitor that shows the screens of a monitorKey(), or -1. */
+    monitorIndex(key) {
+        return this._monitorKeys?.indexOf(key) ?? -1;
+    }
+
+    /**
+     * A restored window that is not on its saved monitor, because that
+     * monitor is not there or has become the primary one: it goes to it
+     * when that monitor is there again as it was (_away, _splitHome). Its
+     * place there is worked out at that time from the windows restored
+     * with it that are still open, so stacks and order come back too.
+     */
+    _rememberSavedHome(tile, place) {
+        if (!place.key)
+            return;
+        const strip = place.strip;
+        const record = {
+            key: place.key,
+            proportion: place.proportion,
+            get place() {
+                const mates = [...tile.wm.tiles.values()].filter(t =>
+                    t !== tile && t.saved?.strip === strip && t.saved.key === place.key);
+                const at = (c, r) => mates.find(t => t.saved.column === c && t.saved.row === r) ?? null;
+                const column = c => mates.filter(t => t.saved.column === c);
+                return {
+                    index: place.column,
+                    weight: 1,
+                    above: at(place.column, place.row - 1),
+                    below: at(place.column, place.row + 1),
+                    before: column(place.column - 1),
+                    after: column(place.column + 1),
+                };
+            },
+        };
+        if (place.monitor === null)
+            this._away.set(tile.win, record);
+        else if (place.workspace === null && place.monitor === global.display.get_primary_monitor())
+            this._splitHome.set(tile.win, record);
     }
 
     /**
