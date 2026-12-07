@@ -7,6 +7,12 @@
 // enabled and put back on disable. The originals are also written to
 // ~/.local/state/kelpshell/keybindings.json, so a crash cannot lose them: the
 // next enable restores from that file first.
+//
+// A reload of the code (dev/reload.sh) disables and enables at once. The
+// settings are put back RESTORE_WAIT_MS after a disable, and an enable
+// before that keeps them as they are: put back and taken again, the
+// settings daemon grabbed a combo and did not let go of it in time for
+// the grab of the new code.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -15,6 +21,13 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {kept as keptStore} from './kept.js';
+
+// ms after a disable before the settings are put back.
+const RESTORE_WAIT_MS = 1000;
+// The put back that waits, across a reload: {id}.
+const pending = keptStore('keybindingRestore', () => ({id: 0}));
 
 const SCHEMAS = [
     'org.gnome.desktop.wm.keybindings',
@@ -99,7 +112,13 @@ export class Keybindings {
     }
 
     enable() {
-        this._restoreOverrides();
+        if (pending.id) {
+            // A reload: the settings are still without our combos.
+            GLib.source_remove(pending.id);
+            pending.id = 0;
+        } else {
+            this._restoreOverrides();
+        }
         this._overrideConflicts();
         global.display.connectObject('accelerator-activated',
             (_d, action) => this._grabs.get(action)?.run(), this);
@@ -127,7 +146,13 @@ export class Keybindings {
             Main.wm.allowKeybinding(grab.name, Shell.ActionMode.NONE);
         }
         this._grabs.clear();
-        this._restoreOverrides();
+        if (pending.id)
+            GLib.source_remove(pending.id);
+        pending.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESTORE_WAIT_MS, () => {
+            pending.id = 0;
+            this._restoreOverrides();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _later(ms, fn) {
@@ -177,7 +202,8 @@ export class Keybindings {
     _overrideConflicts() {
         const ours = new Set(this._wanted().map(w => normalizeAccel(w.accel)));
         const source = Gio.SettingsSchemaSource.get_default();
-        const backup = {};
+        // The originals of what an enable before a reload took stay.
+        const backup = this._readBackup() ?? {};
         const changes = [];
         for (const id of SCHEMAS) {
             const schema = source.lookup(id, true);
@@ -192,7 +218,7 @@ export class Keybindings {
                 if (kept.length === current.length)
                     continue;
                 backup[id] ??= {};
-                backup[id][key] = {
+                backup[id][key] ??= {
                     value: current,
                     user: settings.get_user_value(key) !== null,
                 };
@@ -216,16 +242,21 @@ export class Keybindings {
         Gio.Settings.sync();
     }
 
-    _restoreOverrides() {
-        let backup;
+    /** The originals in the backup file, or null. */
+    _readBackup() {
         try {
             const [ok, bytes] = GLib.file_get_contents(this._backupPath);
-            if (!ok)
-                return;
-            backup = JSON.parse(new TextDecoder().decode(bytes));
+            const backup = ok ? JSON.parse(new TextDecoder().decode(bytes)) : null;
+            return backup !== null && typeof backup === 'object' && !Array.isArray(backup) ? backup : null;
         } catch {
-            return;
+            return null;
         }
+    }
+
+    _restoreOverrides() {
+        const backup = this._readBackup();
+        if (!backup)
+            return;
         const source = Gio.SettingsSchemaSource.get_default();
         const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
         for (const [id, keys] of Object.entries(isObject(backup) ? backup : {})) {
