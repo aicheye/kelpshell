@@ -256,6 +256,12 @@
 .kelp-lock .unlock-dialog-notifications-container .message .message-header {
   color: $text;
 }
+/* The shell's media buttons are 66px wide, which leaves the title of a
+   340px card a few letters. These have the size of the sidebar's. */
+.kelp-lock .unlock-dialog-notifications-container .message-media-control {
+  padding: $space-4;
+  border-radius: 8px; /* own: as .kelp-media-button */
+}
 .kelp-lock .unlock-dialog-notification-icon {
   icon-size: 28px; /* own: the buttons under the prompt */
 }
