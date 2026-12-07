@@ -7602,29 +7602,43 @@ export class Sidebar {
                 const a = this._widening;
                 if (!a || !this.actor)
                     return false;
-                if (a.waiting)
+                // The windows wait for their clients, and the cards go on
+                // meanwhile if they have not arrived.
+                if (a.waiting && a.elapsed >= a.cardsAt + COLLAPSE_MS)
                     return false;
                 a.elapsed += Math.min(dt * 1000, a.most);
-                const cards = a.phases[a.phase] === 'cards';
-                const t = Math.min(1, a.elapsed / (cards ? COLLAPSE_MS : WINDOWS_MS));
-                // The curve of Clutter.AnimationMode.EASE_OUT_CUBIC.
-                const share = 1 - (1 - t) ** 3;
-                if (cards)
-                    a.cards(share);
-                else
-                    this.tiling.glideStep(share);
-                if (t < 1)
-                    return true;
-                a.phase++;
-                a.elapsed = 0;
-                if (!cards)
-                    this.tiling.glideEnd();
-                if (a.phase < a.phases.length) {
-                    if (a.phases[a.phase] !== 'windows')
-                        return true;
-                    a.windows();
-                    return false;
+                // The curve of Clutter.AnimationMode.EASE_OUT_CUBIC, from
+                // start ms on.
+                const eased = (start, ms) => {
+                    const t = Math.min(1, Math.max(0, (a.elapsed - start) / ms));
+                    return [t, 1 - (1 - t) ** 3];
+                };
+                const [ct, cs] = eased(a.cardsAt, COLLAPSE_MS);
+                if (a.elapsed >= a.cardsAt) {
+                    if (!a.cardsOn) {
+                        a.cardsOn = true;
+                        this._layoutNow();
+                    }
+                    a.cards(cs);
                 }
+                if (!a.windowsOn) {
+                    if (a.elapsed < a.windowsAt)
+                        return true;
+                    a.windowsOn = true;
+                    a.windows();
+                }
+                if (a.waiting)
+                    return true;
+                if (!a.windowsDone) {
+                    const [wt, ws] = eased(a.windowsAt, WINDOWS_MS);
+                    this.tiling.glideStep(ws);
+                    if (wt >= 1) {
+                        a.windowsDone = true;
+                        this.tiling.glideEnd();
+                    }
+                }
+                if (ct < 1 || !a.windowsDone)
+                    return true;
                 this._widening = null;
                 a.done();
                 return false;
@@ -8048,14 +8062,17 @@ export class Sidebar {
             // cards or past the monitor's edge: windows that get narrower
             // go to their places before the cards widen into the room they
             // left, and windows that get wider wait for the cards to have
-            // narrowed. Each window is asked for its new frame once, see
+            // narrowed. The second starts halfway through the time of the
+            // first, which has gone 7/8 of its way then.
+            // Each window is asked for its new frame once, see
             // Tiling.glideBegin.
             const grow = width > this.actor.width;
             const a = this._widening = {
                 from: this.actor.width, to: width, elapsed: 0,
                 most: COLLAPSE_STEP_FRAMES * 1000 / rate,
-                phases: grow ? ['windows', 'cards'] : ['cards', 'windows'],
-                phase: 0,
+                cardsAt: grow ? WINDOWS_MS / 2 : 0,
+                windowsAt: grow ? 0 : COLLAPSE_MS / 2,
+                cardsOn: false, windowsOn: grow, windowsDone: false,
                 waiting: false,
                 cards: share => {
                     this.actor.width = a.from + (a.to - a.from) * share;
@@ -8083,10 +8100,12 @@ export class Sidebar {
                         if (this._widening !== a)
                             return;
                         a.waiting = false;
+                        a.windowsAt = a.elapsed;
                         animator.add(this._widthItem);
                     });
                 },
                 done: () => {
+                    this._layoutNow();
                     this.actor.setEdge(edgeFor(width));
                     this._strutAt(width);
                     this.tiling.glideEnd();
@@ -8109,6 +8128,7 @@ export class Sidebar {
                     animator.add(this._widthItem);
             });
         } else {
+            this._layoutNow();
             this.actor.width = width;
             this.tiling.roomAhead = null;
             this._strutWidth = width;
@@ -8408,8 +8428,21 @@ export class Sidebar {
         if (this.collapsed === collapsed)
             return;
         this.collapsed = collapsed;
-        this._applyCollapsed();
+        // Cards that widen take their wide layout when they start to
+        // widen, after the windows have made room (reposition). At their
+        // narrow width the icons of that layout ran past their edges.
+        this._layoutLate = !collapsed;
+        if (collapsed)
+            this._applyCollapsed();
         this.reposition(true);
+    }
+
+    /** The cards take the layout of collapsed, if they wait for it. */
+    _layoutNow() {
+        if (!this._layoutLate)
+            return;
+        this._layoutLate = false;
+        this._applyCollapsed();
     }
 
     /** The controls card, which the AirPods popup is level with. */
