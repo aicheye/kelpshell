@@ -178,6 +178,20 @@
 .kelp-panel-button-icon {
   icon-size: $icon-body;
 }
+/* The battery of Control Center (lib/control.js): its icon and how full
+   it is, in a pill as wide as they are. */
+.kelp-battery-button {
+  width: auto;
+  padding: 0 $space-5 0 $space-4;
+}
+.kelp-battery-box {
+  spacing: $space-3;
+}
+.kelp-battery-text {
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  font-feature-settings: "tnum";
+}
 /* The account button of Control Center (lib/control.js): the user's
    picture fills the round button; without one, the shell's person glyph. */
 .kelp-account-button {

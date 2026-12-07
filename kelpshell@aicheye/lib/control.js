@@ -746,7 +746,46 @@ export class ControlCenter extends SideMenu {
         };
     }
 
-    /** Screenshot and recording, settings, the account page and the power page. */
+    /**
+     * The battery: its icon and how full it is, as the shell's power item
+     * of its quick settings has them, which keeps following UPower. It
+     * opens the Power page of Settings, as that item does. null without a
+     * battery.
+     */
+    _batteryButton() {
+        const item = this._items().find(i => i.constructor.name === 'SystemItem')?._powerToggle;
+        if (!item)
+            return null;
+        const icon = new St.Icon({style_class: 'kelp-panel-button-icon'});
+        const text = new St.Label({style_class: 'kelp-battery-text', y_align: Clutter.ActorAlign.CENTER});
+        const box = new St.BoxLayout({style_class: 'kelp-battery-box'});
+        box.add_child(icon);
+        box.add_child(text);
+        const button = new St.Button({
+            style_class: 'kelp-panel-button kelp-battery-button',
+            child: box,
+            can_focus: true,
+        });
+        const sync = () => {
+            button.visible = item.visible;
+            icon.gicon = item.gicon ?? themed(item.icon_name || item.fallback_icon_name || 'battery-missing-symbolic');
+            text.text = item.title ?? '';
+            button.accessible_name = `Battery ${item.title ?? ''}`;
+        };
+        sync();
+        this._watch(item, ['notify::visible', sync], ['notify::title', sync],
+            ['notify::gicon', sync], ['notify::icon-name', sync]);
+        this._rows.push(this._row({
+            actor: button,
+            run: () => {
+                this.close();
+                Shell.AppSystem.get_default().lookup_app('gnome-power-panel.desktop')?.activate();
+            },
+        }));
+        return button;
+    }
+
+    /** Screenshot and recording, settings, the battery, the account page and the power page. */
     _footer() {
         const footer = new St.BoxLayout({style_class: 'kelp-panel-footer', x_expand: true});
         const add = (icon, name, run, end = false) => {
@@ -766,6 +805,9 @@ export class ControlCenter extends SideMenu {
             this.close();
             Shell.AppSystem.get_default().lookup_app('org.gnome.Settings.desktop')?.activate();
         });
+        const battery = this._batteryButton();
+        if (battery)
+            footer.add_child(battery);
         // The account: its picture, opening a page with the lock, the
         // switch to another user and the logout.
         footer.add_child(new St.Widget({x_expand: true}));
