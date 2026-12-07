@@ -1164,14 +1164,15 @@ class Tile {
             [w, h] = [frame.width, frame.height];
             k = kx = ky = 1;
         }
-        // Mutter moves the actor to the window's new place later than it
-        // changes the frame: at once for a move, or when the client has
-        // drawn its new size. Going with the sidebar, the translation is
-        // from where the actor is, and is set again when the actor moves
-        // (Tiling.glideBegin), so the window is not drawn a whole move
-        // away from its place for a frame.
-        const follow = !!this._glide && !this._held;
-        const ax = follow ? buffer.x - actor.x : 0, ay = follow ? buffer.y - actor.y : 0;
+        // The actor is drawn at its allocation, which takes the window's
+        // new place at the next layout of the stage, after the frame has
+        // moved. Going with the sidebar, the translation is from the
+        // allocation, and is set again when it changes (Tiling.glideBegin):
+        // from the frame, the window would be drawn a whole move away from
+        // its place for a frame.
+        const follow = (!!this._glide || !!this.wm._glideHold?.has(this)) && !this._held;
+        const box = follow ? actor.get_allocation_box() : null;
+        const ax = box ? buffer.x - box.x1 : 0, ay = box ? buffer.y - box.y1 : 0;
         setTranslation(actor, vx + w * (1 - k) / 2 - frame.x + ax, vy + h * (1 - k) / 2 - frame.y + ay);
 
         // Clip to the strip's view, so a column that is partly out of view
@@ -4868,10 +4869,17 @@ export class Tiling {
         const from = new Map();
         for (const tile of this.tiles.values()) {
             if (tile.placed && tile.target && tile._sized && !tile.fullscreen && !tile.grabbed) {
-                from.set(tile, {
-                    x: tile.x.value, w: tile.w.value, free: false,
+                const glide = {
+                    x: tile.x.value, free: false,
                     tx: tile.target.x, tw: tile.target.width,
-                });
+                    actor: tile.actor, moved: null,
+                };
+                // The frames move in change() already, see Tile.sync.
+                glide.moved = tile.actor && [tile.actor.connect('notify::allocation', () => {
+                    if (tile._glide === glide || this._glideHold === from)
+                        tile.sync();
+                })];
+                from.set(tile, glide);
             }
         }
         this._glideHold = from;
@@ -4886,17 +4894,13 @@ export class Tiling {
             // A tile that keeps its place is left on its springs: one on
             // another monitor.
             if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw)) {
+                if (!tile.dead)
+                    unglide(glide);
                 if (glide.deferred)
                     tile.applyFrame();
                 continue;
             }
             tile._glide = glide;
-            const actor = tile.actor;
-            if (actor) {
-                glide.actor = actor;
-                glide.moved = ['notify::x', 'notify::y'].map(name =>
-                    actor.connect(name, () => tile._glide === glide && tile.sync()));
-            }
         }
         this.glideStep(0);
     }
