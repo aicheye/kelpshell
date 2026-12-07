@@ -435,7 +435,6 @@ class Tile {
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
-        this._snapSize = false;  // takes its next size at once, see Tiling.glideEnd
         this._request = null;
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
@@ -542,9 +541,7 @@ class Tile {
         const frame = visibleRect(this.wm.config, this.win);
         const still = !this._sized || !this.placed || this.grabbed || this.fullscreen ||
             !this.target || !this.wm.animator.enabled || this.actor?.__animationInfo ||
-            this.opening || this._snapSize;
-        if (this._snapSize && this._fits())
-            this._snapSize = false;
+            this.opening;
         if (still) {
             this.w.set(frame.width);
             this.h.set(frame.height);
@@ -986,11 +983,16 @@ class Tile {
     }
 
     /** Move the real frame to the target, kept inside the strip's work area. */
-    applyFrame(force = false) {
+    applyFrame(force = false, rect = null) {
         if (this.dead || this.grabbed || this.fullscreen || !this.target || !this.strip)
             return;
+        // Going with the sidebar's cards, the window is asked for the place
+        // and the width it is drawn at in each frame (Tiling.glideStep), and
+        // for no other frame.
+        if (!rect && (this._glide || this.wm._glideHold?.has(this)))
+            return;
         const area = this.strip.area;
-        const t = this.target;
+        const t = rect ?? this.target;
         // Next to a fullscreen window the strip reaches into the room of
         // the sidebar (Strip._shiftFor), and the frame goes there with it:
         // the menus of the window open where its frame is. A column as
@@ -1017,23 +1019,6 @@ class Tile {
         const r = this._request;
         if (!force && r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
             return;
-        // Going with the sidebar's cards, a window slides at the width it
-        // has, and is asked for its new width when the cards have arrived
-        // (Tiling.glideEnd): its content changes size once, and is not
-        // scaled or cut on the way. It goes to its new place now: at its
-        // old place under the sidebar's new strut, Mutter would move it
-        // out from there.
-        const glide = this._glide ?? this.wm._glideHold?.get(this);
-        const had = this.win.get_frame_rect();
-        if (glide && q.width !== had.width) {
-            glide.deferred = true;
-            q.width = had.width;
-            if (r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
-                return;
-            this._request = q;
-            this.win.move_resize_frame(true, q.x, q.y, q.width, q.height);
-            return;
-        }
         if (!force)
             this._retries = 0;
         this._request = q;
@@ -4870,7 +4855,7 @@ export class Tiling {
         for (const tile of this.tiles.values()) {
             if (tile.placed && tile.target && tile._sized && !tile.fullscreen && !tile.grabbed) {
                 const glide = {
-                    x: tile.x.value, free: false,
+                    x: tile.x.value, w: tile.w.value, free: false,
                     tx: tile.target.x, tw: tile.target.width,
                     actor: tile.actor, moved: null,
                 };
@@ -4896,8 +4881,7 @@ export class Tiling {
             if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw)) {
                 if (!tile.dead)
                     unglide(glide);
-                if (glide.deferred)
-                    tile.applyFrame();
+                tile.applyFrame();
                 continue;
             }
             tile._glide = glide;
@@ -4917,8 +4901,7 @@ export class Tiling {
                 tile._glide = null;
                 if (!tile.dead)
                     unglide(glide);
-                if (glide.deferred)
-                    tile.applyFrame();
+                tile.applyFrame();
                 continue;
             }
             // A swipe took the strip: the fingers and then the springs
@@ -4926,8 +4909,21 @@ export class Tiling {
             if (tile.strip?._swipe)
                 glide.free = true;
             tile._middle = tile._middleX = null;
+            const x = glide.x + (t.x - glide.x) * share;
+            const w = glide.w + (t.width - glide.w) * share;
             if (!glide.free)
-                tile.x.set(glide.x + (t.x - glide.x) * share);
+                tile.x.set(x);
+            tile.w.set(w);
+            // The window is asked for that frame: it resizes with the cards
+            // as with an edge dragged by the pointer, and is drawn scaled by
+            // the few px its client is behind. At its old width to the end,
+            // a window that gets narrower ran past the monitor's edge, onto
+            // the next monitor: Firefox drew its page at that monitor's
+            // scale, twice as large, for 170 ms.
+            tile.applyFrame(false, {
+                x: Math.round(glide.free ? t.x : x), y: t.y,
+                width: Math.round(w), height: t.height,
+            });
             tile.sync();
             moved = true;
         }
@@ -4944,16 +4940,12 @@ export class Tiling {
         for (const tile of this.tiles.values()) {
             if (!tile._glide)
                 continue;
-            const deferred = tile._glide.deferred;
             if (!tile.dead)
                 unglide(tile._glide);
             tile._glide = null;
             if (tile.dead || !tile.target)
                 continue;
-            if (deferred) {
-                tile._snapSize = true;
-                tile.applyFrame();
-            }
+            tile.applyFrame();
             tile.x.target = tile.target.x;
             // A client that has not taken its new size yet keeps the width
             // the tile is drawn at, until it has (size-changed), or until
