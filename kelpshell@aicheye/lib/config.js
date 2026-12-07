@@ -29,6 +29,7 @@ export const DEFAULTS = {
         presetWidths: [0.33333, 0.5, 0.66667],
         defaultWidth: 0.5,
         rememberWidths: true, // a new window opens at the width last set for its app
+        restoreSession: true, // at a login the apps of the last session open in their columns
         centerSingleColumn: true,
         centerColumns: true,  // columns narrower than the view together sit in the middle
         centerFocusedColumn: 'never',   // 'never' | 'always'
