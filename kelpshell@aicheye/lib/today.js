@@ -21,6 +21,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {kept as keptStore} from './kept.js';
 import {SideMenu} from './menu.js';
 import {SLIDE} from './motion.js';
 import {menuRow, menuSeparator, panelGroup, sectionButton, sectionHead} from './ui.js';
@@ -29,8 +30,8 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // The groups of notifications shown before "Show more".
 const GROUPS = 4;
-// ms the panel waits after the events change before it fills again.
-const EVENTS_WAIT_MS = 250;
+// ms without a change of the events after which a month counts as loaded.
+const EVENTS_WAIT_MS = 400;
 // ms the Today button of the month takes to open or close beside ‹ and ›.
 const BACK_MS = 200;
 // ms a month that takes the place of another comes in over, as a page of
@@ -99,6 +100,159 @@ function notificationText(title, body) {
     return box;
 }
 
+/** Whether event is in [begin, end), as the shell has it. */
+function overlaps(event, begin, end) {
+    if (event.date.getTime() === event.end.getTime())
+        return event.date >= begin && event.date < end;
+    return event.date < end && event.end > begin;
+}
+
+// The events of the months seen, across opens and reloads: {events, months},
+// events by id, months the keys (year * 12 + month) of the months loaded.
+const seen = keptStore('todayEvents', () => ({events: new Map(), months: new Set()}));
+
+function monthKey(month) {
+    return month.getFullYear() * 12 + month.getMonth();
+}
+
+/**
+ * The events of the shell's event source, with those of the months it was
+ * at before. The source holds the weeks of one month, those the shell's
+ * own calendar (not shown) asks it for, and empties itself each time the
+ * calendar moves to another month. The events of each month it holds are
+ * kept here once they stop changing for EVENTS_WAIT_MS, and the month
+ * before and the month after the one shown are loaded too, one after the
+ * other, so that ‹ and › show their events at once. The source ends at
+ * the month shown, whose changes it keeps giving.
+ */
+class MonthEvents {
+    constructor(dateMenu, onChange) {
+        this._dateMenu = dateMenu;
+        this._onChange = onChange;
+        this._month = null;
+        this._queue = [];
+        this._wait = 0;
+        this._shown = '';
+    }
+
+    get _source() {
+        return this._dateMenu?._eventSource ?? null;
+    }
+
+    get available() {
+        return !!this._source;
+    }
+
+    /** Follow the source, from month on. */
+    start(month) {
+        this._source?.connectObject('changed', () => this._settle(), this);
+        this._month = null;
+        this.want(month);
+    }
+
+    stop() {
+        this._source?.disconnectObject(this);
+        if (this._wait)
+            GLib.source_remove(this._wait);
+        this._wait = 0;
+        this._queue = [];
+        this._month = null;
+    }
+
+    /** month is shown: load it if it is not kept, and the months beside it. */
+    want(month) {
+        if (this._month && sameMonth(this._month, month))
+            return;
+        this._month = month;
+        this._shown = this._signature();
+        const beside = [-1, 1].map(k => new Date(month.getFullYear(), month.getMonth() + k, 1))
+            .filter(m => !seen.months.has(monthKey(m)));
+        const kept = seen.months.has(monthKey(month));
+        this._queue = kept ? [...beside, month] : [month, ...beside, month];
+        this._step();
+    }
+
+    /** Move the calendar to the next month to load. */
+    _step() {
+        const calendar = this._dateMenu?._calendar;
+        const next = this._queue[0];
+        if (!next || !calendar)
+            return;
+        if (!sameMonth(calendar._selectedDate, next))
+            calendar.setDate(next);
+        // Also when the source was there already, and nothing changes.
+        this._settle();
+    }
+
+    /** The source changed: keep what it holds once it stops changing. */
+    _settle() {
+        if (this._wait)
+            GLib.source_remove(this._wait);
+        this._wait = GLib.timeout_add(GLib.PRIORITY_DEFAULT, EVENTS_WAIT_MS, () => {
+            this._wait = 0;
+            this._keep();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _keep() {
+        const source = this._source;
+        const calendar = this._dateMenu?._calendar;
+        const begin = source?._curRequestBegin, end = source?._curRequestEnd;
+        if (!source || !begin || !end || !calendar)
+            return;
+        for (const [id, event] of seen.events) {
+            if (overlaps(event, begin, end))
+                seen.events.delete(id);
+        }
+        const found = source.getEvents(begin, end);
+        for (const event of found)
+            seen.events.set(event.id, event);
+        // A month with no events is loaded again the next time: the
+        // source may have been slower than EVENTS_WAIT_MS.
+        const month = calendar._selectedDate;
+        if (found.length > 0)
+            seen.months.add(monthKey(month));
+        if (this._queue[0] && sameMonth(this._queue[0], month))
+            this._queue.shift();
+        const shown = this._signature();
+        if (shown !== this._shown) {
+            this._shown = shown;
+            this._onChange();
+        }
+        this._step();
+    }
+
+    /** What the month shown has, to tell a change. */
+    _signature() {
+        if (!this._month)
+            return '';
+        const begin = new Date(this._month.getFullYear(), this._month.getMonth(), -6);
+        const end = new Date(this._month.getFullYear(), this._month.getMonth() + 1, 7);
+        return this.getEvents(begin, end).map(e => `${e.id}${e.summary}${e.date.getTime()}${e.end.getTime()}`).join('|');
+    }
+
+    /** The events from begin to end, those kept and those of the source, by start. */
+    getEvents(begin, end) {
+        const all = new Map(seen.events);
+        const source = this._source;
+        if (source?._curRequestBegin) {
+            for (const event of source.getEvents(source._curRequestBegin, source._curRequestEnd))
+                all.set(event.id, event);
+        }
+        return [...all.values()].filter(e => overlaps(e, begin, end)).sort((a, b) => a.date - b.date);
+    }
+
+    hasEvents(day) {
+        return this.getEvents(startOfDay(day), new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)).length > 0;
+    }
+
+    /** Loading the month shown, which has no events kept. */
+    get isLoading() {
+        return !!this._month && !seen.months.has(monthKey(this._month)) && this._queue.length > 0;
+    }
+}
+
 export class Today extends SideMenu {
     constructor(sidebar) {
         super(sidebar, 'kelp-control-center kelp-today');
@@ -113,9 +267,11 @@ export class Today extends SideMenu {
         this._watched = [];
         this._showAll = false;
         this._unwatchFocus = this._focus.watch(() => this._soon());
+        this._monthEvents = new MonthEvents(this._dateMenu, () => this._soon());
     }
 
     destroy() {
+        this._monthEvents.stop();
         this._unwatch();
         this._unwatchFocus();
         if (this._later)
@@ -132,6 +288,7 @@ export class Today extends SideMenu {
             this._showAll = false;
             this._backShown = null;
             this._shownMonth = null;
+            this._monthEvents.start(this._month);
         }
         super.open(anchor);
     }
@@ -139,10 +296,11 @@ export class Today extends SideMenu {
     close(animate = true) {
         super.close(animate);
         this._unwatch();
+        this._monthEvents.stop();
     }
 
     get _events() {
-        return this._dateMenu?._eventSource ?? null;
+        return this._monthEvents.available ? this._monthEvents : null;
     }
 
     /**
@@ -182,18 +340,14 @@ export class Today extends SideMenu {
         this._rows = [];
         this._selected = -1;
 
-        // The events of the month shown. The shell's own calendar, which
-        // is not shown, asks its event source for the weeks of the month it
-        // is at each time the events change, so it is moved to this month:
-        // a range of this panel's own would be swapped for its range at
-        // once, and each swap loads the events again, without end.
-        const events = this._events;
-        if (events) {
-            const calendar = this._dateMenu?._calendar;
-            if (calendar && !sameMonth(calendar._selectedDate, this._month))
-                calendar.setDate(this._month);
-            this._watch(events, ['changed', () => this._soon(EVENTS_WAIT_MS)]);
-        }
+        // The events of the month shown, see MonthEvents. The shell's own
+        // calendar, which is not shown, asks its event source for the
+        // weeks of the month it is at each time the events change, so it
+        // is moved from month to month: a range of this panel's own would
+        // be swapped for its range at once, and each swap loads the events
+        // again, without end.
+        if (this.isOpen)
+            this._monthEvents.want(this._month);
         const tray = Main.messageTray;
         this._watch(tray, ['source-added', () => this._soon()], ['source-removed', () => this._soon()]);
 
