@@ -35,6 +35,7 @@ import {decorateSwitch} from './wsslide.js';
 import {cropOf, hasRule, holdFrame, visibleRect} from './crop.js';
 import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
+import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
 
 const MIN_COLUMN_WIDTH = 160;
@@ -4247,6 +4248,8 @@ export class Tiling {
         this.titlebars.enable();
         this.widths = new Widths(this.config);
         this.widths.enable();
+        this.session = new Session(this);
+        this.session.enable();
         // window -> the share of the view its column had when it last left a
         // strip without closing: minimized, floated, set always on top.
         this._lastWidth = new WeakMap();
@@ -4273,7 +4276,17 @@ export class Tiling {
             // window, so the clips of its windows change.
             'in-fullscreen-changed', () => this.layoutAll(true),
             'restacked', () => this.ring.restack(),
-            'window-demands-attention', () => this._changed(),
+            'window-demands-attention', (_d, win) => {
+                // Mutter asks for attention for a new window that opens on
+                // a workspace that is not shown, and the shell then posts
+                // "is ready". A window that a login puts back on its
+                // workspace was not asked for, so it gets no banner. This
+                // runs after the shell's handler, whose notification goes
+                // when the window stops asking.
+                if (this.tiles.get(win)?.saved && this._isNew(win))
+                    win.unset_demands_attention();
+                this._changed();
+            },
             'window-marked-urgent', () => this._changed(),
             this);
         // After the shell's own handler, which was connected first.
@@ -4400,6 +4413,8 @@ export class Tiling {
         this.corners = null;
         this.widths.disable();
         this.widths = null;
+        this.session.disable();
+        this.session = null;
         this._touchpad = null;
         this._swipe = null;
         if (this._currentId)
@@ -4501,6 +4516,7 @@ export class Tiling {
     }
 
     _changed() {
+        this.session?.changed();
         for (const fn of this._listeners)
             fn();
     }
@@ -5488,6 +5504,9 @@ export class Tiling {
     _track(win, {proportion = null, index = null, apply = true, pending = false} = {}) {
         if (this.tiles.has(win) || !win.get_compositor_private())
             return null;
+        const saved = this._isNew(win) ? this.session.claim(win) : null;
+        if (saved)
+            this._sendToSaved(win, saved);
         const strip = this._stripFor(win);
         if (!strip)
             return null;
@@ -5519,7 +5538,10 @@ export class Tiling {
             this._unmaximize(win);
             proportion = 1;
         }
-        strip.addColumn(tile, index, proportion ?? this._rememberedWidth(win));
+        if (saved)
+            this._addSaved(strip, tile, saved);
+        else
+            strip.addColumn(tile, index, proportion ?? this._rememberedWidth(win));
         tile.column.pending = pending;
         if (!apply && this._unmapped.has(win))
             this._holdStrip(tile);
@@ -5584,6 +5606,51 @@ export class Tiling {
      */
     _rememberedWidth(win) {
         return this._lastWidth.get(win) ?? this.widths.get(win);
+    }
+
+    /** A column's width was set by hand: keep it for the app and the session. */
+    _setWidth(win, proportion) {
+        this.widths.set(win, proportion);
+        this.session?.changed();
+    }
+
+    /**
+     * Send a new window to the workspace and monitor it had before the
+     * last logout (lib/session.js), before its strip is chosen.
+     */
+    _sendToSaved(win, place) {
+        if (place.monitor !== null && place.monitor < global.display.get_n_monitors())
+            this._home.set(win, place.monitor);
+        if (place.workspace === null || win.is_on_all_workspaces())
+            return;
+        const ws = ensureWorkspace(place.workspace);
+        if (win.get_workspace() !== ws)
+            win.change_workspace(ws);
+    }
+
+    /**
+     * Put a restored window in its strip: in the column of a restored
+     * window that shared its column before, at its row, or as a column of
+     * its own between the restored columns that were left and right of it.
+     */
+    _addSaved(strip, tile, place) {
+        tile.saved = place;
+        const mates = strip.columns.filter(c => c.saved?.strip === place.strip);
+        const same = mates.find(c => c.saved.column === place.column);
+        if (same) {
+            const row = same.tiles.filter(t => (t.saved?.row ?? 0) < place.row).length;
+            strip.addToColumn(tile, same, row);
+            return;
+        }
+        const left = mates.filter(c => c.saved.column < place.column).pop();
+        const right = mates.find(c => c.saved.column > place.column);
+        let index = null;
+        if (left)
+            index = strip.columns.indexOf(left) + 1;
+        else if (right)
+            index = strip.columns.indexOf(right);
+        const col = strip.addColumn(tile, index, place.proportion);
+        col.saved = place;
     }
 
     /**
@@ -5655,6 +5722,7 @@ export class Tiling {
         // segfaults in meta_window_update_monitor() when a window that is
         // being unmanaged is moved, and activating the neighbour runs a layout.
         this._untrack(win, true);
+        this.session?.closed();
         // Mutter closes the dialogs attached to a window with it.
         this._detach(win, false);
         for (const dialog of this.attached.get(win) ?? [])
@@ -6569,7 +6637,7 @@ export class Tiling {
             tile.column.proportion = clamp(
                 (size.width + gap) / (area.width - gap), MIN_PROPORTION, 1);
             tile.column.restore = null;
-            this.widths.set(win, tile.column.proportion);
+            this._setWidth(win, tile.column.proportion);
             const col = tile.column;
             if (col.tiles.length > 1) {
                 const avail = area.height - 2 * gap - (col.tiles.length - 1) * gap;
@@ -8193,7 +8261,7 @@ export class Tiling {
             col.proportion = col.shared ?? cur;
             col.shared = null;
             col.restore = null;
-            this.widths.set(tile.win, col.proportion);
+            this._setWidth(tile.win, col.proportion);
             this._relayout(strip, tile);
             return;
         }
@@ -8247,7 +8315,7 @@ export class Tiling {
         this._pin(tile);
         col.proportion = clamp(p, MIN_PROPORTION, strip.fullProportion);
         col.restore = null;
-        this.widths.set(tile.win, col.proportion);
+        this._setWidth(tile.win, col.proportion);
         if (full && !strip.fillsView(col)) {
             this._layoutCentred(tile);
             return;
@@ -8356,7 +8424,7 @@ export class Tiling {
             col.proportion = target;
             col.restore = null;
             if (!strip.fits) {
-                this.widths.set(tile.win, col.proportion);
+                this._setWidth(tile.win, col.proportion);
                 this._layoutCentred(tile);
                 return;
             }
@@ -8365,7 +8433,7 @@ export class Tiling {
             col.restore = col.proportion;
             col.proportion = widest;
         }
-        this.widths.set(tile.win, col.proportion);
+        this._setWidth(tile.win, col.proportion);
         this._relayout(tile.strip, tile);
     }
 

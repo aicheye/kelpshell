@@ -25,6 +25,9 @@
     "defaultWidth": 0.5,                     // width of a new column
     "rememberWidths": true,                  // a new window opens at the width last set for
                                              // its app. Kept in ~/.local/state/kelpshell/widths.json
+    "restoreSession": true,                  // at a login, start the apps of the last session and put
+                                             // their windows back on their workspaces, in their columns,
+                                             // at their widths. Kept in ~/.local/state/kelpshell/session.json
     "centerSingleColumn": true,              // a lone column sits in the middle
     "centerColumns": true,                   // so do several, while they are narrower than the screen together
     "centerFocusedColumn": "never",          // "never" or "always"
