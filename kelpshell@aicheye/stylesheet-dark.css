@@ -1037,8 +1037,16 @@
   font-weight: 600;
 }
 
+/* Collapsed, the status icons are a quiet group over the buttons: smaller
+   and fainter than the buttons' icons, with room between the two. */
+.collapsed .kelp-status {
+  padding: 12px 6px 8px 6px;
+}
+
 .collapsed .kelp-status .system-status-icon {
-  padding: 4px 0;
+  icon-size: 14px;
+  padding: 2px 0;
+  color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-control-buttons {
