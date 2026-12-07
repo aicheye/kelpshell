@@ -79,15 +79,22 @@ export class Session {
         const saved = this._read();
         if (!saved)
             return;
-        // One entry per saved window, in the order of the strips.
+        // One entry per saved window, in the order of the strips. A strip
+        // of a monitor without workspaces has a spare workspace after the
+        // saved ones, for when its windows land on a monitor that has
+        // workspaces (its monitor is not there, or is the primary one now).
         store.pending = [];
+        let spare = Math.max(-1, ...saved.strips.map(st => st.workspace ?? -1)) + 1;
         for (const [s, strip] of saved.strips.entries()) {
+            const own = strip.workspace === null ? spare++ : null;
             for (const [c, col] of strip.columns.entries()) {
                 for (const [row, win] of col.windows.entries()) {
                     store.pending.push({
                         strip: s, column: c, row,
                         workspace: strip.workspace,
+                        spare: own,
                         connector: strip.connector,
+                        key: strip.key ?? null,
                         proportion: col.proportion,
                         id: win.id, wmClass: win.wmClass,
                     });
@@ -152,9 +159,11 @@ export class Session {
 
     /**
      * The saved place for a new window, taken out of the list, or null:
-     * {workspace, monitor, column, row, proportion, strip}. workspace is an
-     * index or null for a strip of a monitor that shows all workspaces,
-     * monitor an index or null when its connector is not there now.
+     * {workspace, spare, monitor, key, column, row, proportion, strip}.
+     * workspace is an index or null for a strip of a monitor that shows
+     * all workspaces, spare the workspace for such a strip's windows on a
+     * monitor with workspaces, monitor an index or null when the screen is
+     * not there now, key the screen's make, model and serial number.
      */
     claim(win) {
         if (!this.restoring)
@@ -166,13 +175,19 @@ export class Session {
         if (i < 0)
             return null;
         const [e] = store.pending.splice(i, 1);
-        const monitor = connectors().indexOf(e.connector);
+        // By the screen's make, model and serial number, else by its
+        // connector.
+        let monitor = e.key ? this._tiling.monitorIndex(e.key) : -1;
+        if (monitor < 0 && !e.key)
+            monitor = connectors().indexOf(e.connector);
         return {
             strip: e.strip,
             column: e.column,
             row: e.row,
             proportion: e.proportion,
             workspace: e.workspace,
+            spare: e.spare,
+            key: e.key,
             monitor: monitor >= 0 ? monitor : null,
         };
     }
@@ -220,6 +235,7 @@ export class Session {
             strips.push({
                 workspace: strip.workspace ? strip.workspace.index() : null,
                 connector: names[strip.monitor] ?? '',
+                key: this._tiling.monitorKey(strip.monitor),
                 columns,
             });
         }
