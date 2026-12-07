@@ -8,6 +8,7 @@
 // quick settings on Windows 11 do.
 
 import Clutter from 'gi://Clutter';
+import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
@@ -81,6 +82,29 @@ function scaleFactor() {
  * there, are called as it is shown and as it is left. Escape, Left and the
  * row at the top lead back.
  */
+/**
+ * The layout of a menu's surface: its children one under the other from
+ * the top, each at its own natural height. A box layout gives them less
+ * than that while the menu's height eases to a taller page, and more
+ * while it eases to a shorter one, and its rows were drawn squeezed
+ * together or moved down; here the rows keep their places and the
+ * surface cuts them off.
+ */
+const NaturalColumn = GObject.registerClass(
+class NaturalColumn extends Clutter.BoxLayout {
+    vfunc_allocate(container, box) {
+        const width = box.get_width();
+        let y = box.y1;
+        for (const child of container.get_children()) {
+            if (!child.visible)
+                continue;
+            const [, height] = child.get_preferred_height(width);
+            child.allocate(new Clutter.ActorBox({x1: box.x1, y1: y, x2: box.x2, y2: y + height}));
+            y += height;
+        }
+    }
+});
+
 export class SideMenu {
     constructor(sidebar, styleClass) {
         this._sidebar = sidebar;
@@ -113,12 +137,13 @@ export class SideMenu {
         this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
 
         this._list = new St.BoxLayout({style_class: 'kelp-side-list', orientation: VERTICAL});
-        this._surface = new St.BoxLayout({
+        this._surface = new St.Widget({
             style_class: `kelp-card kelp-side-menu ${styleClass}`,
-            orientation: VERTICAL,
+            layout_manager: new NaturalColumn({orientation: VERTICAL}),
             reactive: true,
             // While the height eases after a page turn, the rows of the
-            // taller page stay inside the material and its shadow.
+            // taller page stay inside the material and its shadow, at
+            // their places (NaturalColumn).
             clip_to_allocation: true,
         });
         this._surface.add_child(this._list);
