@@ -102,6 +102,11 @@ const FLOAT_ROLES = new Set(['pop-up', 'bubble', 'dialog', 'task_dialog']);
 // title after the window maps, and a new window that leaves the strip gives
 // the strip back the view it had.
 const LATE_TITLE_MS = 2000;
+
+// Time after the last change of the monitors before the windows are put in
+// their places (Tiling._settleMonitors). Mutter sets which windows are on
+// every workspace and moves them between monitors over this time.
+const SETTLE_MS = 300;
 // A new window of a class that has a float rule keeps its column pending for
 // this long after it is first shown, see Column.pending.
 const PENDING_MS = 400;
@@ -2241,6 +2246,10 @@ class Strip {
     }
 
     layout(animate = true) {
+        // The strip of a monitor that has gone away, until its windows
+        // are on the strips of the monitors they are on now.
+        if (this.monitor < 0)
+            return;
         const {area, gap, viewW} = this._measure();
         const focused = this.focus?.column;
         // The view changed its width (Super+B, a monitor change) and the
@@ -4320,11 +4329,23 @@ export class Tiling {
             this);
         this._monitorKeys = monitorKeys();
         this._away ??= new Map();
+        // window -> {key, place, proportion}: a window of a secondary
+        // monitor that became the primary one, see _settleMonitors.
+        this._splitHome ??= new Map();
+        this._change = null;
+        this._settleId = 0;
         Main.layoutManager.connectObject('monitors-changed', () => {
             this._monitorsChanged();
             for (const win of [...this.tiles.keys()])
                 this._rehome(win);
             this.layoutAll(false);
+            if (this._settleId)
+                GLib.source_remove(this._settleId);
+            this._settleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
+                this._settleId = 0;
+                this._settleMonitors();
+                return GLib.SOURCE_REMOVE;
+            });
         }, this);
         // A click or a touch anywhere, on a window or on the empty desktop,
         // makes its monitor the one new windows open on.
@@ -4403,6 +4424,10 @@ export class Tiling {
             global.display.disconnect(this._middleId);
         this._middleId = 0;
         this._flying.clear();
+        if (this._settleId)
+            GLib.source_remove(this._settleId);
+        this._settleId = 0;
+        this._change = null;
         this.ring.destroy();
         this.dropHint.destroy();
         this.fade.disable();
@@ -4755,6 +4780,7 @@ export class Tiling {
     }
 
     layoutAll(animate = true) {
+        this._renumber();
         for (const strip of this.strips.values())
             strip.layout(animate);
         this.ring?.sync();
@@ -6095,11 +6121,23 @@ export class Tiling {
      * as they move, with the keys from before the change.
      */
     _monitorsChanged() {
-        const now = monitorKeys();
-        this._monitorKeys = now;
+        this._renumber();
+        const now = this._monitorKeys;
         for (const win of [...this._away.keys()]) {
             if (!this.tiles.has(win))
                 this._away.delete(win);
+        }
+        // The windows of a secondary monitor that was the primary one for
+        // a while go back to it once it is a secondary monitor again.
+        const primary = global.display.get_primary_monitor();
+        for (const [win, home] of [...this._splitHome]) {
+            const index = now.indexOf(home.key);
+            if (!this.tiles.has(win)) {
+                this._splitHome.delete(win);
+            } else if (index >= 0 && index !== primary) {
+                this._splitHome.delete(win);
+                this._away.set(win, home);
+            }
         }
         // From the left, so that each goes right of the one before it.
         const back = [...this._away]
@@ -6114,11 +6152,150 @@ export class Tiling {
         }
     }
 
+    /**
+     * The monitors have changed: give each strip the number its monitor
+     * has now. Mutter numbers the monitors again when one goes away or
+     * comes, so the laptop's screen can become monitor 0 when the monitor
+     * that was 0 is unplugged. Without this the windows of the laptop's
+     * screen went onto the strip of the unplugged monitor, and the windows
+     * of that monitor were never taken for away, so they did not go back
+     * when it came again.
+     *
+     * The strip of a monitor that has gone gets monitor -1, and its windows
+     * are remembered for that monitor's return (_away). _rehome then moves
+     * them to the strips of the monitors they are on. Mutter moves windows
+     * before monitors-changed, so _rehome calls this first too.
+     */
+    _renumber() {
+        const before = this._monitorKeys ?? [];
+        const now = monitorKeys();
+        this._monitorKeys = now;
+        if (before.length === now.length && before.every((k, i) => k === now[i]))
+            return;
+        const strips = [...this.strips.values()];
+        // The windows of the strips without workspaces as they were before
+        // the change, for _settleMonitors.
+        this._change ??= {secondary: new Map()};
+        for (const strip of strips) {
+            if (strip.workspace || strip.monitor < 0)
+                continue;
+            const token = `split:${++this._wsSerial}`;
+            for (const [column, col] of strip.columns.entries()) {
+                for (const [row, tile] of col.tiles.entries()) {
+                    if (this._change.secondary.has(tile.win))
+                        continue;
+                    this._change.secondary.set(tile.win, {
+                        token, column, row, key: before[strip.monitor],
+                        place: strip.placeOf(tile), proportion: col.proportion,
+                    });
+                }
+            }
+        }
+        this.strips.clear();
+        for (const strip of strips) {
+            const key = strip.monitor >= 0 ? before[strip.monitor] : null;
+            const index = key ? now.indexOf(key) : -1;
+            if (index < 0 && strip.monitor >= 0) {
+                for (const tile of strip.tiles) {
+                    if (!this._away.has(tile.win) && strip.columns.includes(tile.column)) {
+                        this._away.set(tile.win, {
+                            key, place: strip.placeOf(tile), proportion: tile.column.proportion,
+                        });
+                    }
+                }
+            }
+            strip.monitor = index;
+            const id = strip.workspace ? this._wsId(strip.workspace) : 'all';
+            this.strips.set(index >= 0 ? `${index}:${id}` : `gone:${++this._wsSerial}`, strip);
+        }
+    }
+
+    /**
+     * SETTLE_MS after the last change of the monitors, when Mutter has
+     * put every window on its monitor and workspace.
+     *
+     * The windows of a monitor without workspaces (a secondary one) that
+     * are now on a monitor with workspaces, because their monitor went
+     * away or became the primary one, go together to a workspace of their
+     * own at the end, in their order, so they do not join the columns of
+     * the workspace that is shown. When their monitor is a secondary one
+     * again they go back to it (_splitHome, _away).
+     *
+     * A window whose monitor came back and that Mutter left elsewhere is
+     * moved to it.
+     */
+    _settleMonitors() {
+        const change = this._change;
+        this._change = null;
+        const now = this._monitorKeys;
+        const primary = global.display.get_primary_monitor();
+        const groups = new Map();
+        for (const [win, e] of change?.secondary ?? []) {
+            const tile = this.tiles.get(win);
+            const index = now.indexOf(e.key);
+            if (!tile?.strip || win.is_on_all_workspaces() || (index >= 0 && index !== primary))
+                continue;
+            if (!groups.has(e.token))
+                groups.set(e.token, []);
+            groups.get(e.token).push([win, tile, e]);
+        }
+        for (const [token, list] of groups) {
+            const wm = global.workspace_manager;
+            const last = wm.get_workspace_by_index(wm.get_n_workspaces() - 1);
+            const empty = !last.list_windows().some(w => !w.is_on_all_workspaces());
+            const ws = empty ? last : ensureWorkspace(wm.get_n_workspaces());
+            list.sort((a, b) => a[2].column - b[2].column || a[2].row - b[2].row);
+            for (const [win, tile, e] of list) {
+                if (win.get_workspace() !== ws) {
+                    this._rehomeHeld = true;
+                    try {
+                        win.change_workspace(ws);
+                    } finally {
+                        this._rehomeHeld = false;
+                    }
+                }
+                if (now.includes(e.key))
+                    this._splitHome.set(win, {key: e.key, place: e.place, proportion: e.proportion});
+                const old = tile.strip;
+                const strip = this._stripFor(win);
+                if (!strip || strip === old)
+                    continue;
+                old.remove(tile);
+                tile.placed = false;
+                tile._request = null;
+                this._addSaved(strip, tile,
+                    {strip: token, column: e.column, row: e.row, proportion: e.proportion});
+                if (win.has_focus()) {
+                    tile.column.active = tile;
+                    strip.focus = tile;
+                }
+                old.layout(true);
+            }
+        }
+        for (const [win, away] of this._away) {
+            const index = now.indexOf(away.key);
+            if (index >= 0 && this.tiles.has(win) && win.get_monitor() !== index)
+                win.move_to_monitor(index);
+        }
+        for (const [key, strip] of this.strips) {
+            if (strip.monitor < 0 && strip.columns.length === 0)
+                this.strips.delete(key);
+        }
+        this.layoutAll(true);
+        this._changed();
+    }
+
     _rehome(win) {
         const tile = this.tiles.get(win);
         if (!tile || tile.grabbed || this._rehomeHeld)
             return;
+        this._renumber();
         const strip = this._stripFor(win);
+        // A window of a secondary monitor waits for _settleMonitors,
+        // which gives it a workspace of its own, in place of joining the
+        // columns of the workspace that is shown.
+        if (strip?.workspace && this._change?.secondary.has(win) && !win.is_on_all_workspaces())
+            return;
         const now = monitorKeys();
         const key = strip ? now[strip.monitor] : null;
         const away = this._away?.get(win);

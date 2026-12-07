@@ -294,6 +294,11 @@ class KelpShadowBin extends St.Widget {
         this._glass = null;        // the Glass that placed a layer here
         this._glassLayer = null;
         this.connect('style-changed', () => {
+            // A card taken off the stage (the card of a monitor that went
+            // away) has no theme node to read. St restyles it when it is
+            // put on the stage again.
+            if (!this.get_stage())
+                return;
             this._syncSoftShadow();
             this._syncMaterial();
             this._syncGlass();
@@ -361,7 +366,7 @@ class KelpShadowBin extends St.Widget {
      * Each has the bin's radius on its one outer corner.
      */
     _syncMaterial() {
-        if (!this._pieces)
+        if (!this._pieces || !this.get_stage())
             return;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const radius = this.get_theme_node().get_border_radius(St.Corner.TOPLEFT);
