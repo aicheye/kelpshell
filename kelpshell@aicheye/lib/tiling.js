@@ -435,6 +435,7 @@ class Tile {
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
+        this._heldBack = false;  // the frame waits for its client's new width, see applyFrame
         this._request = null;
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
@@ -459,6 +460,10 @@ class Tile {
 
     _onSizeChanged() {
         this._unshift();
+        // A frame kept back by its old width goes to its place, see
+        // applyFrame. Going with the sidebar, the next frame asks for it.
+        if (this._heldBack && !this._glide)
+            this.applyFrame();
         this._followSize();
         this.sync();
         // The window went under the minimum recorded for it, so that
@@ -991,14 +996,28 @@ class Tile {
         // for no other frame.
         if (!rect && (this._glide || this.wm._glideHold?.has(this)))
             return;
-        const area = this.strip.area;
+        // Going with the sidebar, the frame stays in the work area Mutter
+        // has, which takes the room of a growing sidebar only when its cards
+        // have arrived (Strip.area).
+        const ws = this.strip.workspace ?? global.workspace_manager.get_active_workspace();
+        const area = rect ? ws.get_work_area_for_monitor(this.strip.monitor) : this.strip.area;
         const t = rect ?? this.target;
         // Next to a fullscreen window the strip reaches into the room of
         // the sidebar (Strip._shiftFor), and the frame goes there with it:
         // the menus of the window open where its frame is. A column as
         // wide as the monitor reaches into it with no shift.
         const left = area.x - (this.strip._room ?? 0);
-        const x = clamp(t.x, left, Math.max(left, area.x + area.width - t.width));
+        // Mutter moves the frame at once and gives it its new width when
+        // the client has drawn it. A frame that gets narrower and moves to
+        // the right is kept from the edge of the area by the width it has
+        // until then, and goes on to its place when the client has taken
+        // the new width (_onSizeChanged). Moved first, its edge reached
+        // onto the next monitor for a few frames: on a monitor of scale 2
+        // there, Firefox drew its page twice as large for 130 ms.
+        const c = this.crop;
+        const now = this.win.get_frame_rect().width - c.left - c.right;
+        const x = clamp(t.x, left, Math.max(left, area.x + area.width - Math.max(t.width, now)));
+        this._heldBack = x < clamp(t.x, left, Math.max(left, area.x + area.width - t.width));
         // A window with a recorded minimum is still asked for the width its
         // column has without that minimum. A request for the recorded width
         // would replace the narrower one, and a client that had not answered
@@ -1010,7 +1029,6 @@ class Tile {
         // edges that are not drawn. A drawn title bar takes its height from
         // the top of the place: it is taller than the edge cut there, so the
         // frame starts below the top of the place.
-        const c = this.crop;
         const top = c.top - c.bar;
         const q = {
             x: x - c.left, y: t.y - top,
@@ -1625,7 +1643,9 @@ class Strip {
     get area() {
         const ws = this.workspace ?? global.workspace_manager.get_active_workspace();
         const area = ws.get_work_area_for_monitor(this.monitor);
-        const room = this.wm.peekSink?.room(this.monitor) ?? 0;
+        // The sidebar's room before its strut has it, see Sidebar.reposition.
+        const ahead = this.wm.roomAhead?.monitor === this.monitor ? this.wm.roomAhead.px : 0;
+        const room = Math.max(this.wm.peekSink?.room(this.monitor) ?? 0, ahead);
         const left = this.monitorRect.x + room;
         if (room <= 0 || area.x >= left)
             return area;
