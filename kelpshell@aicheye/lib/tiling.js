@@ -264,6 +264,13 @@ function setClip(actor, clip, top, height) {
     }
 }
 
+/** Stop following the actor of a window that went with the sidebar. */
+function unglide(glide) {
+    for (const id of glide.moved ?? [])
+        glide.actor.disconnect(id);
+    glide.moved = null;
+}
+
 function clearClip(actor) {
     const held = actor.get_effect(CAST_PLACE);
     if (held)
@@ -428,6 +435,8 @@ class Tile {
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
+        this._cutTill = false;   // cut to its drawn width until its frame is that narrow, see sync
+        this._glideFill = null;  // clones beside a window going with the sidebar, see sync
         this._request = null;
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
@@ -644,6 +653,16 @@ class Tile {
         }
     }
 
+    /** The clones that continue a window going with the sidebar, see sync(). */
+    _endGlideFill() {
+        const fill = this._glideFill;
+        if (!fill)
+            return;
+        this._glideFill = null;
+        for (const clone of Object.values(fill.fills ?? {}))
+            clone.destroy();
+    }
+
     /** The drag is over: everything is drawn at the window's own frame again. */
     releaseResize() {
         const held = this._held;
@@ -699,10 +718,15 @@ class Tile {
      * content, above or below it, and in the corner between the two.
      */
     _fillHeld() {
-        const held = this._held;
-        if (!held)
-            return;
-        const want = this._heldFrame();
+        if (this._held)
+            this._fillTo(this._held, this._heldFrame());
+    }
+
+    /**
+     * Fill the room between the window's frame and the larger frame want,
+     * with the clones in held.fills, made here when there are none yet.
+     */
+    _fillTo(held, want) {
         const actor = this.actor;
         const surface = want && actor ? surfaceOf(actor) : null;
         if (!surface) {
@@ -1007,6 +1031,25 @@ class Tile {
         const r = this._request;
         if (!force && r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
             return;
+        // Going with the sidebar's cards, a window that gets narrower keeps
+        // its width until the cards have arrived (Tiling.glideEnd), and is
+        // cut to the width it is drawn at meanwhile (sync). Asked for the
+        // narrower frame now, it would have less content than the width it
+        // is drawn at for most of the way. It goes to its new place now:
+        // at its old place under the sidebar's new strut, Mutter would move
+        // it out from there, and the shell draws that frame before the
+        // window's actor has moved.
+        const glide = this._glide ?? this.wm._glideHold?.get(this);
+        const had = this.win.get_frame_rect();
+        if (glide && q.width < had.width) {
+            glide.deferred = true;
+            q.width = had.width;
+            if (r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
+                return;
+            this._request = q;
+            this.win.move_resize_frame(true, q.x, q.y, q.width, q.height);
+            return;
+        }
         if (!force)
             this._retries = 0;
         this._request = q;
@@ -1091,6 +1134,8 @@ class Tile {
         const buffer = this.win.get_buffer_rect();
         if (this.grabbed || this.fullscreen || !this.target) {
             this._parked = null;
+            this._cutTill = false;
+            this._endGlideFill();
             setTranslation(actor,
                 this.fullscreen ? Math.round(this.nudge.value) : 0,
                 this.fullscreen ? Math.round(this.nudgeY.value) : 0);
@@ -1116,8 +1161,26 @@ class Tile {
         const vx = Math.round(this.x.value + this.nudge.value) + this.strip.push;
         const vy = Math.round(this.y.value + this.nudgeY.value);
         let k = this.scale;
-        let kx = frame.width > 0 ? k * w / frame.width : k;
+        // Going with the sidebar's cards (Tiling.glideStep), the content
+        // keeps its own size: cut where the frame is wider than the width
+        // drawn, and continued by its last column of pixels where it is
+        // narrower (_fillTo). Scaled to that width, it would be up to 6%
+        // narrower or wider, and change by that much in one frame when the
+        // client takes its new size.
+        // A window that got narrower is asked for its width when the cards
+        // have arrived (Tiling.glideEnd), and is cut until it has taken it.
+        if (this._cutTill && frame.width <= Math.round(w))
+            this._cutTill = false;
+        const real = (!!this._glide || this._cutTill) && !this._held;
+        let kx = real || frame.width <= 0 ? k : k * w / frame.width;
         let ky = frame.height > 0 ? k * h / frame.height : k;
+        if (real) {
+            const f = this.win.get_frame_rect();
+            this._fillTo(this._glideFill ??= {fills: null},
+                {x: f.x, y: f.y, width: f.width + Math.round(w) - frame.width, height: f.height});
+        } else {
+            this._endGlideFill();
+        }
         if (this._park(actor, frame, buffer, vx + w * (1 - k) / 2 - frame.x, kx, w * k)) {
             // A dialog wider than its window can still reach into the view.
             this._syncDialogs([vx + w / 2, vy + h / 2]);
@@ -1137,7 +1200,15 @@ class Tile {
             [w, h] = [frame.width, frame.height];
             k = kx = ky = 1;
         }
-        setTranslation(actor, vx + w * (1 - k) / 2 - frame.x, vy + h * (1 - k) / 2 - frame.y);
+        // Mutter moves the actor to the window's new place later than it
+        // changes the frame: at once for a move, or when the client has
+        // drawn its new size. Going with the sidebar, the translation is
+        // from where the actor is, and is set again when the actor moves
+        // (Tiling.glideBegin), so the window is not drawn a whole move
+        // away from its place for a frame.
+        const follow = !!this._glide && !this._held;
+        const ax = follow ? buffer.x - actor.x : 0, ay = follow ? buffer.y - actor.y : 0;
+        setTranslation(actor, vx + w * (1 - k) / 2 - frame.x + ax, vy + h * (1 - k) / 2 - frame.y + ay);
 
         // Clip to the strip's view, so a column that is partly out of view
         // does not draw on the next monitor. The buffer
@@ -1147,10 +1218,18 @@ class Tile {
         // actor starts (1 - kx) of the way from its left edge to its pivot,
         // the left edge of the frame.
         const pivot = frame.x - buffer.x;
-        const left = buffer.x + actor.translation_x + pivot * (1 - kx);
-        const clip = this.strip.clipFor(left, buffer.width * kx);
-        setClip(actor, clip && [clip[0] / kx, clip[1] / kx],
-            Math.min(0, frame.y - buffer.y), buffer.height);
+        const left = buffer.x - ax + actor.translation_x + pivot * (1 - kx);
+        // In the actor's units: where the part drawn ends, past the buffer
+        // where the fill continues it.
+        const end = real ? pivot + Math.round(w) : buffer.width;
+        const clip = this.strip.clipFor(left, Math.max(end, buffer.width) * kx);
+        let cut = clip && [clip[0] / kx, clip[1] / kx];
+        if (real && end < buffer.width) {
+            const start = cut ? cut[0] : 0;
+            const stop = Math.min(cut ? cut[0] + cut[1] : Infinity, end);
+            cut = [start, Math.max(0, stop - start)];
+        }
+        setClip(actor, cut, Math.min(0, frame.y - buffer.y), buffer.height);
         this._syncDialogs([vx + w / 2, vy + h / 2]);
 
         if (this.wm.focusTile === this) {
@@ -4839,15 +4918,29 @@ export class Tiling {
                 });
             }
         }
-        change();
-        this.layoutAll(true);
+        this._glideHold = from;
+        try {
+            change();
+            this.layoutAll(true);
+        } finally {
+            this._glideHold = null;
+        }
         for (const [tile, glide] of from) {
             const t = tile.target;
             // A tile that keeps its place is left on its springs: one on
             // another monitor.
-            if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw))
+            if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw)) {
+                if (glide.deferred)
+                    tile.applyFrame();
                 continue;
+            }
             tile._glide = glide;
+            const actor = tile.actor;
+            if (actor) {
+                glide.actor = actor;
+                glide.moved = ['notify::x', 'notify::y'].map(name =>
+                    actor.connect(name, () => tile._glide === glide && tile.sync()));
+            }
         }
         this.glideStep(0);
     }
@@ -4862,6 +4955,10 @@ export class Tiling {
             const t = tile.target;
             if (tile.dead || !t || tile.fullscreen || tile.grabbed) {
                 tile._glide = null;
+                if (!tile.dead)
+                    unglide(glide);
+                if (glide.deferred)
+                    tile.applyFrame();
                 continue;
             }
             // A swipe took the strip: the fingers and then the springs
@@ -4888,9 +4985,16 @@ export class Tiling {
         for (const tile of this.tiles.values()) {
             if (!tile._glide)
                 continue;
+            const deferred = tile._glide.deferred;
+            if (!tile.dead)
+                unglide(tile._glide);
             tile._glide = null;
             if (tile.dead || !tile.target)
                 continue;
+            if (deferred) {
+                tile._cutTill = true;
+                tile.applyFrame();
+            }
             tile.x.target = tile.target.x;
             // A client that has not taken its new size yet keeps the width
             // the tile is drawn at, until it has (size-changed), or until
