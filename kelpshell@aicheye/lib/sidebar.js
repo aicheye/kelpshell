@@ -8035,6 +8035,7 @@ export class Sidebar {
                 step: null,
                 done: () => {
                     this.actor.setEdge(edgeFor(width));
+                    this._strutAt(width);
                     this.tiling.glideEnd();
                     fade?.follow(null);
                 },
@@ -8047,9 +8048,21 @@ export class Sidebar {
                 fade?.follow(this.actor.width, [
                     Math.min(this._strutWidth, width), Math.max(this._strutWidth, width),
                 ]);
+                // A strut that grows has its width when the cards have
+                // arrived, and the strips take the room before that
+                // (Strip.area). Grown now, it moves every window that is
+                // in the work area out of the new strut at once, before
+                // its client has drawn it narrower: its right edge reached
+                // 112 px onto the next monitor, where Firefox drew its page
+                // at that monitor's scale, twice as large, for 130 ms.
                 this.tiling.glideBegin(() => {
-                    this._strutWidth = width;
-                    this._placeStrut(true);
+                    if (width > this._strutWidth) {
+                        this.tiling.roomAhead = {
+                            monitor: Main.layoutManager.primaryIndex, px: width,
+                        };
+                    } else {
+                        this._strutAt(width);
+                    }
                 });
                 a.step = share => {
                     this.actor.setEdge(edgeFor(this.actor.width));
@@ -8060,6 +8073,7 @@ export class Sidebar {
             });
         } else {
             this.actor.width = width;
+            this.tiling.roomAhead = null;
             this._strutWidth = width;
             this._placeStrut();
             this.actor.setEdge(edgeFor(width));
@@ -8087,6 +8101,16 @@ export class Sidebar {
      * here. now: it is asked in any case, so the work areas have the new
      * width when this returns.
      */
+    /** The strut takes width now, and the strips the room it leaves. */
+    _strutAt(width) {
+        const ahead = !!this.tiling.roomAhead;
+        this.tiling.roomAhead = null;
+        if (this._strutWidth === width && !ahead)
+            return;
+        this._strutWidth = width;
+        this._placeStrut(true);
+    }
+
     _placeStrut(now = false) {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor || !this._strut)
