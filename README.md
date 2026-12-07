@@ -13,8 +13,8 @@ Kelpshell turns GNOME into a scrolling, tiling desktop with a sidebar in place o
 The sidebar holds the clock, a live map of your workspaces, media, notifications, downloads and status. `Super+B` collapses it to a strip of icons.
 
 <p>
-  <img src="docs/screenshots/collapsed.png" width="49%" alt="The sidebar collapsed to icons, with two windows stacked in the first column">
-  <img src="docs/screenshots/calendar.png" width="49%" alt="The calendar popup next to the clock card">
+  <img src="docs/screenshots/collapsed.png" width="49%" alt="The sidebar collapsed to a strip of icons">
+  <img src="docs/screenshots/calendar.png" width="49%" alt="The calendar with the day's events and notifications next to the clock card">
 </p>
 
 ### Launcher
@@ -23,11 +23,14 @@ Tap `Super` to search apps, windows, files and settings. The launcher also conve
 
 <img src="docs/screenshots/launcher.png" width="640" alt="The launcher with results for the query cal">
 
-### Window switcher
+### Window switcher and overview
 
 `Alt+Tab` fans out every window like a hand of cards, and `Super+Space` zooms out to every workspace at once.
 
-<img src="docs/screenshots/switcher.png" width="640" alt="The window switcher with four thumbnails">
+<p>
+  <img src="docs/screenshots/switcher.png" width="49%" alt="The window switcher fanning out four windows like a hand of cards">
+  <img src="docs/screenshots/overview.png" width="49%" alt="The workspace overview with each workspace as a row of its columns">
+</p>
 
 ### Clipboard and emoji
 
@@ -44,7 +47,7 @@ Your newest downloads sit in a pile at the bottom of the sidebar, ready to open 
 
 <p>
   <img src="docs/screenshots/downloads.png" width="38%" alt="The downloads pile spread out, with the name of the file under the pointer">
-  <img src="docs/screenshots/downloads-grid.png" width="60%" alt="The grid of the newest downloads">
+  <img src="docs/screenshots/downloads-grid.png" width="60%" alt="The newest downloads fanned out of the folder">
 </p>
 
 ### Lock screen, light and dark
