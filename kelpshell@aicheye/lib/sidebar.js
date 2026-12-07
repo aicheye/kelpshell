@@ -47,6 +47,9 @@ import {steadyLine} from './text.js';
 const VERTICAL = Clutter.Orientation.VERTICAL;
 const HORIZONTAL = Clutter.Orientation.HORIZONTAL;
 const COLLAPSE_MS = 240;
+// ms the windows take to their new places when the sidebar changes its
+// width: before the cards when they get narrower, after them when wider.
+const WINDOWS_MS = 200;
 // Frames of the monitor's refresh rate that one frame of the collapse
 // animation plays at most. See Sidebar._widthItem.
 const COLLAPSE_STEP_FRAMES = 1.5;
@@ -7599,15 +7602,29 @@ export class Sidebar {
                 const a = this._widening;
                 if (!a || !this.actor)
                     return false;
+                if (a.waiting)
+                    return false;
                 a.elapsed += Math.min(dt * 1000, a.most);
-                const t = Math.min(1, a.elapsed / COLLAPSE_MS);
+                const cards = a.phases[a.phase] === 'cards';
+                const t = Math.min(1, a.elapsed / (cards ? COLLAPSE_MS : WINDOWS_MS));
                 // The curve of Clutter.AnimationMode.EASE_OUT_CUBIC.
                 const share = 1 - (1 - t) ** 3;
-                this.actor.width = a.from + (a.to - a.from) * share;
-                // The windows go the same share of their way.
-                a.step?.(share);
+                if (cards)
+                    a.cards(share);
+                else
+                    this.tiling.glideStep(share);
                 if (t < 1)
                     return true;
+                a.phase++;
+                a.elapsed = 0;
+                if (!cards)
+                    this.tiling.glideEnd();
+                if (a.phase < a.phases.length) {
+                    if (a.phases[a.phase] !== 'windows')
+                        return true;
+                    a.windows();
+                    return false;
+                }
                 this._widening = null;
                 a.done();
                 return false;
@@ -8006,10 +8023,8 @@ export class Sidebar {
         this.actor.height = monitor.height;
         this.actor.remove_all_transitions();
         // The strut is the room the windows leave for the cards. It takes
-        // its new width in one step, and the windows are asked for their
-        // new size then. In an animation that is when the cards start to
-        // move, and the windows are drawn going to their new places as the
-        // cards go to their width, see Tiling.glideBegin.
+        // its new width in one step: at the start of the windows' part of
+        // an animation when it gets narrower, at the end when it gets wider.
         // The cards' shadows end EDGE px before the windows start, where
         // the room between the two leaves the shadows faint by then. The
         // cut goes with the cards, as the windows do.
@@ -8029,10 +8044,48 @@ export class Sidebar {
         if (animate && animator.enabled && this.actor.width !== width) {
             const rate = this.actor.peek_stage_views()[0]?.get_refresh_rate() || 60;
             this.actor.setEdge(edgeFor(this.actor.width));
+            // What gets smaller moves first, so no window reaches under the
+            // cards or past the monitor's edge: windows that get narrower
+            // go to their places before the cards widen into the room they
+            // left, and windows that get wider wait for the cards to have
+            // narrowed. Each window is asked for its new frame once, see
+            // Tiling.glideBegin.
+            const grow = width > this.actor.width;
             const a = this._widening = {
                 from: this.actor.width, to: width, elapsed: 0,
                 most: COLLAPSE_STEP_FRAMES * 1000 / rate,
-                step: null,
+                phases: grow ? ['windows', 'cards'] : ['cards', 'windows'],
+                phase: 0,
+                waiting: false,
+                cards: share => {
+                    this.actor.width = a.from + (a.to - a.from) * share;
+                    this.actor.setEdge(edgeFor(this.actor.width));
+                    fade?.follow(this.actor.width);
+                },
+                windows: () => {
+                    a.waiting = true;
+                    // A strut that grows has its width when the cards have
+                    // arrived, and the strips take the room before that
+                    // (Strip.area). Grown at once, it moved every window
+                    // in the work area out of the new strut before its
+                    // client had drawn it narrower: its right edge reached
+                    // 112 px onto the next monitor, where Firefox drew its
+                    // page at that monitor's scale, twice as large.
+                    this.tiling.glideBegin(() => {
+                        if (grow) {
+                            this.tiling.roomAhead = {
+                                monitor: Main.layoutManager.primaryIndex, px: width,
+                            };
+                        } else {
+                            this._strutAt(width);
+                        }
+                    }, () => {
+                        if (this._widening !== a)
+                            return;
+                        a.waiting = false;
+                        animator.add(this._widthItem);
+                    });
+                },
                 done: () => {
                     this.actor.setEdge(edgeFor(width));
                     this._strutAt(width);
@@ -8040,6 +8093,8 @@ export class Sidebar {
                     fade?.follow(null);
                 },
             };
+            if (stopped)
+                this.tiling.glideEnd();
             afterSettle(this.actor, () => {
                 if (this._widening !== a)
                     return;
@@ -8048,28 +8103,10 @@ export class Sidebar {
                 fade?.follow(this.actor.width, [
                     Math.min(this._strutWidth, width), Math.max(this._strutWidth, width),
                 ]);
-                // A strut that grows has its width when the cards have
-                // arrived, and the strips take the room before that
-                // (Strip.area). Grown now, it moves every window that is
-                // in the work area out of the new strut at once, before
-                // its client has drawn it narrower: its right edge reached
-                // 112 px onto the next monitor, where Firefox drew its page
-                // at that monitor's scale, twice as large, for 130 ms.
-                this.tiling.glideBegin(() => {
-                    if (width > this._strutWidth) {
-                        this.tiling.roomAhead = {
-                            monitor: Main.layoutManager.primaryIndex, px: width,
-                        };
-                    } else {
-                        this._strutAt(width);
-                    }
-                });
-                a.step = share => {
-                    this.actor.setEdge(edgeFor(this.actor.width));
-                    fade?.follow(this.actor.width);
-                    this.tiling.glideStep(share);
-                };
-                animator.add(this._widthItem);
+                if (grow)
+                    a.windows();
+                else
+                    animator.add(this._widthItem);
             });
         } else {
             this.actor.width = width;

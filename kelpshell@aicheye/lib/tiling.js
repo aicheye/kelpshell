@@ -49,6 +49,10 @@ const MIN_SNAP_SHARE = 0.05;
 // px, at scale 1: a dragged edge that ends a column this close to one of
 // layout.presetWidths gives it that width (Strip.snapWidth).
 const RESIZE_SNAP_PX = 24;
+// ms the sidebar waits at most for the windows to take the size they get
+// when it changes its width, before its cards and the windows move
+// (Tiling.glideBegin).
+const GLIDE_WAIT_MS = 150;
 
 // Windows that are popups to the eye but give the window manager no hint of
 // it: normal type, resizable, no parent. Matched on the names of the app
@@ -464,9 +468,9 @@ class Tile {
     _onSizeChanged() {
         this._unshift();
         // A frame kept back by its old width goes to its place, see
-        // applyFrame. Going with the sidebar, the next frame asks for it.
-        if (this._heldBack && !this._glide)
-            this.applyFrame();
+        // applyFrame.
+        if (this._heldBack)
+            this.applyFrame(false, this._glide ? this.target : null);
         this._followSize();
         this.sync();
         // The window went under the minimum recorded for it, so that
@@ -528,6 +532,12 @@ class Tile {
             return false;
         const frame = this.win.get_frame_rect();
         return frame.width < r.width - 1 || Math.abs(frame.height - r.height) > 1;
+    }
+
+    /** Whether the frame has the place and the size last asked for. */
+    _framed() {
+        const r = this._request;
+        return this._fits() && !this._heldBack && Math.abs(this.win.get_frame_rect().x - r.x) <= 1;
     }
 
     /** Whether the frame has the size last asked for. */
@@ -4512,6 +4522,9 @@ export class Tiling {
         this.widths.disable();
         this.widths = null;
         this.session.disable();
+        if (this._glideWaitId)
+            GLib.source_remove(this._glideWaitId);
+        this._glideWaitId = 0;
         this.session = null;
         this._touchpad = null;
         this._swipe = null;
@@ -4899,9 +4912,19 @@ export class Tiling {
     /**
      * The sidebar starts to change its width. change() gives the windows
      * their new room (the sidebar's strut), and the work areas are read
-     * from it before it returns.
+     * from it before it returns. ready() runs when the windows have taken
+     * their new size, or after GLIDE_WAIT_MS: then the cards and the
+     * windows move.
+     *
+     * Each window is asked for its new frame once, here, and nothing moves
+     * until the clients have drawn it. On the way the new content is drawn
+     * at the width between the two. A new size in every frame made Mutter
+     * wait 28 to 67 ms for each frame a client drew at a new size (8 to 10
+     * times in one motion, measured with Ghostty at 144 Hz). A window that
+     * gets narrower does not move right before it is narrower (applyFrame),
+     * so no frame reaches past the monitor's edge.
      */
-    glideBegin(change) {
+    glideBegin(change, ready = null) {
         this.glideEnd();
         const from = new Map();
         for (const tile of this.tiles.values()) {
@@ -4937,8 +4960,26 @@ export class Tiling {
                 continue;
             }
             tile._glide = glide;
+            tile.applyFrame(false, t);
         }
         this.glideStep(0);
+        if (!ready)
+            return;
+        const start = GLib.get_monotonic_time();
+        const wait = () => {
+            const left = [...from.keys()].filter(tile =>
+                tile._glide === from.get(tile) && !tile._framed());
+            if (left.length && GLib.get_monotonic_time() - start < GLIDE_WAIT_MS * 1000)
+                return GLib.SOURCE_CONTINUE;
+            this._glideWaitId = 0;
+            ready();
+            return GLib.SOURCE_REMOVE;
+        };
+        if (this._glideWaitId)
+            GLib.source_remove(this._glideWaitId);
+        this._glideWaitId = 0;
+        if (wait() === GLib.SOURCE_CONTINUE)
+            this._glideWaitId = GLib.timeout_add(GLib.PRIORITY_HIGH, 4, wait);
     }
 
     /** The cards have gone this share of their way, 0 to 1. */
@@ -4966,16 +5007,6 @@ export class Tiling {
             if (!glide.free)
                 tile.x.set(x);
             tile.w.set(w);
-            // The window is asked for that frame: it resizes with the cards
-            // as with an edge dragged by the pointer, and is drawn scaled by
-            // the few px its client is behind. At its old width to the end,
-            // a window that gets narrower ran past the monitor's edge, onto
-            // the next monitor: Firefox drew its page at that monitor's
-            // scale, twice as large, for 170 ms.
-            tile.applyFrame(false, {
-                x: Math.round(glide.free ? t.x : x), y: t.y,
-                width: Math.round(w), height: t.height,
-            });
             tile.sync();
             moved = true;
         }
@@ -4989,6 +5020,9 @@ export class Tiling {
      * width its frame has.
      */
     glideEnd() {
+        if (this._glideWaitId)
+            GLib.source_remove(this._glideWaitId);
+        this._glideWaitId = 0;
         for (const tile of this.tiles.values()) {
             if (!tile._glide)
                 continue;
