@@ -264,6 +264,13 @@ function setClip(actor, clip, top, height) {
     }
 }
 
+/** Stop following the actor of a window that went with the sidebar. */
+function unglide(glide) {
+    for (const id of glide.moved ?? [])
+        glide.actor.disconnect(id);
+    glide.moved = null;
+}
+
 function clearClip(actor) {
     const held = actor.get_effect(CAST_PLACE);
     if (held)
@@ -976,11 +983,16 @@ class Tile {
     }
 
     /** Move the real frame to the target, kept inside the strip's work area. */
-    applyFrame(force = false) {
+    applyFrame(force = false, rect = null) {
         if (this.dead || this.grabbed || this.fullscreen || !this.target || !this.strip)
             return;
+        // Going with the sidebar's cards, the window is asked for the place
+        // and the width it is drawn at in each frame (Tiling.glideStep), and
+        // for no other frame.
+        if (!rect && (this._glide || this.wm._glideHold?.has(this)))
+            return;
         const area = this.strip.area;
-        const t = this.target;
+        const t = rect ?? this.target;
         // Next to a fullscreen window the strip reaches into the room of
         // the sidebar (Strip._shiftFor), and the frame goes there with it:
         // the menus of the window open where its frame is. A column as
@@ -1137,7 +1149,16 @@ class Tile {
             [w, h] = [frame.width, frame.height];
             k = kx = ky = 1;
         }
-        setTranslation(actor, vx + w * (1 - k) / 2 - frame.x, vy + h * (1 - k) / 2 - frame.y);
+        // The actor is drawn at its allocation, which takes the window's
+        // new place at the next layout of the stage, after the frame has
+        // moved. Going with the sidebar, the translation is from the
+        // allocation, and is set again when it changes (Tiling.glideBegin):
+        // from the frame, the window would be drawn a whole move away from
+        // its place for a frame.
+        const follow = (!!this._glide || !!this.wm._glideHold?.has(this)) && !this._held;
+        const box = follow ? actor.get_allocation_box() : null;
+        const ax = box ? buffer.x - box.x1 : 0, ay = box ? buffer.y - box.y1 : 0;
+        setTranslation(actor, vx + w * (1 - k) / 2 - frame.x + ax, vy + h * (1 - k) / 2 - frame.y + ay);
 
         // Clip to the strip's view, so a column that is partly out of view
         // does not draw on the next monitor. The buffer
@@ -1147,7 +1168,7 @@ class Tile {
         // actor starts (1 - kx) of the way from its left edge to its pivot,
         // the left edge of the frame.
         const pivot = frame.x - buffer.x;
-        const left = buffer.x + actor.translation_x + pivot * (1 - kx);
+        const left = buffer.x - ax + actor.translation_x + pivot * (1 - kx);
         const clip = this.strip.clipFor(left, buffer.width * kx);
         setClip(actor, clip && [clip[0] / kx, clip[1] / kx],
             Math.min(0, frame.y - buffer.y), buffer.height);
@@ -4833,20 +4854,36 @@ export class Tiling {
         const from = new Map();
         for (const tile of this.tiles.values()) {
             if (tile.placed && tile.target && tile._sized && !tile.fullscreen && !tile.grabbed) {
-                from.set(tile, {
+                const glide = {
                     x: tile.x.value, w: tile.w.value, free: false,
                     tx: tile.target.x, tw: tile.target.width,
-                });
+                    actor: tile.actor, moved: null,
+                };
+                // The frames move in change() already, see Tile.sync.
+                glide.moved = tile.actor && [tile.actor.connect('notify::allocation', () => {
+                    if (tile._glide === glide || this._glideHold === from)
+                        tile.sync();
+                })];
+                from.set(tile, glide);
             }
         }
-        change();
-        this.layoutAll(true);
+        this._glideHold = from;
+        try {
+            change();
+            this.layoutAll(true);
+        } finally {
+            this._glideHold = null;
+        }
         for (const [tile, glide] of from) {
             const t = tile.target;
             // A tile that keeps its place is left on its springs: one on
             // another monitor.
-            if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw))
+            if (tile.dead || !t || (t.x === glide.tx && t.width === glide.tw)) {
+                if (!tile.dead)
+                    unglide(glide);
+                tile.applyFrame();
                 continue;
+            }
             tile._glide = glide;
         }
         this.glideStep(0);
@@ -4862,6 +4899,9 @@ export class Tiling {
             const t = tile.target;
             if (tile.dead || !t || tile.fullscreen || tile.grabbed) {
                 tile._glide = null;
+                if (!tile.dead)
+                    unglide(glide);
+                tile.applyFrame();
                 continue;
             }
             // A swipe took the strip: the fingers and then the springs
@@ -4869,9 +4909,21 @@ export class Tiling {
             if (tile.strip?._swipe)
                 glide.free = true;
             tile._middle = tile._middleX = null;
+            const x = glide.x + (t.x - glide.x) * share;
+            const w = glide.w + (t.width - glide.w) * share;
             if (!glide.free)
-                tile.x.set(glide.x + (t.x - glide.x) * share);
-            tile.w.set(glide.w + (t.width - glide.w) * share);
+                tile.x.set(x);
+            tile.w.set(w);
+            // The window is asked for that frame: it resizes with the cards
+            // as with an edge dragged by the pointer, and is drawn scaled by
+            // the few px its client is behind. At its old width to the end,
+            // a window that gets narrower ran past the monitor's edge, onto
+            // the next monitor: Firefox drew its page at that monitor's
+            // scale, twice as large, for 170 ms.
+            tile.applyFrame(false, {
+                x: Math.round(glide.free ? t.x : x), y: t.y,
+                width: Math.round(w), height: t.height,
+            });
             tile.sync();
             moved = true;
         }
@@ -4888,9 +4940,12 @@ export class Tiling {
         for (const tile of this.tiles.values()) {
             if (!tile._glide)
                 continue;
+            if (!tile.dead)
+                unglide(tile._glide);
             tile._glide = null;
             if (tile.dead || !tile.target)
                 continue;
+            tile.applyFrame();
             tile.x.target = tile.target.x;
             // A client that has not taken its new size yet keeps the width
             // the tile is drawn at, until it has (size-changed), or until
