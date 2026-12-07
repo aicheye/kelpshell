@@ -435,8 +435,7 @@ class Tile {
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
-        this._cutTill = false;   // cut to its drawn width until its frame is that narrow, see sync
-        this._glideFill = null;  // clones beside a window going with the sidebar, see sync
+        this._snapSize = false;  // takes its next size at once, see Tiling.glideEnd
         this._request = null;
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
@@ -543,7 +542,9 @@ class Tile {
         const frame = visibleRect(this.wm.config, this.win);
         const still = !this._sized || !this.placed || this.grabbed || this.fullscreen ||
             !this.target || !this.wm.animator.enabled || this.actor?.__animationInfo ||
-            this.opening;
+            this.opening || this._snapSize;
+        if (this._snapSize && this._fits())
+            this._snapSize = false;
         if (still) {
             this.w.set(frame.width);
             this.h.set(frame.height);
@@ -653,16 +654,6 @@ class Tile {
         }
     }
 
-    /** The clones that continue a window going with the sidebar, see sync(). */
-    _endGlideFill() {
-        const fill = this._glideFill;
-        if (!fill)
-            return;
-        this._glideFill = null;
-        for (const clone of Object.values(fill.fills ?? {}))
-            clone.destroy();
-    }
-
     /** The drag is over: everything is drawn at the window's own frame again. */
     releaseResize() {
         const held = this._held;
@@ -718,15 +709,10 @@ class Tile {
      * content, above or below it, and in the corner between the two.
      */
     _fillHeld() {
-        if (this._held)
-            this._fillTo(this._held, this._heldFrame());
-    }
-
-    /**
-     * Fill the room between the window's frame and the larger frame want,
-     * with the clones in held.fills, made here when there are none yet.
-     */
-    _fillTo(held, want) {
+        const held = this._held;
+        if (!held)
+            return;
+        const want = this._heldFrame();
         const actor = this.actor;
         const surface = want && actor ? surfaceOf(actor) : null;
         if (!surface) {
@@ -1031,17 +1017,15 @@ class Tile {
         const r = this._request;
         if (!force && r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
             return;
-        // Going with the sidebar's cards, a window that gets narrower keeps
-        // its width until the cards have arrived (Tiling.glideEnd), and is
-        // cut to the width it is drawn at meanwhile (sync). Asked for the
-        // narrower frame now, it would have less content than the width it
-        // is drawn at for most of the way. It goes to its new place now:
-        // at its old place under the sidebar's new strut, Mutter would move
-        // it out from there, and the shell draws that frame before the
-        // window's actor has moved.
+        // Going with the sidebar's cards, a window slides at the width it
+        // has, and is asked for its new width when the cards have arrived
+        // (Tiling.glideEnd): its content changes size once, and is not
+        // scaled or cut on the way. It goes to its new place now: at its
+        // old place under the sidebar's new strut, Mutter would move it
+        // out from there.
         const glide = this._glide ?? this.wm._glideHold?.get(this);
         const had = this.win.get_frame_rect();
-        if (glide && q.width < had.width) {
+        if (glide && q.width !== had.width) {
             glide.deferred = true;
             q.width = had.width;
             if (r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
@@ -1134,8 +1118,6 @@ class Tile {
         const buffer = this.win.get_buffer_rect();
         if (this.grabbed || this.fullscreen || !this.target) {
             this._parked = null;
-            this._cutTill = false;
-            this._endGlideFill();
             setTranslation(actor,
                 this.fullscreen ? Math.round(this.nudge.value) : 0,
                 this.fullscreen ? Math.round(this.nudgeY.value) : 0);
@@ -1161,26 +1143,8 @@ class Tile {
         const vx = Math.round(this.x.value + this.nudge.value) + this.strip.push;
         const vy = Math.round(this.y.value + this.nudgeY.value);
         let k = this.scale;
-        // Going with the sidebar's cards (Tiling.glideStep), the content
-        // keeps its own size: cut where the frame is wider than the width
-        // drawn, and continued by its last column of pixels where it is
-        // narrower (_fillTo). Scaled to that width, it would be up to 6%
-        // narrower or wider, and change by that much in one frame when the
-        // client takes its new size.
-        // A window that got narrower is asked for its width when the cards
-        // have arrived (Tiling.glideEnd), and is cut until it has taken it.
-        if (this._cutTill && frame.width <= Math.round(w))
-            this._cutTill = false;
-        const real = (!!this._glide || this._cutTill) && !this._held;
-        let kx = real || frame.width <= 0 ? k : k * w / frame.width;
+        let kx = frame.width > 0 ? k * w / frame.width : k;
         let ky = frame.height > 0 ? k * h / frame.height : k;
-        if (real) {
-            const f = this.win.get_frame_rect();
-            this._fillTo(this._glideFill ??= {fills: null},
-                {x: f.x, y: f.y, width: f.width + Math.round(w) - frame.width, height: f.height});
-        } else {
-            this._endGlideFill();
-        }
         if (this._park(actor, frame, buffer, vx + w * (1 - k) / 2 - frame.x, kx, w * k)) {
             // A dialog wider than its window can still reach into the view.
             this._syncDialogs([vx + w / 2, vy + h / 2]);
@@ -1219,17 +1183,9 @@ class Tile {
         // the left edge of the frame.
         const pivot = frame.x - buffer.x;
         const left = buffer.x - ax + actor.translation_x + pivot * (1 - kx);
-        // In the actor's units: where the part drawn ends, past the buffer
-        // where the fill continues it.
-        const end = real ? pivot + Math.round(w) : buffer.width;
-        const clip = this.strip.clipFor(left, Math.max(end, buffer.width) * kx);
-        let cut = clip && [clip[0] / kx, clip[1] / kx];
-        if (real && end < buffer.width) {
-            const start = cut ? cut[0] : 0;
-            const stop = Math.min(cut ? cut[0] + cut[1] : Infinity, end);
-            cut = [start, Math.max(0, stop - start)];
-        }
-        setClip(actor, cut, Math.min(0, frame.y - buffer.y), buffer.height);
+        const clip = this.strip.clipFor(left, buffer.width * kx);
+        setClip(actor, clip && [clip[0] / kx, clip[1] / kx],
+            Math.min(0, frame.y - buffer.y), buffer.height);
         this._syncDialogs([vx + w / 2, vy + h / 2]);
 
         if (this.wm.focusTile === this) {
@@ -4968,7 +4924,6 @@ export class Tiling {
             tile._middle = tile._middleX = null;
             if (!glide.free)
                 tile.x.set(glide.x + (t.x - glide.x) * share);
-            tile.w.set(glide.w + (t.width - glide.w) * share);
             tile.sync();
             moved = true;
         }
@@ -4992,7 +4947,7 @@ export class Tiling {
             if (tile.dead || !tile.target)
                 continue;
             if (deferred) {
-                tile._cutTill = true;
+                tile._snapSize = true;
                 tile.applyFrame();
             }
             tile.x.target = tile.target.x;
