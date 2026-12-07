@@ -46,6 +46,9 @@ const FULL_SLACK = 0.02;
 // A window's minimum width that is this share of the view's width or less
 // under the width of a preset counts as that preset, see Strip.widthFor.
 const MIN_SNAP_SHARE = 0.05;
+// px, at scale 1: a dragged edge that ends a column this close to one of
+// layout.presetWidths gives it that width (Strip.snapWidth).
+const RESIZE_SNAP_PX = 24;
 
 // Windows that are popups to the eye but give the window manager no hint of
 // it: normal type, resizable, no parent. Matched on the names of the app
@@ -634,6 +637,15 @@ class Tile {
             Math.max(1, min[0], Math.round(frame.width + dx)),
             Math.max(1, min[1], Math.round(frame.height + dy)),
         ];
+        // The edge snaps to the widths of the presets, see Strip.snapWidth.
+        // The client is given the size at the pointer by Mutter, and what
+        // it differs from that size by is learned from it below.
+        let snap = 0;
+        if (dx !== 0 && this.strip) {
+            const c = this.crop;
+            const sides = c.left + c.right;
+            snap = Math.max(1, min[0], this.strip.snapWidth(raw[0] - sides) + sides) - raw[0];
+        }
         const f = this.win.get_frame_rect();
         if (raw[0] !== held.raw[0] || raw[1] !== held.raw[1])
             held.moved = now;
@@ -646,7 +658,7 @@ class Tile {
         // window will never have.
         if (now - held.moved > HOLD_SETTLE_MS && now - held.answered > HOLD_SETTLE_MS)
             held.bias = [f.width - raw[0], f.height - raw[1]];
-        const size = [raw[0] + held.bias[0], raw[1] + held.bias[1]];
+        const size = [raw[0] + snap + held.bias[0], raw[1] + held.bias[1]];
         if (size[0] !== held.size[0] || size[1] !== held.size[1]) {
             held.size = size;
             holdFrame(this.win, this._heldFrame());
@@ -2092,6 +2104,26 @@ class Strip {
             rest -= sum(short, least);
             open = open.filter(c => !short.includes(c));
         }
+    }
+
+    /**
+     * A column width from a dragged edge: the width of the nearest of
+     * layout.presetWidths when it is RESIZE_SNAP_PX or less away, else the
+     * width as it is.
+     */
+    snapWidth(width) {
+        const area = this.area;
+        const gap = this.gap;
+        const reach = RESIZE_SNAP_PX * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        let best = width, off = reach + 1;
+        for (const p of this.wm.config.values.layout.presetWidths) {
+            const w = Math.round((area.width - gap) * p - gap);
+            if (Math.abs(w - width) < off) {
+                best = w;
+                off = Math.abs(w - width);
+            }
+        }
+        return off <= reach ? best : width;
     }
 
     /** The proportion that gives a column this width. */
@@ -6942,8 +6974,12 @@ export class Tiling {
             const size = held ?? frame;
             strip = tile.strip;
             const area = strip.area;
+            // A width that changed snaps to the presets' widths, as the
+            // edge does while it is dragged (Tile._holdStep).
+            const width = Math.abs(size.width - tile.column.width) > 1
+                ? strip.snapWidth(size.width) : size.width;
             tile.column.proportion = clamp(
-                (size.width + gap) / (area.width - gap), MIN_PROPORTION, 1);
+                (width + gap) / (area.width - gap), MIN_PROPORTION, 1);
             tile.column.restore = null;
             this._setWidth(win, tile.column.proportion);
             const col = tile.column;
