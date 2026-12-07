@@ -50,25 +50,6 @@ const COLLAPSE_MS = 240;
 // Frames of the monitor's refresh rate that one frame of the collapse
 // animation plays at most. See Sidebar._widthItem.
 const COLLAPSE_STEP_FRAMES = 1.5;
-// Before the cards change their width, their contents fade out over
-// FADE_OUT_MS, and the cards take the other layout while none of it is
-// seen. The new contents fade in from FADE_IN_START of COLLAPSE_MS to the
-// end, from FADE_IN_WIDER when the cards widen: then they are wide enough
-// for them. Shown at the start, the time was cut to "02:1", the week
-// letters ran into each other and the workspace name was "H…". A card that
-// narrows does not show its small layout in a wide card.
-//
-// The other layout restyles the whole sidebar, which takes one long frame
-// (11 ms of script and a frame of 28 to 50 ms after it at 144 Hz). Nothing
-// moves in that frame: done halfway through the width animation, it stopped
-// the cards and the windows for that long.
-//
-// Each card goes from its height in the old layout to the one in the new
-// layout from the start of the width animation to HEIGHT_END.
-const FADE_OUT_MS = 70;
-const HEIGHT_END = 0.6;
-const FADE_IN_START = 0.15;
-const FADE_IN_WIDER = 0.45;
 // Of 255: the icon of a minimized window in the minimap.
 const MINIMIZED_OPACITY = 110;
 // The shell's time for a window entering or leaving fullscreen.
@@ -7618,33 +7599,16 @@ export class Sidebar {
                 const a = this._widening;
                 if (!a || !this.actor)
                     return false;
-                if (a.fading !== null) {
-                    // The contents fade out, and the cards take the other
-                    // layout. The width animation starts after that.
-                    a.fading += Math.min(dt * 1000, a.most);
-                    const k = Math.min(1, a.fading / FADE_OUT_MS);
-                    this._showContents(a.opacity * (1 - k) ** 2);
-                    if (k < 1)
-                        return true;
-                    a.fading = null;
-                    a.opacity = 0;
-                    this._switchLayout(a);
-                    a.start();
-                    return false;
-                }
                 a.elapsed += Math.min(dt * 1000, a.most);
                 const t = Math.min(1, a.elapsed / COLLAPSE_MS);
                 // The curve of Clutter.AnimationMode.EASE_OUT_CUBIC.
                 const share = 1 - (1 - t) ** 3;
                 this.actor.width = a.from + (a.to - a.from) * share;
-                this._fadeContents(a, t);
                 // The windows go the same share of their way.
                 a.step?.(share);
                 if (t < 1)
                     return true;
                 this._widening = null;
-                this._endHeights(a);
-                this._showContents(255);
                 a.done();
                 return false;
             },
@@ -8061,19 +8025,13 @@ export class Sidebar {
         // on to the places they were given while the cards stand still
         // (47 px under the cards in the 80 ms before the cards turn back).
         const stopped = this._widening !== null;
-        this._endHeights(this._widening);
         this._widening = null;
         if (animate && animator.enabled && this.actor.width !== width) {
             const rate = this.actor.peek_stage_views()[0]?.get_refresh_rate() || 60;
             this.actor.setEdge(edgeFor(this.actor.width));
             const a = this._widening = {
                 from: this.actor.width, to: width, elapsed: 0,
-                opacity: this._contentOpacity ?? 255,
                 most: COLLAPSE_STEP_FRAMES * 1000 / rate,
-                // ms of the contents fading out, null once the cards have
-                // the other layout, see FADE_OUT_MS.
-                fading: this._shownCollapsed !== this.collapsed ? 0 : null,
-                start: null,
                 step: null,
                 done: () => {
                     this.actor.setEdge(edgeFor(width));
@@ -8081,7 +8039,7 @@ export class Sidebar {
                     fade?.follow(null);
                 },
             };
-            a.start = () => afterSettle(this.actor, () => {
+            afterSettle(this.actor, () => {
                 if (this._widening !== a)
                     return;
                 // The darkening and the blur under the cards go with them,
@@ -8100,15 +8058,7 @@ export class Sidebar {
                 };
                 animator.add(this._widthItem);
             });
-            if (a.fading !== null)
-                animator.add(this._widthItem);
-            else
-                a.start();
         } else {
-            if (this._shownCollapsed !== this.collapsed)
-                this._applyCollapsed();
-            if ((this._contentOpacity ?? 255) !== 255)
-                this._showContents(255);
             this.actor.width = width;
             this._strutWidth = width;
             this._placeStrut();
@@ -8384,95 +8334,7 @@ export class Sidebar {
         actor.ease(props);
     }
 
-    /**
-     * The contents of the cards at share t of the width animation a: the
-     * cards ease to their heights in the new layout, and the contents fade
-     * in from the opacity they had. See FADE_OUT_MS.
-     */
-    _fadeContents(a, t) {
-        if (a.heights) {
-            const k = Math.min(1, t / HEIGHT_END);
-            const e = 1 - (1 - k) ** 3;
-            for (const h of a.heights)
-                h.bin.height = h.from + (h.to - h.from) * e;
-            if (k >= 1)
-                this._endHeights(a);
-        }
-        const from = a.to > a.from ? FADE_IN_WIDER : FADE_IN_START;
-        const k = Math.max(0, (t - from) / (1 - from));
-        this._showContents(a.opacity + (255 - a.opacity) * (1 - (1 - k) ** 2));
-    }
-
-    /** The card surfaces in the sidebar. */
-    _surfaces() {
-        const out = [];
-        const walk = actor => {
-            if (actor.has_style_class_name?.('kelp-card')) {
-                out.push(actor);
-                return;
-            }
-            for (const child of actor.get_children())
-                walk(child);
-        };
-        walk(this.actor);
-        return out;
-    }
-
-    /**
-     * Give the cards the layout of this.collapsed on the way: each card
-     * keeps the height it has and eases to its height in the new layout
-     * at the width the cards are going to.
-     */
-    _switchLayout(a) {
-        const bins = this._surfaces().map(s => s.get_parent())
-            .filter(bin => bin?.visible && bin.mapped);
-        const from = bins.map(bin => bin.height);
-        this._applyCollapsed();
-        const grow = a.to - this.actor.width;
-        a.heights = bins.map((bin, i) => ({
-            bin, from: from[i],
-            to: bin.get_preferred_height(bin.width + grow)[1],
-        })).filter(h => Math.abs(h.to - h.from) >= 1);
-        for (const h of a.heights)
-            h.bin.height = h.from;
-        if (!a.heights.length)
-            a.heights = null;
-    }
-
-    /** The cards take their own heights again. */
-    _endHeights(a) {
-        for (const h of a?.heights ?? [])
-            h.bin.height = -1;
-        if (a)
-            a.heights = null;
-    }
-
-    /**
-     * The opacity of what is in the cards, with their surfaces left as
-     * they are. While it is below 255 the surfaces cut what is in them at
-     * their edges, so nothing runs past a card that is changing its height.
-     */
-    _showContents(opacity) {
-        const o = Math.round(opacity);
-        this._contentOpacity = o;
-        this._clipped ??= new Map();
-        for (const surface of this._surfaces()) {
-            if (o < 255 && !this._clipped.has(surface)) {
-                this._clipped.set(surface, surface.clip_to_allocation);
-                surface.clip_to_allocation = true;
-            }
-            for (const child of surface.get_children())
-                child.opacity = o;
-        }
-        if (o === 255) {
-            for (const [surface, clip] of this._clipped)
-                surface.clip_to_allocation = clip;
-            this._clipped.clear();
-        }
-    }
-
     _applyCollapsed() {
-        this._shownCollapsed = this.collapsed;
         if (this.collapsed)
             this.actor.add_style_class_name('collapsed');
         else
@@ -8485,10 +8347,7 @@ export class Sidebar {
         if (this.collapsed === collapsed)
             return;
         this.collapsed = collapsed;
-        // With an animation the cards take their other layout part of the
-        // way, see _fadeContents.
-        if (!this.tiling.animator.enabled)
-            this._applyCollapsed();
+        this._applyCollapsed();
         this.reposition(true);
     }
 
