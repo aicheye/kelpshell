@@ -17,8 +17,10 @@
 // One call at a time runs for a monitor. A value set while one runs waits
 // for it, and of several such values only the last is set.
 //
-// A brightness that changes shows the shell's OSD on that monitor, as the
-// shell shows it on the laptop's screen.
+// A brightness that changes shows the shell's OSD once, on the primary
+// monitor, for the laptop's screen too (Main.brightnessManager._showOSD is
+// replaced while this runs). While the screens are not linked it names the
+// screen that changed.
 //
 // A monitor is used only while the session has its connector: a test
 // shell of dev/headless.sh, whose monitors are virtual, leaves the real
@@ -125,17 +127,10 @@ class Display {
             this._next();
     }
 
-    /**
-     * The shell's OSD on this monitor alone. osdWindowManager.show() would
-     * take the OSD of the shell's brightness off the laptop's screen,
-     * where it shows for the same key.
-     */
+    /** The OSD of this monitor; while linked the shell's OSD shows the brightness of all. */
     _osd() {
-        const manager = Main.osdWindowManager;
-        const index = global.backend.get_monitor_manager().get_monitor_for_connector(this.connector);
-        if (index < 0 || !manager?._osdWindows?.[index])
-            return;
-        manager._showOsdWindow(index, Gio.Icon.new_for_string('display-brightness-symbolic'), null, this.value, -1);
+        if (!this._owner.linked || !this._owner.scale)
+            this._owner.osd(this.value, this._owner.linked ? null : this.name);
     }
 
     _next() {
@@ -164,6 +159,7 @@ export class Displays {
         this._list = [];
         this._watchers = new Set();
         this._linked = false;
+        this._every = false;
         this._detecting = null;
         this._detectId = 0;
         this._scale = null;
@@ -172,6 +168,17 @@ export class Displays {
     }
 
     enable() {
+        // The shell's brightness OSD, on the primary monitor.
+        const brightness = Main.brightnessManager;
+        if (brightness) {
+            brightness._showOSD = scales => {
+                const list = [...scales];
+                if (!list.length)
+                    return;
+                const level = Math.max(...list.map(scale => scale.value));
+                this.osd(level, this._linked || this._every || list.length > 1 ? null : list[0].name);
+            };
+        }
         this.program = GLib.find_program_in_path(PROGRAM);
         if (!this.program)
             return;
@@ -184,6 +191,9 @@ export class Displays {
 
     disable() {
         this.destroyed = true;
+        // The prototype's method again.
+        if (Main.brightnessManager)
+            delete Main.brightnessManager._showOSD;
         Main.layoutManager.disconnectObject(this);
         Main.brightnessManager?.disconnectObject(this);
         this._scale?.disconnectObject(this);
@@ -244,6 +254,15 @@ export class Displays {
             display.read();
     }
 
+    /** The brightness OSD on the primary monitor: level 0 to 1, label: a screen's name or null. */
+    osd(level, label = null) {
+        const index = Main.layoutManager.primaryIndex;
+        if (index < 0)
+            return;
+        Main.osdWindowManager.show(Gio.Icon.new_for_string('display-brightness-symbolic'), label,
+            {[index]: {level}});
+    }
+
     /** The shell's brightness of the laptop's screen, or null without one. */
     get scale() {
         return this._scale;
@@ -251,11 +270,16 @@ export class Displays {
 
     /** Set the brightness of every screen, value 0 to 1: the laptop's and the monitors. */
     setEvery(value) {
+        // One OSD with no screen's name: the shell's, or this one.
+        this._every = true;
         if (this._scale)
             this._scale.value = value;
+        else
+            this.osd(value);
+        this._every = false;
         // While linked the monitors follow the scale.
         if (!this._linked || !this._scale)
-            this._setAll(value);
+            this._setAll(value, false);
         this.changed();
     }
 
