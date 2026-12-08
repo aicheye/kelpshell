@@ -397,6 +397,8 @@ const TIPI_RECONNECT_NEXT_MS = 5000;
 const TIPI_RECONNECT_TRIES = 3;
 const TIPI_SWAP_WINDOW_MS = 10000;
 const TIPI_AGAIN_MS = 10000;
+// At most one claim of _claimIfPlaying in this long.
+const TIPI_CLAIM_EVERY_MS = 5000;
 
 // In the hosts table.
 const HOST_CONNECTED = 0x02;   // status
@@ -816,6 +818,7 @@ class Tipi {
                 this._otherConnected = host.status === HOST_CONNECTED;
             }
         }
+        this._claimIfPlaying();
     }
 
     earsChanged(primaryIn, secondaryIn, inCase) {
@@ -843,6 +846,23 @@ class Tipi {
 
     sourceChanged(source) {
         this._playingHere = source === 'computer';
+        this._claimIfPlaying();
+    }
+
+    /**
+     * They play from here while the hosts table has another device as the
+     * one they play from: claimed, as a Mac does. Unclaimed, they went back
+     * to the iPhone some 30 s later and dropped this computer.
+     */
+    _claimIfPlaying() {
+        if (!this._playingHere || !this._known || !this._other || (this._myFlags & HOST_PLAYS))
+            return;
+        const now = GLib.get_monotonic_time();
+        if (now - (this._claimedAt ?? 0) < TIPI_CLAIM_EVERY_MS * 1000)
+            return;
+        this._claimedAt = now;
+        log('playing from here with another device marked in use: claiming the AirPods');
+        this.claim();
     }
 
     /** Whether the hosts table has this computer as the one they play from. */
