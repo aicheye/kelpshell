@@ -1381,13 +1381,72 @@ const ARRIVE_MS = 200;
 const ARRIVE_STAGGER_MS = 25;
 const ARRIVE_SCALE = 0.6;
 
+// px of a smooth scroll over a card that makes one step: the next
+// workspace, the next player.
+const CARD_SCROLL = 180;
+// ms with no scroll after a step before a scroll counts again, see
+// ScrollSteps.
+const CARD_SCROLL_QUIET_MS = 300;
+
+/**
+ * The steps of a scroll over a card that goes through things one at a
+ * time: the workspaces, the players. A notch of a mouse wheel is a step,
+ * and so is one swipe of a touchpad. After a step, the scroll moves
+ * nothing until none has come for CARD_SCROLL_QUIET_MS: the scroll goes
+ * on after the fingers lift, and with the count started again there it
+ * went a second step.
+ */
+class ScrollSteps {
+    constructor() {
+        this._sum = 0;
+        this._at = 0;      // µs of the last smooth scroll
+        this._held = false;
+    }
+
+    /** 1 or -1 for a step, 0 for none yet, null for a scroll that is not up or down. */
+    step(event) {
+        switch (event.get_scroll_direction()) {
+        case Clutter.ScrollDirection.DOWN:
+            return 1;
+        case Clutter.ScrollDirection.UP:
+            return -1;
+        case Clutter.ScrollDirection.SMOOTH: {
+            const now = GLib.get_monotonic_time();
+            const quiet = now - this._at >= CARD_SCROLL_QUIET_MS * 1000;
+            this._at = now;
+            if (this._held && !quiet)
+                return 0;
+            this._held = false;
+            if (quiet)
+                this._sum = 0;
+            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
+                return 0;
+            // Up and down only: the sideways part of a swipe moves nothing,
+            // and a slanting one counts only when it is twice as much up or
+            // down as sideways.
+            const [dx, dy] = event.get_scroll_delta();
+            if (Math.abs(dy) > 2 * Math.abs(dx))
+                this._sum += dy;
+            if (Math.abs(this._sum) < CARD_SCROLL)
+                return 0;
+            const step = Math.sign(this._sum);
+            this._sum = 0;
+            this._held = true;
+            return step;
+        }
+        default:
+            return null;
+        }
+    }
+}
+
 class Minimap {
     constructor(sidebar) {
         this._sidebar = sidebar;
         this._tiling = sidebar.tiling;
         this._tracker = Shell.WindowTracker.get_default();
         this._signature = '';
-        this._scrollAcc = 0;
+        this._scrollSteps = new ScrollSteps();
         this._iconGeometry = new Set();   // windows given a rectangle to minimize to
 
         this._rows = new EaseList({
@@ -1459,7 +1518,10 @@ class Minimap {
         adj.connectObject('notify::value', () => this._syncMore(),
             'changed', () => this._syncMore(), this);
         surface.add_child(view);
+        // On the scroll view too: it takes a scroll over the rows for
+        // itself, and the surface did not get it.
         surface.connect('scroll-event', (_a, event) => this._onScroll(event));
+        this._scroll.connect('scroll-event', (_a, event) => this._onScroll(event));
         this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
 
         // A card for every monitor but the primary, under this one, with
@@ -1525,27 +1587,11 @@ class Minimap {
         });
     }
 
+    /** A scroll over the card goes to the workspace above or below, one per step (ScrollSteps). */
     _onScroll(event) {
-        let step = 0;
-        switch (event.get_scroll_direction()) {
-        case Clutter.ScrollDirection.UP:
-            step = -1;
-            break;
-        case Clutter.ScrollDirection.DOWN:
-            step = 1;
-            break;
-        case Clutter.ScrollDirection.SMOOTH: {
-            const [, dy] = event.get_scroll_delta();
-            this._scrollAcc += dy;
-            if (Math.abs(this._scrollAcc) >= 1) {
-                step = Math.sign(this._scrollAcc);
-                this._scrollAcc = 0;
-            }
-            break;
-        }
-        default:
-            break;
-        }
+        const step = this._scrollSteps.step(event);
+        if (step === null)
+            return Clutter.EVENT_PROPAGATE;
         if (step)
             this._tiling.switchWorkspace(step);
         return Clutter.EVENT_STOP;
@@ -3055,11 +3101,6 @@ class MediaDetails {
 const SnapshotEffect = GObject.registerClass(
 class SnapshotEffect extends Clutter.OffscreenEffect {});
 
-// px of a smooth scroll over the media card that goes to the next player.
-const MEDIA_SCROLL = 180;
-// ms with no scroll after a step of the media card before a scroll counts
-// again, see MediaCard._onScroll().
-const MEDIA_SCROLL_QUIET_MS = 300;
 // The switch between players, see MediaCard._choose(): ms it takes, px
 // the card that goes under the other dips down on the way, and px the
 // other rises over it.
@@ -3212,10 +3253,8 @@ class MediaCard {
         this._stackBox.add_child(column);
         this._chosen = null;
         this._chosenAt = 0;
-        this._wheel = 0;
+        this._scrollSteps = new ScrollSteps();
         this._queued = 0;
-        this._wheelAt = 0;     // µs of the last smooth scroll, see _onScroll()
-        this._wheelHeld = false;      // a step that waits for the switch on its way, see _step()
         // Covers saved to disk by address, the newest last, and the fetches
         // on their way, see _fetchCover().
         this._covers = new Map();
@@ -3736,49 +3775,16 @@ class MediaCard {
         this._choose(all[(i + direction + all.length) % all.length], direction);
     }
 
-    /** A step of the mouse wheel over the card, or MEDIA_SCROLL px of a smooth scroll, goes to the next player. */
+    /** A scroll over the card goes to the next player or the one before, one per step (ScrollSteps). */
     _onScroll(event) {
         if (this._players().length < 2)
             return Clutter.EVENT_PROPAGATE;
-        switch (event.get_scroll_direction()) {
-        case Clutter.ScrollDirection.DOWN:
-            this._step(1);
-            return Clutter.EVENT_STOP;
-        case Clutter.ScrollDirection.UP:
-            this._step(-1);
-            return Clutter.EVENT_STOP;
-        case Clutter.ScrollDirection.SMOOTH: {
-            // One player for one swipe of a touchpad. After a step, the
-            // scroll moves nothing until none has come for MEDIA_SCROLL_QUIET_MS:
-            // the scroll goes on after the fingers lift, and with the count
-            // started again there it went to a second player.
-            const now = GLib.get_monotonic_time();
-            const quiet = now - this._wheelAt >= MEDIA_SCROLL_QUIET_MS * 1000;
-            this._wheelAt = now;
-            if (this._wheelHeld && !quiet)
-                return Clutter.EVENT_STOP;
-            this._wheelHeld = false;
-            if (quiet)
-                this._wheel = 0;
-            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
-                return Clutter.EVENT_STOP;
-            // Up and down only: the sideways part of a swipe moves nothing,
-            // and a slanting one counts only when it is twice as much up or
-            // down as sideways.
-            const [dx, dy] = event.get_scroll_delta();
-            if (Math.abs(dy) > 2 * Math.abs(dx))
-                this._wheel += dy;
-            if (Math.abs(this._wheel) >= MEDIA_SCROLL) {
-                const step = Math.sign(this._wheel);
-                this._wheel = 0;
-                this._wheelHeld = true;
-                this._step(step);
-            }
-            return Clutter.EVENT_STOP;
-        }
-        default:
+        const step = this._scrollSteps.step(event);
+        if (step === null)
             return Clutter.EVENT_PROPAGATE;
-        }
+        if (step)
+            this._step(step);
+        return Clutter.EVENT_STOP;
     }
 
     /** The edge of the stack shows while there is more than one player. */
