@@ -1264,13 +1264,18 @@ class Pods {
         this._queue = [];
         this._writing = false;
         const playedHere = this.source === 'computer' || this._tipi.playsHere;
+        // They played from here last, the other device has not played since,
+        // and they are worn: the AirPods dropped this computer some seconds
+        // after the sound here stopped, with the iPhone marked as the one
+        // in use but playing nothing. They are still this computer's.
+        const stillHere = this._playedHere && !this._wasOther && this.inEar > 0;
         this._handoff.sourceChanged(null, false);
         // Closed by the AirPods with another host there and the buds not
         // put away: they went to that device, unless they played from here
-        // and something still plays here.
+        // and something still plays here, or stillHere.
         if (left && this._tipi.other && !this._tipi.inCase) {
-            if (playedHere && this._manager.playingHere && this._manager.switching)
-                this._returnSoon();
+            if (this._manager.switching && (stillHere || (playedHere && this._manager.playingHere)))
+                this._returnSoon(stillHere);
             else
                 this.leftForOther = true;
         }
@@ -1639,8 +1644,8 @@ class Pods {
         return a && GLib.get_monotonic_time() - a.at < ADVERT_FRESH_MS * 1000 ? a : null;
     }
 
-    /** Connect again after RETURN_MS, see RETURN_TRIES. */
-    _returnSoon() {
+    /** Connect again after RETURN_MS, see RETURN_TRIES. idle: also with nothing playing here. */
+    _returnSoon(idle = false) {
         const now = GLib.get_monotonic_time();
         this._returns = (this._returns ?? []).filter(at => now - at < RETURN_WINDOW_MS * 1000);
         if (this._returns.length >= RETURN_TRIES || this._returnId) {
@@ -1648,10 +1653,10 @@ class Pods {
             return;
         }
         this._returns.push(now);
-        log(`${this.name}: dropped while playing from here: connecting again`);
+        log(`${this.name}: dropped while still used here: connecting again`);
         this._returnId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RETURN_MS, () => {
             this._returnId = 0;
-            if (!this.open && this._manager.playingHere)
+            if (!this.open && (idle || this._manager.playingHere))
                 this.connect();
             return GLib.SOURCE_REMOVE;
         });
