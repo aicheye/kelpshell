@@ -77,6 +77,7 @@ import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gvc from 'gi://Gvc';
 
+import * as LoginManager from 'resource:///org/gnome/shell/misc/loginManager.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
@@ -366,6 +367,9 @@ const VOLUME_KEEP_MS = 3000;
 // AirPods that are not worn give the sound back this long after their
 // channel opened (AirPods._defaultSinkChanged).
 const OUTPUT_GIVE_BACK_MS = 15000;
+// BlueZ connects again the devices connected before a suspend 2 s after the
+// wake; AirPods answered in 4.4 s.
+const WAKE_RECONNECT_MS = 15000;
 // After a claim: the AirPods answered one in 130 ms.
 const HANDOFF_PLAY_DELAY_MS = 150;
 // AirPods that go to another device this soon after playback started here
@@ -1697,6 +1701,12 @@ export class AirPods {
 
     enable() {
         this._cancellable = new Gio.Cancellable();
+        // When the computer last woke (_defaultSinkChanged).
+        this._wokeAt = 0;
+        LoginManager.getLoginManager().connectObject('prepare-for-sleep', (_m, about) => {
+            if (!about)
+                this._wokeAt = GLib.get_monotonic_time();
+        }, this);
         this._loadKeys();
         this._profile = Gio.DBusExportedObject.wrapJSObject(PROFILE_XML, this);
         this._profile.export(Gio.DBus.system, PROFILE_PATH);
@@ -1800,6 +1810,7 @@ export class AirPods {
         this._cancellable.cancel();
         this._cancellable = null;
         Main.sessionMode.disconnectObject(this);
+        LoginManager.getLoginManager().disconnectObject(this);
         Volume.getMixerControl().disconnectObject(this);
         Gio.DBus.session.signal_unsubscribe(this._playbackId);
         this._stopScan();
@@ -2459,14 +2470,16 @@ export class AirPods {
         const sink = control.get_default_sink();
         const pods = [...this._pods.values()].find(p => p.open && this._sinkOf(p) === sink);
         const fresh = pods && GLib.get_monotonic_time() - pods.openedAt < OUTPUT_GIVE_BACK_MS * 1000;
-        // Connected by BlueZ (after a suspend, or when back in range) while
+        // Connected by BlueZ by itself after a wake while
         // another device had them last: they stay connected, and the sound
         // stays where it was until playback starts here or they are
-        // claimed, as on a Mac. Sound sent to them would take them from
-        // that device.
+        // claimed. Sound sent to them would take them from that device.
+        // AirPods connected at another time (put in the ears, chosen on the
+        // iPhone) are the output at once.
         // Their output can come before their channel opens.
         const coming = [...this._pods.values()].find(p => p.connected && this._sinkOf(p) === sink);
-        if (coming && (fresh || !coming.open) && coming.leftForOther &&
+        const woke = GLib.get_monotonic_time() - this._wokeAt < WAKE_RECONNECT_MS * 1000;
+        if (coming && woke && (fresh || !coming.open) && coming.leftForOther &&
             coming.sinceConnect > OUTPUT_GIVE_BACK_MS && !coming.keptOff &&
             this._giveBack(coming, this._output, 'another device had them last')) {
             coming.keptOff = true;
