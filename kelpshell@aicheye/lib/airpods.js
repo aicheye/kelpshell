@@ -293,7 +293,38 @@ const MODELS = [
     },
 ];
 
+// The paths of the AirPods another device had last (Pods.leftForOther).
+// Kept on globalThis: the shell keeps it while the extension is turned off
+// and on again, and AirPods that BlueZ connects right after that would
+// otherwise take the sound from the other device.
+globalThis.kelpshellLeftForOther ??= new Set();
+const LEFT_FOR_OTHER = globalThis.kelpshellLeftForOther;
+
 export const PICTURE_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'airpods']);
+
+/**
+ * An AirPods icon by its name: Apple's symbol where dev/airpods-symbols.sh
+ * wrote it, else the one in data/icons, else null.
+ */
+export function airpodsSymbol(name) {
+    const own = Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, 'symbols', `${name}.svg`]));
+    if (own.query_exists(null))
+        return Gio.FileIcon.new(own);
+    const uri = GLib.Uri.resolve_relative(import.meta.url, `../data/icons/${name}.svg`, GLib.UriFlags.NONE);
+    const file = Gio.File.new_for_uri(uri);
+    return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
+}
+
+/** An icon of AirPods: a pair of buds, headphones for AirPods Max, the theme's headphones for Beats. */
+export function airpodsIcon(pods) {
+    const headphones = Gio.ThemedIcon.new('audio-headphones-symbolic');
+    if (pods.symbol === 'max')
+        return airpodsSymbol('kelp-airpods-max-symbolic') ?? headphones;
+    if (pods.symbol === 'buds')
+        return airpodsSymbol('kelp-airpods-symbolic') ?? headphones;
+    return headphones;
+}
+
 const KEYS_FILE = GLib.build_filenamev([GLib.get_user_state_dir(), 'kelpshell', 'airpods-keys.json']);
 
 // A part at or under these, not charging, gives a notification.
@@ -872,7 +903,7 @@ class Pods {
          * stay with the device they were last used with. An opened case
          * then leaves them to it (Manager._maybeConnect).
          */
-        this.leftForOther = false;
+        this._left = LEFT_FOR_OTHER.has(path);
         /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
         this.advert = null;
         this._reset();
@@ -917,6 +948,19 @@ class Pods {
         this.outputBefore = null;
         /** The sound is kept off them (AirPods._defaultSinkChanged). */
         this.keptOff = false;
+    }
+
+    get leftForOther() {
+        return this._left;
+    }
+
+    /** Kept in LEFT_FOR_OTHER as well, for the extension after a reload. */
+    set leftForOther(left) {
+        this._left = left;
+        if (left)
+            LEFT_FOR_OTHER.add(this.path);
+        else
+            LEFT_FOR_OTHER.delete(this.path);
     }
 
     _get(name) {
@@ -2236,7 +2280,7 @@ export class AirPods {
             source,
             title: pods.name,
             body: `Moved to ${other}`,
-            iconName: 'audio-headphones-symbolic',
+            gicon: airpodsIcon(pods),
             isTransient: true,
         });
         notification.addAction('Move Back', () => pods.claim());

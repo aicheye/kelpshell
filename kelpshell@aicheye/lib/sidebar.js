@@ -25,7 +25,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
-import {CONTROL, HOLD_BIT, MODE, OFF, ON, PICTURE_DIR} from './airpods.js';
+import {CONTROL, HOLD_BIT, MODE, OFF, ON, airpodsIcon, airpodsSymbol} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus} from './control.js';
 import {Today} from './today.js';
@@ -5535,16 +5535,6 @@ function airpodsOf(airpods, device, stream) {
     }) ?? null;
 }
 
-/** An icon of AirPods: a pair of buds, headphones for AirPods Max, the theme's headphones for Beats. */
-function airpodsIcon(pods) {
-    const headphones = Gio.ThemedIcon.new('audio-headphones-symbolic');
-    if (pods.symbol === 'max')
-        return airpodsSymbol('kelp-airpods-max-symbolic') ?? headphones;
-    if (pods.symbol === 'buds')
-        return airpodsSymbol('kelp-airpods-symbolic') ?? headphones;
-    return headphones;
-}
-
 /**
  * Whether an output is the hands-free profile of a Bluetooth headset: the
  * sound of a call, in mono. Not a choice of its own here: a call takes it
@@ -6925,18 +6915,6 @@ const AIRPODS_PAIR_SPREAD = 10;
 const AIRPODS_CHARGING = [0x2e / 255, 0xc2 / 255, 0x7e / 255];
 const AIRPODS_LOW_COLOR = [0xe0 / 255, 0x1b / 255, 0x24 / 255];
 
-/**
- * An AirPods icon by its name: Apple's symbol where dev/airpods-symbols.sh
- * wrote it, else the one in data/icons, else null.
- */
-function airpodsSymbol(name) {
-    const own = Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, 'symbols', `${name}.svg`]));
-    if (own.query_exists(null))
-        return Gio.FileIcon.new(own);
-    const uri = GLib.Uri.resolve_relative(import.meta.url, `../data/icons/${name}.svg`, GLib.UriFlags.NONE);
-    const file = Gio.File.new_for_uri(uri);
-    return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
-}
 
 // The battery of one part of the AirPods as macOS shows it: the sign of
 // the part, a small battery filled as far as the level, and the percent.
