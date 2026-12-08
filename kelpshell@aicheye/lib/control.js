@@ -27,7 +27,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {SideMenu} from './menu.js';
-import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
+import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
 // Do Not Disturb, and the apps without a window are in the controls card.
@@ -367,6 +367,11 @@ class KeepAwake {
     }
 }
 
+/** Whether two lists have the same items in the same order. */
+function sameList(a, b) {
+    return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
 // ------------------------------------------------------------ Control Center
 
 /**
@@ -487,11 +492,24 @@ export class ControlCenter extends SideMenu {
         this._list.add_child(smallGroup);
 
         // Sliders: brightness and the microphone as the shell shows them,
-        // the volume with the devices as its page.
+        // the volume with the devices as its page. Brightness has the
+        // monitors on a cable with it.
         const sliders = panelGroup('kelp-panel-sliders');
+        let brightness = false;
         for (const item of this._items()) {
-            if (item instanceof QuickSlider && item.visible && item.constructor.name !== 'OutputStreamSlider')
+            if (!(item instanceof QuickSlider) || !item.visible || item.constructor.name === 'OutputStreamSlider')
+                continue;
+            if (item.constructor.name === 'BrightnessItem' && !brightness) {
+                brightness = true;
+                sliders.add_child(this._brightness(item));
+            } else {
                 sliders.add_child(this._mirrorSlider(item));
+            }
+        }
+        if (!brightness) {
+            const monitors = this._brightness(null);
+            if (monitors)
+                sliders.insert_child_at_index(monitors, 0);
         }
         sliders.insert_child_at_index(this._volumeSlider(), Math.min(1, sliders.get_n_children()));
         this._list.add_child(sliders);
@@ -605,10 +623,117 @@ export class ControlCenter extends SideMenu {
         };
     }
 
-    /** A slider that sets what a shell slider sets (brightness, the microphone). */
-    _mirrorSlider(item) {
+    /**
+     * Brightness: one slider for every screen, the laptop's (the shell's
+     * slider, item, or null without one) and the monitors on a cable
+     * (lib/ddc.js). With monitors its › opens the page of each screen's
+     * own slider. Returns null with no screen to set.
+     */
+    _brightness(item) {
+        const displays = this._sidebar.displays;
+        const monitors = displays?.list ?? [];
+        let sync = () => {};
+        if (displays) {
+            // The panel fills again when a monitor comes or goes.
+            this._watched.push({
+                disconnectObject: displays.watch(() => {
+                    if (!sameList(displays.list, monitors))
+                        this._soon();
+                    else
+                        sync();
+                }),
+            });
+            // The monitor's own buttons can have changed it.
+            displays.refresh();
+        }
+        if (!monitors.length)
+            return item ? this._mirrorSlider(item) : null;
+        const page = () => this.push(this._brightnessPage());
+        if (item)
+            return this._mirrorSlider(item, {page, write: value => displays.setEvery(value)});
+
+        // No screen of the shell's: the slider shows the first monitor.
+        const row = sliderRow({more: true});
+        row.icon.icon_name = 'display-brightness-symbolic';
+        row.button.reactive = row.button.can_focus = false;
+        sync = () => {
+            if (!row.slider.held)
+                row.slider.value = monitors[0].value;
+        };
+        sync();
+        this._steady(row.slider, value => displays.setEvery(value), sync);
+        this._rows.push(this._row({actor: row.more, run: page}));
+        return row.actor;
+    }
+
+    /**
+     * The page of the brightness slider: a slider for each screen under
+     * its name, and Link Displays, which gives them one brightness that
+     * the brightness keys move too.
+     */
+    _brightnessPage() {
+        const displays = this._sidebar.displays;
+        let stop = null;
+        return {
+            title: 'Brightness',
+            fill: menu => {
+                stop?.();
+                const syncs = [];
+                const add = (name, icon, value, write, watch = null) => {
+                    menu._list.add_child(menuHeading(name));
+                    const row = sliderRow();
+                    row.icon.icon_name = icon;
+                    row.button.reactive = row.button.can_focus = false;
+                    row.slider.accessible_name = name;
+                    const sync = () => {
+                        if (!row.slider.held && value() !== null)
+                            row.slider.value = value();
+                    };
+                    sync();
+                    this._steady(row.slider, write, sync);
+                    watch?.(row, sync);
+                    syncs.push(sync);
+                    menu._list.add_child(row.actor);
+                };
+                for (const scale of Main.brightnessManager?.scales ?? []) {
+                    add(scale.name, 'computer-symbolic', () => scale.value, value => (scale.value = value),
+                        (row, sync) => scale.connectObject('notify::value', sync, row.actor));
+                }
+                const monitors = displays.list;
+                for (const display of monitors) {
+                    add(display.name, 'video-display-symbolic', () => display.value,
+                        value => displays.set(display, value));
+                }
+                menu._list.add_child(menuSeparator());
+                menu._add(menuRow({
+                    icon: 'video-joined-displays-symbolic', title: 'Link Displays', checked: displays.linked, round: true,
+                }), () => (displays.linked = !displays.linked));
+                // The page fills again for a monitor that comes or goes
+                // and for the link.
+                const linked = displays.linked;
+                const unwatch = displays.watch(() => {
+                    if (!sameList(displays.list, monitors) || displays.linked !== linked)
+                        this._soon();
+                    else
+                        syncs.forEach(fn => fn());
+                });
+                stop = () => {
+                    unwatch();
+                    stop = null;
+                };
+            },
+            leave: () => stop?.(),
+        };
+    }
+
+    /**
+     * A slider that sets what a shell slider sets (brightness, the
+     * microphone). page: what its › opens in place of the shell's menu;
+     * write(value): what it sets in place of the shell's slider.
+     */
+    _mirrorSlider(item, {page = null, write = null} = {}) {
         const shell = item.slider;
-        const hasMenu = item.menuEnabled && item.menu && menuItems(item.menu).length > 1;
+        const hasMenu = !!page || (item.menuEnabled && item.menu && menuItems(item.menu).length > 1);
         const row = sliderRow({more: hasMenu});
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
@@ -618,11 +743,11 @@ export class ControlCenter extends SideMenu {
         sync();
         this._watch(shell, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
-        this._steady(row.slider, value => (shell.value = value), sync);
+        this._steady(row.slider, write ?? (value => (shell.value = value)), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)
-            this._rows.push(this._row({actor: row.more, run: () => this.push(this._mirrorPage(item.menu, item.menu._headerTitle?.text ?? ''))}));
+            this._rows.push(this._row({actor: row.more, run: page ?? (() => this.push(this._mirrorPage(item.menu, item.menu._headerTitle?.text ?? '')))}));
         return row.actor;
     }
 
