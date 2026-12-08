@@ -3379,8 +3379,10 @@ class MediaCard {
             .sort((a, b) => this._since.get(a) - this._since.get(b));
         const kept = all.includes(this._player) ? this._player : null;
         // A player chosen here stays, until it goes or another one starts
-        // playing after the choice.
-        if (!all.includes(this._chosen) || playing.some(p => this._since.get(p) > this._chosenAt))
+        // playing after the choice. It starting to play itself, as from
+        // the card's play button, keeps it.
+        if (!all.includes(this._chosen) ||
+            playing.some(p => p !== this._chosen && this._since.get(p) > this._chosenAt))
             this._chosen = null;
         const next = this._chosen ?? playing[0] ?? kept ?? all[0] ?? null;
         // Also when the shown player has gone: the card that goes back
