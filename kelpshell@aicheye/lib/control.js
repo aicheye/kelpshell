@@ -487,11 +487,24 @@ export class ControlCenter extends SideMenu {
         this._list.add_child(smallGroup);
 
         // Sliders: brightness and the microphone as the shell shows them,
-        // the volume with the devices as its page.
+        // the volume with the devices as its page. Brightness has the
+        // monitors on a cable with it.
         const sliders = panelGroup('kelp-panel-sliders');
+        let brightness = false;
         for (const item of this._items()) {
-            if (item instanceof QuickSlider && item.visible && item.constructor.name !== 'OutputStreamSlider')
+            if (!(item instanceof QuickSlider) || !item.visible || item.constructor.name === 'OutputStreamSlider')
+                continue;
+            if (item.constructor.name === 'BrightnessItem' && !brightness) {
+                brightness = true;
+                sliders.add_child(this._brightness(item));
+            } else {
                 sliders.add_child(this._mirrorSlider(item));
+            }
+        }
+        if (!brightness) {
+            const monitors = this._brightness(null);
+            if (monitors)
+                sliders.insert_child_at_index(monitors, 0);
         }
         sliders.insert_child_at_index(this._volumeSlider(), Math.min(1, sliders.get_n_children()));
         this._list.add_child(sliders);
@@ -605,13 +618,81 @@ export class ControlCenter extends SideMenu {
         };
     }
 
-    /** A slider that sets what a shell slider sets (brightness, the microphone). */
-    _mirrorSlider(item) {
+    /**
+     * Brightness: the shell's slider for the laptop's screen (item, or
+     * null without one) and one for each monitor on a cable (lib/ddc.js).
+     * The button beside them links them: they then have one brightness,
+     * which the brightness keys move too. Returns null with no slider.
+     */
+    _brightness(item) {
+        const displays = this._sidebar.displays;
+        const monitors = displays?.list ?? [];
+        // The panel fills again when a monitor comes or goes.
+        let syncs = [];
+        let link = null;
+        if (displays) {
+            const sync = () => {
+                const now = displays.list;
+                if (now.length !== monitors.length || now.some((d, i) => d !== monitors[i])) {
+                    this._soon();
+                    return;
+                }
+                syncs.forEach(fn => fn());
+                link?.set_checked(displays.linked);
+            };
+            this._watched.push({disconnectObject: displays.watch(sync)});
+            // The monitor's own buttons can have changed it.
+            displays.refresh();
+        }
+        if (!monitors.length)
+            return item ? this._mirrorSlider(item) : null;
+
+        const column = new St.BoxLayout({style_class: 'kelp-panel-sliders', orientation: Clutter.Orientation.VERTICAL, x_expand: true});
+        // Which screen a slider is for: the laptop and the monitor.
+        if (item)
+            column.add_child(this._mirrorSlider(item, 'computer-symbolic'));
+        syncs = monitors.map(display => {
+            const row = sliderRow();
+            row.icon.icon_name = 'video-display-symbolic';
+            row.button.reactive = row.button.can_focus = false;
+            row.slider.accessible_name = display.name;
+            const sync = () => {
+                if (!row.slider.held && display.value !== null)
+                    row.slider.value = display.value;
+            };
+            sync();
+            this._steady(row.slider, value => displays.set(display, value), sync);
+            column.add_child(row.actor);
+            return sync;
+        });
+        const box = new St.BoxLayout({style_class: 'kelp-slider-row', x_expand: true});
+        box.add_child(column);
+
+        if (column.get_n_children() > 1) {
+            link = new St.Button({
+                style_class: 'kelp-slider-link',
+                child: new St.Icon({icon_name: 'insert-link-symbolic', style_class: 'kelp-tile-more-glyph'}),
+                accessible_name: 'Link Brightness',
+                can_focus: true,
+                y_align: Clutter.ActorAlign.CENTER,
+            });
+            box.add_child(link);
+            this._rows.push(this._row({actor: link, run: () => (displays.linked = !displays.linked)}));
+        }
+        link?.set_checked(displays.linked);
+        return box;
+    }
+
+    /**
+     * A slider that sets what a shell slider sets (brightness, the
+     * microphone). icon: a themed icon in place of the shell's.
+     */
+    _mirrorSlider(item, icon = null) {
         const shell = item.slider;
         const hasMenu = item.menuEnabled && item.menu && menuItems(item.menu).length > 1;
         const row = sliderRow({more: hasMenu});
         const sync = () => {
-            row.icon.gicon = item.gicon ?? themed(item.iconName);
+            row.icon.gicon = icon ? themed(icon) : item.gicon ?? themed(item.iconName);
             if (!row.slider.held)
                 row.slider.value = shell.value;
         };

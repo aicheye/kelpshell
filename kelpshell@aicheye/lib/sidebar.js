@@ -7574,10 +7574,11 @@ class AirPodsMenu extends SideMenu {
 }
 
 export class Sidebar {
-    constructor({config, backdrop, tiling, tweaks, cheatsheet, privacy, airpods}) {
+    constructor({config, backdrop, tiling, tweaks, cheatsheet, privacy, airpods, displays}) {
         this.config = config;
         this.privacy = privacy;
         this.airpods = airpods ?? null;
+        this.displays = displays ?? null;
         this.backdrop = backdrop;
         this.tiling = tiling;
         this.tweaks = tweaks;

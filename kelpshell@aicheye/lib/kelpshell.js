@@ -34,6 +34,7 @@ import {PEEL_MS, sidebarAway, sidebarIn, sidebarOut, windowsIn, windowsOut} from
 import {Blank} from './blank.js';
 import {LockHold} from './lockhold.js';
 import {LidLock} from './lidlock.js';
+import {Displays} from './ddc.js';
 import {Outputs} from './outputs.js';
 import {Privacy} from './privacy.js';
 import {AirPods} from './airpods.js';
@@ -105,6 +106,16 @@ export default class Kelpshell extends Extension {
             this.outputs.enable();
         } catch (e) {
             console.warn(`kelpshell: output devices: ${e.message}`);
+        }
+
+        // In both modes too: the brightness keys move a linked monitor on
+        // the lock screen as well. Before the sidebar, which has its slider.
+        try {
+            this.displays = new Displays();
+            this.displays.enable();
+        } catch (e) {
+            console.warn(`kelpshell: monitor brightness: ${e.message}`);
+            this.displays = null;
         }
 
         // In both modes too: AirPods taken out pause the media, and other
@@ -420,6 +431,7 @@ export default class Kelpshell extends Extension {
             () => this.tiling?.fade?.disable(),
             () => this.backdrop?.glass?.disable(),
             () => this.outputs?.disable(),
+            () => this.displays?.disable(),
             () => this.lidLock?.disable(),
             () => this.x11Size?.disable(),
         ]) {
@@ -460,6 +472,8 @@ export default class Kelpshell extends Extension {
         this.lidLock = null;
         this.outputs?.disable();
         this.outputs = null;
+        this.displays?.disable();
+        this.displays = null;
         this.airpods?.disable();
         this.airpods = null;
         this.x11Size?.disable();

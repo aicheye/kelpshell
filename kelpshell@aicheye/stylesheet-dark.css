@@ -1,3 +1,4 @@
+@charset "UTF-8";
 /* Kelpshell
  *
  * Text:        #f4f4f6, secondary 62% white, tertiary 40% white
@@ -1409,6 +1410,25 @@
 
 .kelp-slider-row .kelp-tile-more {
   padding: 6px;
+}
+
+/* The link beside the brightness sliders: as wide as the › of a row, so
+   the sliders end where the volume's does. Accent while linked. */
+.kelp-slider-link {
+  padding: 6px;
+  border-radius: 99px;
+  color: rgba(255, 255, 255, 0.62);
+  transition-duration: 80ms;
+}
+
+.kelp-slider-link:hover,
+.kelp-slider-link:selected {
+  background-color: rgba(255, 255, 255, 0.07);
+}
+
+.kelp-slider-link:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
 }
 
 .kelp-panel-footer {
