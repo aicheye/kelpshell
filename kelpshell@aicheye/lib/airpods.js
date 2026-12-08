@@ -915,6 +915,8 @@ class Pods {
         this.openedAt = 0;
         /** The output before theirs, while their ears are not known yet. */
         this.outputBefore = null;
+        /** The sound is kept off them (AirPods._defaultSinkChanged). */
+        this.keptOff = false;
     }
 
     _get(name) {
@@ -1481,6 +1483,7 @@ class Pods {
     /** Have them play from this computer, as "Move Back" on macOS. */
     claim() {
         this.leftForOther = false;
+        this._manager.useKeptOff(this);
         if (!this.open) {
             this.connect();
             return;
@@ -2187,7 +2190,7 @@ export class AirPods {
         log(`${pods.name}: ears ${hex(pods.ears)}, worn ${before} -> ${now}`);
         if (before === null && now === 0 && pods.outputBefore &&
             Volume.getMixerControl().get_default_sink() === this._sinkOf(pods))
-            this._giveBack(pods, pods.outputBefore);
+            this._giveBack(pods, pods.outputBefore, 'not worn');
         pods.outputBefore = null;
         if (now === null || before === null || now === before)
             return;
@@ -2247,8 +2250,10 @@ export class AirPods {
 
     _playbackStarted() {
         const open = this.connected;
-        for (const pods of open)
+        for (const pods of open) {
+            this.useKeptOff(pods);
             pods.playbackStarted();
+        }
         if (open.length > 0)
             return;
         // AirPods worn with another device that is idle come here, as on a Mac.
@@ -2382,6 +2387,15 @@ export class AirPods {
         return control.get_sinks().find(s => (s.get_name() ?? '').includes(address)) ?? null;
     }
 
+    /** AirPods the sound was kept off (_defaultSinkChanged) get it now. */
+    useKeptOff(pods) {
+        if (!pods.keptOff)
+            return;
+        pods.keptOff = false;
+        log(`${pods.name}: wanted here: the sound goes to them`);
+        this._makeOutput(pods);
+    }
+
     _makeOutput(pods) {
         const control = Volume.getMixerControl();
         const sink = this._sinkOf(pods);
@@ -2401,22 +2415,35 @@ export class AirPods {
         const sink = control.get_default_sink();
         const pods = [...this._pods.values()].find(p => p.open && this._sinkOf(p) === sink);
         const fresh = pods && GLib.get_monotonic_time() - pods.openedAt < OUTPUT_GIVE_BACK_MS * 1000;
+        // Connected by BlueZ (after a suspend, or when back in range) while
+        // another device had them last: they stay connected, and the sound
+        // stays where it was until playback starts here or they are
+        // claimed, as on a Mac. Sound sent to them would take them from
+        // that device.
+        // Their output can come before their channel opens.
+        const coming = [...this._pods.values()].find(p => p.connected && this._sinkOf(p) === sink);
+        if (coming && (fresh || !coming.open) && coming.leftForOther &&
+            coming.sinceConnect > OUTPUT_GIVE_BACK_MS && !coming.keptOff &&
+            this._giveBack(coming, this._output, 'another device had them last')) {
+            coming.keptOff = true;
+            return;
+        }
         if (fresh && pods.inEar === null) {
             // Their ears come in a moment: see earsChanged().
             pods.outputBefore = this._output;
             return;
         }
-        if (fresh && pods.inEar === 0 && this._giveBack(pods, this._output))
+        if (fresh && pods.inEar === 0 && this._giveBack(pods, this._output, 'not worn'))
             return;
         this._output = sink;
     }
 
     /** Make before the default again, if it is still there. */
-    _giveBack(pods, before) {
+    _giveBack(pods, before, why) {
         const control = Volume.getMixerControl();
         if (!before || !control.get_sinks().includes(before))
             return false;
-        log(`${pods.name}: not worn: the sound stays on ${before.get_description()}`);
+        log(`${pods.name}: ${why}: the sound stays on ${before.get_description()}`);
         control.set_default_sink(before);
         return true;
     }
