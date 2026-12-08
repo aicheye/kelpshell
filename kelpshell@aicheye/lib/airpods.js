@@ -343,6 +343,15 @@ const HANDOFF_PLAY_DELAY_MS = 150;
 // for its own sound a second or two after it starts here, and pausing for
 // that stopped what had just started.
 const HANDOFF_SPURIOUS_MS = 5000;
+// AirPods that drop this computer while it plays to them, with a player
+// still playing here, are connected again this long after: an iPhone whose
+// Spotify shows that it plays here (Spotify Connect) takes them for a
+// moment, and they leave this computer without moving the sound.
+const RETURN_MS = 1500;
+// At most this many such returns in RETURN_WINDOW_MS, so that AirPods that
+// keep going to the other device are left to it.
+const RETURN_TRIES = 2;
+const RETURN_WINDOW_MS = 60000;
 const HANDOFF_RECLAIMS = 2;
 const HANDOFF_SETTLE_MS = 1500;
 // A restart that did not bring the AirPods back is followed by the other
@@ -371,12 +380,6 @@ const HOST_STATE_NONE = 0x00;
 const HOST_STATE_IDLE = 0x04;
 // The low bits of the host state; the high ones vary (0x44 seen for idle).
 const HOST_STATE_MASK = 0x0f;
-// The laptop counts as in use with input this recent: a Mac in use takes
-// AirPods whose case opens even while an iPhone has them idle.
-const IN_USE_MS = 60000;
-// AirPods that another device took from here are not taken back from an
-// advertisement for this long, ms.
-const RECLAIM_AFTER_MS = 300000;
 // Advertisements weaker than this are not of AirPods near this computer.
 const ADVERT_RSSI = -80;
 // Without their IRK, AirPods of the same model this close are taken for
@@ -748,6 +751,11 @@ class Tipi {
         this._reset();
     }
 
+    /** Both buds are in the case. */
+    get inCase() {
+        return this._inCase;
+    }
+
     /** The other host the AirPods are connected to, or ''. */
     get other() {
         return this._other;
@@ -859,12 +867,12 @@ class Pods {
         this._caseId = 0;
         this._connectedAt = 0;
         /**
-         * When another device last took them from here, µs of the monotonic
-         * clock. Never, at first: the clock starts at boot, so 0 would read
-         * as "lately" for RECLAIM_AFTER_MS after a boot, and the AirPods
-         * would not be taken at login.
+         * Another device took them from here, and nothing has played here
+         * or chosen them here since: they are that device's, as AirPods
+         * stay with the device they were last used with. An opened case
+         * then leaves them to it (Manager._maybeConnect).
          */
-        this.movedAt = -Infinity;
+        this.leftForOther = false;
         /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
         this.advert = null;
         this._reset();
@@ -1023,6 +1031,18 @@ class Pods {
                 this._manager.connectFailed(this);
             }
         });
+    }
+
+    /**
+     * Whether they are here, or come here by themselves once a bud is out
+     * of the case: free, and this computer had them last
+     * (Manager._maybeConnect).
+     */
+    get connectsHere() {
+        if (this.connected || this.open)
+            return true;
+        const a = this.freshAdvert;
+        return !!a && (a.hostState & HOST_STATE_MASK) === HOST_STATE_NONE && !this.leftForOther;
     }
 
     /** ms since connect() was last called. */
@@ -1193,7 +1213,17 @@ class Pods {
         this._input = this._output = this._cancellable = null;
         this._queue = [];
         this._writing = false;
+        const playedHere = this.source === 'computer' || this._tipi.playsHere;
         this._handoff.sourceChanged(null, false);
+        // Closed by the AirPods with another host there and the buds not
+        // put away: they went to that device, unless they played from here
+        // and something still plays here.
+        if (left && this._tipi.other && !this._tipi.inCase) {
+            if (playedHere && this._manager.playingHere && this._manager.switching)
+                this._returnSoon();
+            else
+                this.leftForOther = true;
+        }
         this._tipi.linkClosed(left && this._manager.switching);
         this._reset();
         this._manager.changed(this);
@@ -1396,6 +1426,8 @@ class Pods {
             }
         }
         this.source = source;
+        if (source === 'computer')
+            this.leftForOther = false;
         if (!this._manager.switching)
             return;
         this._handoff.sourceChanged(source, type === 0x01);
@@ -1448,6 +1480,7 @@ class Pods {
 
     /** Have them play from this computer, as "Move Back" on macOS. */
     claim() {
+        this.leftForOther = false;
         if (!this.open) {
             this.connect();
             return;
@@ -1555,7 +1588,28 @@ class Pods {
         return a && GLib.get_monotonic_time() - a.at < ADVERT_FRESH_MS * 1000 ? a : null;
     }
 
+    /** Connect again after RETURN_MS, see RETURN_TRIES. */
+    _returnSoon() {
+        const now = GLib.get_monotonic_time();
+        this._returns = (this._returns ?? []).filter(at => now - at < RETURN_WINDOW_MS * 1000);
+        if (this._returns.length >= RETURN_TRIES || this._returnId) {
+            this.leftForOther = true;
+            return;
+        }
+        this._returns.push(now);
+        log(`${this.name}: dropped while playing from here: connecting again`);
+        this._returnId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RETURN_MS, () => {
+            this._returnId = 0;
+            if (!this.open && this._manager.playingHere)
+                this.connect();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     destroy() {
+        if (this._returnId)
+            GLib.source_remove(this._returnId);
+        this._returnId = 0;
         this.close(false);
         for (const sent of this._sent.values())
             GLib.source_remove(sent.timer);
@@ -2072,6 +2126,15 @@ export class AirPods {
      * device uses, or audio would jump away from it (EarPort's
      * autoconnect_allowed()). Not when only the case is open: connected in
      * the case, they take the sound before they are in an ear.
+     *
+     * As between Apple devices, AirPods go back to the device they were
+     * last used with: free ones that another device took from here last
+     * (leftForOther) are left to it, so its iPhone gets them when the case
+     * opens. AirPods idle with another device are not taken either. Both
+     * come here when something starts playing here, or when they are
+     * chosen in their card. Taking idle ones while this computer was in
+     * use took them from the iPhone with nothing to play, and again a
+     * moment after the iPhone took them.
      */
     _maybeConnect(pods, trigger) {
         const a = pods.freshAdvert;
@@ -2082,12 +2145,6 @@ export class AirPods {
         const idle = state === HOST_STATE_IDLE;
         const worn = a.inEar && !a.bothInCase;
         const out = pods.kind === 'buds' && a.lidOpen && !a.bothInCase;
-        const inUse = global.backend.get_core_idle_monitor().get_idletime() < IN_USE_MS;
-        // Idle with another device while this computer is in use: as a Mac
-        // in use, it takes them when they are taken out or put in.
-        // Not for a while after another device took them from here: they
-        // went back and forth.
-        const takenLately = GLib.get_monotonic_time() - pods.movedAt < RECLAIM_AFTER_MS * 1000;
         if (!worn && !out)
             return;
         // Other AirPods are worn here: these connect once they are put in,
@@ -2096,12 +2153,12 @@ export class AirPods {
         const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
         if (otherWorn && !worn)
             return;
-        if (free || (idle && inUse && !takenLately)) {
-            log(`${pods.name}: ${free ? 'free' : 'idle elsewhere'} and ${worn ? 'worn' : 'out of the case'}, connecting`);
+        if (free && !pods.leftForOther) {
+            log(`${pods.name}: free and ${worn ? 'worn' : 'out of the case'}, connecting`);
             pods.connect();
-        // Idle with another device: only for playback started here.
         } else if (trigger === 'playback' && a.inEar && (free || idle)) {
-            log(`${pods.name}: worn and idle, playback started here: connecting`);
+            log(`${pods.name}: worn and ${free ? 'free' : 'idle elsewhere'}, playback started here: connecting`);
+            pods.leftForOther = false;
             pods.connect();
         }
     }
@@ -2167,7 +2224,7 @@ export class AirPods {
 
     /** Another device kept the AirPods. wasHere: they played from this computer before. */
     moved(pods, wasHere) {
-        pods.movedAt = GLib.get_monotonic_time();
+        pods.leftForOther = true;
         if (!wasHere || !this.values.switching)
             return;
         const other = pods.otherDevice ?? 'another device';
@@ -2181,6 +2238,11 @@ export class AirPods {
         });
         notification.addAction('Move Back', () => pods.claim());
         source.addNotification(notification);
+    }
+
+    /** A media player here is playing. */
+    get playingHere() {
+        return [...this._statuses.values()].includes('Playing');
     }
 
     _playbackStarted() {
