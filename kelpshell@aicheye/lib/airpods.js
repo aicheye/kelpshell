@@ -343,6 +343,15 @@ const HANDOFF_PLAY_DELAY_MS = 150;
 // for its own sound a second or two after it starts here, and pausing for
 // that stopped what had just started.
 const HANDOFF_SPURIOUS_MS = 5000;
+// AirPods that drop this computer while it plays to them, with a player
+// still playing here, are connected again this long after: an iPhone whose
+// Spotify shows that it plays here (Spotify Connect) takes them for a
+// moment, and they leave this computer without moving the sound.
+const RETURN_MS = 1500;
+// At most this many such returns in RETURN_WINDOW_MS, so that AirPods that
+// keep going to the other device are left to it.
+const RETURN_TRIES = 2;
+const RETURN_WINDOW_MS = 60000;
 const HANDOFF_RECLAIMS = 2;
 const HANDOFF_SETTLE_MS = 1500;
 // A restart that did not bring the AirPods back is followed by the other
@@ -1204,11 +1213,17 @@ class Pods {
         this._input = this._output = this._cancellable = null;
         this._queue = [];
         this._writing = false;
+        const playedHere = this.source === 'computer' || this._tipi.playsHere;
         this._handoff.sourceChanged(null, false);
         // Closed by the AirPods with another host there and the buds not
-        // put away: they went to that device.
-        if (left && this._tipi.other && !this._tipi.inCase)
-            this.leftForOther = true;
+        // put away: they went to that device, unless they played from here
+        // and something still plays here.
+        if (left && this._tipi.other && !this._tipi.inCase) {
+            if (playedHere && this._manager.playingHere && this._manager.switching)
+                this._returnSoon();
+            else
+                this.leftForOther = true;
+        }
         this._tipi.linkClosed(left && this._manager.switching);
         this._reset();
         this._manager.changed(this);
@@ -1573,7 +1588,28 @@ class Pods {
         return a && GLib.get_monotonic_time() - a.at < ADVERT_FRESH_MS * 1000 ? a : null;
     }
 
+    /** Connect again after RETURN_MS, see RETURN_TRIES. */
+    _returnSoon() {
+        const now = GLib.get_monotonic_time();
+        this._returns = (this._returns ?? []).filter(at => now - at < RETURN_WINDOW_MS * 1000);
+        if (this._returns.length >= RETURN_TRIES || this._returnId) {
+            this.leftForOther = true;
+            return;
+        }
+        this._returns.push(now);
+        log(`${this.name}: dropped while playing from here: connecting again`);
+        this._returnId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RETURN_MS, () => {
+            this._returnId = 0;
+            if (!this.open && this._manager.playingHere)
+                this.connect();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     destroy() {
+        if (this._returnId)
+            GLib.source_remove(this._returnId);
+        this._returnId = 0;
         this.close(false);
         for (const sent of this._sent.values())
             GLib.source_remove(sent.timer);
@@ -2202,6 +2238,11 @@ export class AirPods {
         });
         notification.addAction('Move Back', () => pods.claim());
         source.addNotification(notification);
+    }
+
+    /** A media player here is playing. */
+    get playingHere() {
+        return [...this._statuses.values()].includes('Playing');
     }
 
     _playbackStarted() {
