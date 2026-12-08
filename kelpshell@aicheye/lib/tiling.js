@@ -209,7 +209,8 @@ const ARRIVE_FADE_MS = 150;
 // (Tiling._glideAcross).
 const FLY_IN_MS = 250;
 
-// The strips as they were at the last disable(), for the next enable(): a
+// The strips as they were at the last disable(), for the next enable(), and
+// the windows waiting for their monitor (Tiling._away, _splitHome): a
 // lock of the screen takes the tiling down and an unlock starts it again
 // (lib/kelpshell.js). See Tiling._save() for what is kept.
 const layoutStore = keptStore('tiling', () => ({savedLayout: null}));
@@ -4411,10 +4412,14 @@ export class Tiling {
             },
             this);
         this._monitorKeys = monitorKeys();
-        this._away ??= new Map();
+        // Kept across a lock, which takes the tiling down while a monitor
+        // can go or come: without them a window whose monitor was
+        // unplugged before a lock stayed on the laptop's screen when the
+        // monitor came back after it.
+        this._away = layoutStore.away ??= new Map();
         // window -> {key, place, proportion}: a window of a secondary
         // monitor that became the primary one, see _settleMonitors.
-        this._splitHome ??= new Map();
+        this._splitHome = layoutStore.splitHome ??= new Map();
         this._change = null;
         this._settleId = 0;
         Main.layoutManager.connectObject('monitors-changed', () => {
@@ -4465,6 +4470,16 @@ export class Tiling {
     adopt() {
         this._adopt();
         this._onFocus();
+        // A monitor that came back while the tiling was down gets its
+        // windows back, as after monitors-changed. Later, as the windows
+        // are first put back where they were drawn before the lock.
+        if (this._away.size > 0 && !this._settleId) {
+            this._settleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
+                this._settleId = 0;
+                this._settleMonitors();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
     }
 
     /**
