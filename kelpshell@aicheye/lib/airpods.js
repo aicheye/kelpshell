@@ -397,6 +397,8 @@ const TIPI_RECONNECT_NEXT_MS = 5000;
 const TIPI_RECONNECT_TRIES = 3;
 const TIPI_SWAP_WINDOW_MS = 10000;
 const TIPI_AGAIN_MS = 10000;
+// At most one claim of _claimIfPlaying in this long.
+const TIPI_CLAIM_EVERY_MS = 5000;
 
 // In the hosts table.
 const HOST_CONNECTED = 0x02;   // status
@@ -816,6 +818,7 @@ class Tipi {
                 this._otherConnected = host.status === HOST_CONNECTED;
             }
         }
+        this._claimIfPlaying();
     }
 
     earsChanged(primaryIn, secondaryIn, inCase) {
@@ -843,6 +846,23 @@ class Tipi {
 
     sourceChanged(source) {
         this._playingHere = source === 'computer';
+        this._claimIfPlaying();
+    }
+
+    /**
+     * They play from here while the hosts table has another device as the
+     * one they play from: claimed, as a Mac does. Unclaimed, they went back
+     * to the iPhone some 30 s later and dropped this computer.
+     */
+    _claimIfPlaying() {
+        if (!this._playingHere || !this._known || !this._other || (this._myFlags & HOST_PLAYS))
+            return;
+        const now = GLib.get_monotonic_time();
+        if (now - (this._claimedAt ?? 0) < TIPI_CLAIM_EVERY_MS * 1000)
+            return;
+        this._claimedAt = now;
+        log('playing from here with another device marked in use: claiming the AirPods');
+        this.claim();
     }
 
     /** Whether the hosts table has this computer as the one they play from. */
@@ -1264,13 +1284,18 @@ class Pods {
         this._queue = [];
         this._writing = false;
         const playedHere = this.source === 'computer' || this._tipi.playsHere;
+        // They played from here last, the other device has not played since,
+        // and they are worn: the AirPods dropped this computer some seconds
+        // after the sound here stopped, with the iPhone marked as the one
+        // in use but playing nothing. They are still this computer's.
+        const stillHere = this._playedHere && !this._wasOther && this.inEar > 0;
         this._handoff.sourceChanged(null, false);
         // Closed by the AirPods with another host there and the buds not
         // put away: they went to that device, unless they played from here
-        // and something still plays here.
+        // and something still plays here, or stillHere.
         if (left && this._tipi.other && !this._tipi.inCase) {
-            if (playedHere && this._manager.playingHere && this._manager.switching)
-                this._returnSoon();
+            if (this._manager.switching && (stillHere || (playedHere && this._manager.playingHere)))
+                this._returnSoon(stillHere);
             else
                 this.leftForOther = true;
         }
@@ -1639,8 +1664,8 @@ class Pods {
         return a && GLib.get_monotonic_time() - a.at < ADVERT_FRESH_MS * 1000 ? a : null;
     }
 
-    /** Connect again after RETURN_MS, see RETURN_TRIES. */
-    _returnSoon() {
+    /** Connect again after RETURN_MS, see RETURN_TRIES. idle: also with nothing playing here. */
+    _returnSoon(idle = false) {
         const now = GLib.get_monotonic_time();
         this._returns = (this._returns ?? []).filter(at => now - at < RETURN_WINDOW_MS * 1000);
         if (this._returns.length >= RETURN_TRIES || this._returnId) {
@@ -1648,10 +1673,10 @@ class Pods {
             return;
         }
         this._returns.push(now);
-        log(`${this.name}: dropped while playing from here: connecting again`);
+        log(`${this.name}: dropped while still used here: connecting again`);
         this._returnId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RETURN_MS, () => {
             this._returnId = 0;
-            if (!this.open && this._manager.playingHere)
+            if (!this.open && (idle || this._manager.playingHere))
                 this.connect();
             return GLib.SOURCE_REMOVE;
         });
