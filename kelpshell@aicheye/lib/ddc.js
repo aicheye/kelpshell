@@ -11,9 +11,14 @@
 // one bus. The udev rule of the ddcutil package gives the logged-in user
 // the /dev/i2c-* of a monitor. Without ddcutil there are no monitors here.
 //
-// A call of ddcutil takes 0.1 to 0.8 s, so one call at a time runs for a
-// monitor. A value set while one runs waits for it, and of several such
-// values only the last is set.
+// A call of ddcutil checks the monitor's DDC/CI first, which makes it take
+// 0.8 s. With --skip-ddc-checks a setvcp takes 0.06 s and a getvcp 0.15 s
+// (measured on a Dell S2719DGF); detect has checked the monitor already.
+// One call at a time runs for a monitor. A value set while one runs waits
+// for it, and of several such values only the last is set.
+//
+// A brightness that changes shows the shell's OSD on that monitor, as the
+// shell shows it on the laptop's screen.
 //
 // A monitor is used only while the session has its connector: a test
 // shell of dev/headless.sh, whose monitors are virtual, leaves the real
@@ -33,6 +38,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const PROGRAM = 'ddcutil';
 const BRIGHTNESS = '10';
+// The options of a call to one monitor, see the top of this file.
+const FAST = ['--skip-ddc-checks', '--noverify'];
 // A monitor that was plugged in answers DDC/CI some time after the
 // shell has its connector.
 const DETECT_DELAY_MS = 3000;
@@ -92,7 +99,7 @@ class Display {
             return;
         this._reading = true;
         const first = this.value === null;
-        this._busy = ddcutil(this._owner.program, ['--bus', `${this.bus}`, 'getvcp', BRIGHTNESS, '--brief'], out => {
+        this._busy = ddcutil(this._owner.program, ['--bus', `${this.bus}`, ...FAST, 'getvcp', BRIGHTNESS, '--brief'], out => {
             this._busy = null;
             this._reading = false;
             // "VCP 10 C current max"
@@ -108,12 +115,27 @@ class Display {
         });
     }
 
-    /** Set the brightness, value 0 to 1. */
-    set(value) {
+    /** Set the brightness, value 0 to 1. osd: show it on the monitor. */
+    set(value, osd = true) {
         this.value = value;
+        if (osd)
+            this._osd();
         this._pending = Math.round(value * this._max);
         if (!this._busy)
             this._next();
+    }
+
+    /**
+     * The shell's OSD on this monitor alone. osdWindowManager.show() would
+     * take the OSD of the shell's brightness off the laptop's screen,
+     * where it shows for the same key.
+     */
+    _osd() {
+        const manager = Main.osdWindowManager;
+        const index = global.backend.get_monitor_manager().get_monitor_for_connector(this.connector);
+        if (index < 0 || !manager?._osdWindows?.[index])
+            return;
+        manager._showOsdWindow(index, Gio.Icon.new_for_string('display-brightness-symbolic'), null, this.value, -1);
     }
 
     _next() {
@@ -122,7 +144,7 @@ class Display {
         const level = this._pending;
         this._pending = null;
         this._busy = ddcutil(this._owner.program,
-            ['--bus', `${this.bus}`, '--noverify', 'setvcp', BRIGHTNESS, `${level}`], () => {
+            ['--bus', `${this.bus}`, ...FAST, 'setvcp', BRIGHTNESS, `${level}`], () => {
                 this._busy = null;
                 this._next();
             });
@@ -194,7 +216,7 @@ export class Displays {
         if (on) {
             const value = this._scale?.value ?? this.list[0]?.value;
             if (value !== undefined)
-                this._setAll(value);
+                this._setAll(value, false);
         }
         this.changed();
     }
@@ -213,13 +235,28 @@ export class Displays {
     /** A monitor's brightness was read the first time: while linked it takes the shell's. */
     found(display) {
         if (this._linked && this._scale)
-            display.set(this._scale.value);
+            display.set(this._scale.value, false);
     }
 
     /** Read the brightness of every monitor again: its own buttons can change it. */
     refresh() {
         for (const display of this._list)
             display.read();
+    }
+
+    /** The shell's brightness of the laptop's screen, or null without one. */
+    get scale() {
+        return this._scale;
+    }
+
+    /** Set the brightness of every screen, value 0 to 1: the laptop's and the monitors. */
+    setEvery(value) {
+        if (this._scale)
+            this._scale.value = value;
+        // While linked the monitors follow the scale.
+        if (!this._linked || !this._scale)
+            this._setAll(value);
+        this.changed();
     }
 
     /** Set the brightness of one monitor, value 0 to 1, and of the others while linked. */
@@ -235,9 +272,9 @@ export class Displays {
         this.changed();
     }
 
-    _setAll(value) {
+    _setAll(value, osd = true) {
         for (const display of this.list)
-            display.set(value);
+            display.set(value, osd);
     }
 
     /** Follow the shell's global brightness scale, which it makes again at a change of monitors. */

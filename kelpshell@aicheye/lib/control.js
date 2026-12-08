@@ -27,7 +27,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {SideMenu} from './menu.js';
-import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
+import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
 // Do Not Disturb, and the apps without a window are in the controls card.
@@ -367,6 +367,11 @@ class KeepAwake {
     }
 }
 
+/** Whether two lists have the same items in the same order. */
+function sameList(a, b) {
+    return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
 // ------------------------------------------------------------ Control Center
 
 /**
@@ -619,91 +624,130 @@ export class ControlCenter extends SideMenu {
     }
 
     /**
-     * Brightness: the shell's slider for the laptop's screen (item, or
-     * null without one) and one for each monitor on a cable (lib/ddc.js).
-     * The button beside them links them: they then have one brightness,
-     * which the brightness keys move too. Returns null with no slider.
+     * Brightness: one slider for every screen, the laptop's (the shell's
+     * slider, item, or null without one) and the monitors on a cable
+     * (lib/ddc.js). With monitors its › opens the page of each screen's
+     * own slider. Returns null with no screen to set.
      */
     _brightness(item) {
         const displays = this._sidebar.displays;
         const monitors = displays?.list ?? [];
-        // The panel fills again when a monitor comes or goes.
-        let syncs = [];
-        let link = null;
+        let sync = () => {};
         if (displays) {
-            const sync = () => {
-                const now = displays.list;
-                if (now.length !== monitors.length || now.some((d, i) => d !== monitors[i])) {
-                    this._soon();
-                    return;
-                }
-                syncs.forEach(fn => fn());
-                link?.set_checked(displays.linked);
-            };
-            this._watched.push({disconnectObject: displays.watch(sync)});
+            // The panel fills again when a monitor comes or goes.
+            this._watched.push({
+                disconnectObject: displays.watch(() => {
+                    if (!sameList(displays.list, monitors))
+                        this._soon();
+                    else
+                        sync();
+                }),
+            });
             // The monitor's own buttons can have changed it.
             displays.refresh();
         }
         if (!monitors.length)
             return item ? this._mirrorSlider(item) : null;
-
-        const column = new St.BoxLayout({style_class: 'kelp-panel-sliders', orientation: Clutter.Orientation.VERTICAL, x_expand: true});
-        // Which screen a slider is for: the laptop and the monitor.
+        const page = () => this.push(this._brightnessPage());
         if (item)
-            column.add_child(this._mirrorSlider(item, 'computer-symbolic'));
-        syncs = monitors.map(display => {
-            const row = sliderRow();
-            row.icon.icon_name = 'video-display-symbolic';
-            row.button.reactive = row.button.can_focus = false;
-            row.slider.accessible_name = display.name;
-            const sync = () => {
-                if (!row.slider.held && display.value !== null)
-                    row.slider.value = display.value;
-            };
-            sync();
-            this._steady(row.slider, value => displays.set(display, value), sync);
-            column.add_child(row.actor);
-            return sync;
-        });
-        const box = new St.BoxLayout({style_class: 'kelp-slider-row', x_expand: true});
-        box.add_child(column);
+            return this._mirrorSlider(item, {page, write: value => displays.setEvery(value)});
 
-        if (column.get_n_children() > 1) {
-            link = new St.Button({
-                style_class: 'kelp-slider-link',
-                child: new St.Icon({icon_name: 'insert-link-symbolic', style_class: 'kelp-tile-more-glyph'}),
-                accessible_name: 'Link Brightness',
-                can_focus: true,
-                y_align: Clutter.ActorAlign.CENTER,
-            });
-            box.add_child(link);
-            this._rows.push(this._row({actor: link, run: () => (displays.linked = !displays.linked)}));
-        }
-        link?.set_checked(displays.linked);
-        return box;
+        // No screen of the shell's: the slider shows the first monitor.
+        const row = sliderRow({more: true});
+        row.icon.icon_name = 'display-brightness-symbolic';
+        row.button.reactive = row.button.can_focus = false;
+        sync = () => {
+            if (!row.slider.held)
+                row.slider.value = monitors[0].value;
+        };
+        sync();
+        this._steady(row.slider, value => displays.setEvery(value), sync);
+        this._rows.push(this._row({actor: row.more, run: page}));
+        return row.actor;
+    }
+
+    /**
+     * The page of the brightness slider: a slider for each screen under
+     * its name, and Link Displays, which gives them one brightness that
+     * the brightness keys move too.
+     */
+    _brightnessPage() {
+        const displays = this._sidebar.displays;
+        let stop = null;
+        return {
+            title: 'Brightness',
+            fill: menu => {
+                stop?.();
+                const syncs = [];
+                const add = (name, icon, value, write, watch = null) => {
+                    menu._list.add_child(menuHeading(name));
+                    const row = sliderRow();
+                    row.icon.icon_name = icon;
+                    row.button.reactive = row.button.can_focus = false;
+                    row.slider.accessible_name = name;
+                    const sync = () => {
+                        if (!row.slider.held && value() !== null)
+                            row.slider.value = value();
+                    };
+                    sync();
+                    this._steady(row.slider, write, sync);
+                    watch?.(row, sync);
+                    syncs.push(sync);
+                    menu._list.add_child(row.actor);
+                };
+                for (const scale of Main.brightnessManager?.scales ?? []) {
+                    add(scale.name, 'computer-symbolic', () => scale.value, value => (scale.value = value),
+                        (row, sync) => scale.connectObject('notify::value', sync, row.actor));
+                }
+                const monitors = displays.list;
+                for (const display of monitors) {
+                    add(display.name, 'video-display-symbolic', () => display.value,
+                        value => displays.set(display, value));
+                }
+                menu._list.add_child(menuSeparator());
+                menu._add(menuRow({
+                    icon: 'video-joined-displays-symbolic', title: 'Link Displays', checked: displays.linked, round: true,
+                }), () => (displays.linked = !displays.linked));
+                // The page fills again for a monitor that comes or goes
+                // and for the link.
+                const linked = displays.linked;
+                const unwatch = displays.watch(() => {
+                    if (!sameList(displays.list, monitors) || displays.linked !== linked)
+                        this._soon();
+                    else
+                        syncs.forEach(fn => fn());
+                });
+                stop = () => {
+                    unwatch();
+                    stop = null;
+                };
+            },
+            leave: () => stop?.(),
+        };
     }
 
     /**
      * A slider that sets what a shell slider sets (brightness, the
-     * microphone). icon: a themed icon in place of the shell's.
+     * microphone). page: what its › opens in place of the shell's menu;
+     * write(value): what it sets in place of the shell's slider.
      */
-    _mirrorSlider(item, icon = null) {
+    _mirrorSlider(item, {page = null, write = null} = {}) {
         const shell = item.slider;
-        const hasMenu = item.menuEnabled && item.menu && menuItems(item.menu).length > 1;
+        const hasMenu = !!page || (item.menuEnabled && item.menu && menuItems(item.menu).length > 1);
         const row = sliderRow({more: hasMenu});
         const sync = () => {
-            row.icon.gicon = icon ? themed(icon) : item.gicon ?? themed(item.iconName);
+            row.icon.gicon = item.gicon ?? themed(item.iconName);
             if (!row.slider.held)
                 row.slider.value = shell.value;
         };
         sync();
         this._watch(shell, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
-        this._steady(row.slider, value => (shell.value = value), sync);
+        this._steady(row.slider, write ?? (value => (shell.value = value)), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)
-            this._rows.push(this._row({actor: row.more, run: () => this.push(this._mirrorPage(item.menu, item.menu._headerTitle?.text ?? ''))}));
+            this._rows.push(this._row({actor: row.more, run: page ?? (() => this.push(this._mirrorPage(item.menu, item.menu._headerTitle?.text ?? '')))}));
         return row.actor;
     }
 

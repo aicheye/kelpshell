@@ -155,22 +155,6 @@
 .kelp-slider-row .kelp-tile-more {
   padding: $space-3;
 }
-/* The link beside the brightness sliders: as wide as the › of a row, so
-   the sliders end where the volume's does. Accent while linked. */
-.kelp-slider-link {
-  padding: $space-3;
-  border-radius: $radius-pill;
-  color: $text-secondary;
-  transition-duration: $motion-fast;
-}
-.kelp-slider-link:hover,
-.kelp-slider-link:selected {
-  background-color: $fill-hover;
-}
-.kelp-slider-link:checked {
-  background-color: -st-accent-color;
-  color: -st-accent-fg-color;
-}
 .kelp-panel-footer {
   spacing: $space-2;
   padding-top: $space-5;
