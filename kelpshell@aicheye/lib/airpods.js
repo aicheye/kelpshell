@@ -1024,6 +1024,18 @@ class Pods {
         });
     }
 
+    /**
+     * Whether they are here, or come here by themselves once a bud is out
+     * of the case: free, and this computer had them last
+     * (Manager._maybeConnect).
+     */
+    get connectsHere() {
+        if (this.connected || this.open)
+            return true;
+        const a = this.freshAdvert;
+        return !!a && (a.hostState & HOST_STATE_MASK) === HOST_STATE_NONE && !this.leftForOther;
+    }
+
     /** ms since connect() was last called. */
     get sinceConnect() {
         return this._connectedAt ? (GLib.get_monotonic_time() - this._connectedAt) / 1000 : Infinity;
