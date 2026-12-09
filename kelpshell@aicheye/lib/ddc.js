@@ -18,10 +18,9 @@
 // for it, and of several such values only the last is set.
 //
 // A brightness that changes shows the shell's OSD, for the laptop's screen
-// too (Main.brightnessManager._showOSD is replaced while this runs). While
-// the screens are linked, or every screen was set at once, it shows once,
-// on the primary monitor. Otherwise it shows on the screen that changed,
-// with that screen's name.
+// too (Main.brightnessManager._showOSD is replaced while this runs). It
+// shows on every monitor. While the screens are not linked, and one screen
+// changed, it has that screen's name.
 //
 // A monitor is used only while the session has its connector: a test
 // shell of dev/headless.sh, whose monitors are virtual, leaves the real
@@ -130,12 +129,10 @@ class Display {
 
     /** The OSD of this monitor; while linked the shell's OSD shows the brightness of all. */
     _osd() {
-        if (!this._owner.linked) {
-            const index = global.backend.get_monitor_manager().get_monitor_for_connector(this.connector);
-            this._owner.osd(this.value, this.name, index);
-        } else if (!this._owner.scale) {
+        if (!this._owner.linked)
+            this._owner.osd(this.value, this.name);
+        else if (!this._owner.scale)
             this._owner.osd(this.value);
-        }
     }
 
     _next() {
@@ -173,7 +170,7 @@ export class Displays {
     }
 
     enable() {
-        // The shell's brightness OSD, on the primary monitor.
+        // The shell's brightness OSD, on every monitor.
         const brightness = Main.brightnessManager;
         if (brightness) {
             brightness._showOSD = scales => {
@@ -185,7 +182,7 @@ export class Displays {
                     return;
                 }
                 const [scale] = list;
-                this.osd(scale.value, scale.name, scale.monitor.get_number());
+                this.osd(scale.value, scale.name);
             };
         }
         this.program = GLib.find_program_in_path(PROGRAM);
@@ -263,15 +260,10 @@ export class Displays {
             display.read();
     }
 
-    /**
-     * The brightness OSD: level 0 to 1, label: a screen's name or null,
-     * index: the monitor it shows on, the primary one by default.
-     */
-    osd(level, label = null, index = Main.layoutManager.primaryIndex) {
-        if (index < 0 || !Main.osdWindowManager._osdWindows?.[index])
-            return;
-        Main.osdWindowManager.show(Gio.Icon.new_for_string('display-brightness-symbolic'), label,
-            {[index]: {level}});
+    /** The brightness OSD on every monitor: level 0 to 1, label: a screen's name or null. */
+    osd(level, label = null) {
+        const levels = Main.layoutManager.monitors.map(() => ({level}));
+        Main.osdWindowManager.show(Gio.Icon.new_for_string('display-brightness-symbolic'), label, levels);
     }
 
     /** The shell's brightness of the laptop's screen, or null without one. */
