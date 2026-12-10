@@ -114,6 +114,23 @@ const LATE_TITLE_MS = 2000;
 // their places (Tiling._settleMonitors). Mutter sets which windows are on
 // every workspace and moves them between monitors over this time.
 const SETTLE_MS = 300;
+// The longest a window stays hidden on its way back to its monitor after
+// a change of the monitors, see Tiling._showSettled.
+const SETTLE_HIDE_MS = 1500;
+// Times a window is moved to its monitor when that is back, SETTLE_MS
+// apart, see Tiling._returnAway.
+const HOME_TRIES = 5;
+// A window that slides onto a monitor that has just come on, as the
+// laptop's screen at a lid open, starts LIT_MS after that monitor has
+// shown its first frame, or after LIT_WAIT_MS at most (Tiling._whenLit):
+// the panel was still dark for the whole slide when it began at once.
+const LIT_MS = 120;
+const LIT_WAIT_MS = 1200;
+// Frames painted for it less than LIT_GAP_MS apart, LIT_STEADY in a row:
+// the monitor is on.
+const LIT_GAP_MS = 30;
+const LIT_STEADY = 3;
+
 // A new window of a class that has a float rule keeps its column pending for
 // this long after it is first shown, see Column.pending.
 const PENDING_MS = 400;
@@ -1013,6 +1030,11 @@ class Tile {
     /** Move the real frame to the target, kept inside the strip's work area. */
     applyFrame(force = false, rect = null) {
         if (this.dead || this.grabbed || this.fullscreen || !this.target || !this.strip)
+            return;
+        // On its way back to its monitor, the window still has its place on
+        // the strip it is leaving: a frame there took it back. Obsidian
+        // stayed on the first workspace of the other monitor at a lid open.
+        if (this.wm.goingHome(this.win))
             return;
         // Going with the sidebar's cards, the window is asked for the place
         // and the width it is drawn at in each frame (Tiling.glideStep), and
@@ -4034,7 +4056,8 @@ class FocusRing {
         // covered: the window picker of lib/shot.js draws the ring itself.
         if (!win || this.hidden || this.covered || !this.wm.config.values.focusRing.enabled)
             return false;
-        if (win.is_fullscreen() || win.minimized || this._held() || this.wm._flying?.has(win))
+        if (win.is_fullscreen() || win.minimized || this._held() || this.wm._flying?.has(win) ||
+            this.wm._settling?.has(win))
             return false;
         // A window that is recorded or shared has the outline of
         // lib/privacy.js on it, with the focus and without.
@@ -4412,6 +4435,15 @@ export class Tiling {
             },
             this);
         this._monitorKeys = monitorKeys();
+        // monitor key -> its rect, also for a monitor that has gone, and
+        // the same before the last change of the monitors: where a window
+        // that changes monitor with a change comes from (_arriveFrom).
+        this._monitorRects = new Map();
+        this._rectsBefore = null;
+        this._noteRects();
+        // window -> key of the monitor it was hidden on, see _rehome.
+        this._hiddenOn = new Map();
+        this._lighting = new Set();   // slides waiting for a monitor to light, see _whenLit
         // Kept across a lock, which takes the tiling down while a monitor
         // can go or come: without them a window whose monitor was
         // unplugged before a lock stayed on the laptop's screen when the
@@ -4422,6 +4454,9 @@ export class Tiling {
         this._splitHome = layoutStore.splitHome ??= new Map();
         this._change = null;
         this._settleId = 0;
+        // Windows hidden while they wait for _settleMonitors.
+        this._settling = new Set();
+        this._showId = 0;
         Main.layoutManager.connectObject('monitors-changed', () => {
             this._monitorsChanged();
             for (const win of [...this.tiles.keys()])
@@ -4526,6 +4561,12 @@ export class Tiling {
             GLib.source_remove(this._settleId);
         this._settleId = 0;
         this._change = null;
+        if (this._homeId)
+            GLib.source_remove(this._homeId);
+        this._homeId = 0;
+        for (const entry of [...this._lighting])
+            entry.cancel();
+        this._showSettled(true, false);
         this.ring.destroy();
         this.dropHint.destroy();
         this.fade.disable();
@@ -6357,10 +6398,19 @@ export class Tiling {
             .sort((a, b) => a[1].place.index - b[1].place.index);
         for (const [win, away] of back) {
             const monitor = now.indexOf(away.key);
-            if (win.get_monitor() !== monitor)
+            if (win.get_monitor() !== monitor) {
+                // Hidden until _settleMonitors: Mutter can put it on the
+                // workspace that is shown first, and it stood there.
+                const actor = win.get_compositor_private();
+                if (actor && !this._settling.has(win)) {
+                    this._settling.add(win);
+                    actor.opacity = 0;
+                    this.ring.sync();
+                }
                 win.move_to_monitor(monitor);
-            else
+            } else {
                 this._rehome(win);
+            }
         }
     }
 
@@ -6384,6 +6434,25 @@ export class Tiling {
         this._monitorKeys = now;
         if (before.length === now.length && before.every((k, i) => k === now[i]))
             return;
+        this._rectsBefore = new Map(this._monitorRects);
+        this._keysBefore = before;
+        this._noteRects();
+        // A window whose monitor has come back is hidden until it is there
+        // and slides in (_showWindow): Obsidian drew a frame on the laptop's
+        // screen at a lid open before its slide began.
+        for (const [win, away] of this._away) {
+            const actor = win.get_compositor_private();
+            if (!actor || this._settling.has(win) || !now.includes(away.key) || before.includes(away.key))
+                continue;
+            // From where its strip is: Mutter can have moved it already.
+            const strip = this.tiles.get(win)?.strip;
+            let from = strip?.key ?? null;
+            if (strip?.monitor >= 0)
+                from = before[strip.monitor];
+            this._settling.add(win);
+            this._hiddenOn.set(win, from ?? now[win.get_monitor()] ?? null);
+            actor.opacity = 0;
+        }
         const strips = [...this.strips.values()];
         // The windows of the strips without workspaces as they were before
         // the change, for _settleMonitors.
@@ -6409,13 +6478,18 @@ export class Tiling {
             const index = key ? now.indexOf(key) : -1;
             if (index < 0 && strip.monitor >= 0) {
                 for (const tile of strip.tiles) {
-                    if (!this._away.has(tile.win) && strip.columns.includes(tile.column)) {
+                    // A window put back on its monitor a moment ago is
+                    // remembered again, with its place on this one.
+                    if ((this._away.get(tile.win)?.back ?? true) && strip.columns.includes(tile.column)) {
                         this._away.set(tile.win, {
                             key, place: strip.placeOf(tile), proportion: tile.column.proportion,
                         });
                     }
                 }
             }
+            // The key of its monitor, kept once that has gone: where its
+            // windows come from (_arriveFrom).
+            strip.key = key ?? strip.key;
             strip.monitor = index;
             const id = strip.workspace ? this._wsId(strip.workspace) : 'all';
             this.strips.set(index >= 0 ? `${index}:${id}` : `gone:${++this._wsSerial}`, strip);
@@ -6484,17 +6558,236 @@ export class Tiling {
                 old.layout(true);
             }
         }
-        for (const [win, away] of this._away) {
-            const index = now.indexOf(away.key);
-            if (index >= 0 && this.tiles.has(win) && win.get_monitor() !== index)
-                win.move_to_monitor(index);
-        }
+        this._returnAway();
         for (const [key, strip] of this.strips) {
             if (strip.monitor < 0 && strip.columns.length === 0)
                 this.strips.delete(key);
         }
+        this._showSettled(false);
         this.layoutAll(true);
         this._changed();
+    }
+
+    /**
+     * A window whose monitor is back and that is elsewhere is moved to it,
+     * also one put back there that Mutter then moved off it again (seen
+     * with Obsidian at a lid open). Each is forgotten once it is there.
+     * One that is not there yet is moved again every SETTLE_MS, up to
+     * HOME_TRIES times: at a lid closed and opened again within a second
+     * Obsidian stayed on the other monitor.
+     */
+    _returnAway(tries = 0) {
+        if (this._homeId) {
+            GLib.source_remove(this._homeId);
+            this._homeId = 0;
+        }
+        const now = this._monitorKeys ?? [];
+        let waiting = false;
+        for (const [win, away] of [...this._away]) {
+            const index = now.indexOf(away.key);
+            if (index < 0 || !this.tiles.has(win))
+                continue;
+            if (win.get_monitor() !== index)
+                win.move_to_monitor(index);
+            if (win.get_monitor() !== index) {
+                waiting = true;
+                if (tries + 1 >= HOME_TRIES)
+                    console.warn(`kelpshell: ${win.get_wm_class()} did not go back to monitor ${index}`);
+                continue;
+            }
+            if (!away.back)
+                this._rehome(win);
+            this._away.delete(win);
+        }
+        if (waiting && tries + 1 < HOME_TRIES) {
+            this._homeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
+                this._homeId = 0;
+                this._returnAway(tries + 1);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    }
+
+    /**
+     * Show the windows hidden while they waited for _settleMonitors again.
+     * One on its way to its monitor stays hidden until it is there
+     * (_rehome shows it), at most SETTLE_HIDE_MS: Obsidian took longer
+     * than SETTLE_MS to take its size on the laptop's screen at a lid
+     * open, and stood on the other monitor until then.
+     */
+    _showSettled(all = true, fly = true) {
+        const now = this._monitorKeys ?? [];
+        for (const win of [...this._settling]) {
+            const away = this._away.get(win);
+            const index = away ? now.indexOf(away.key) : -1;
+            if (!all && index >= 0 && win.get_monitor() !== index)
+                continue;
+            this._showWindow(win, fly);
+        }
+        if (!all && this._settling.size > 0 && !this._showId) {
+            this._showId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_HIDE_MS, () => {
+                this._showId = 0;
+                this._showSettled();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        if (all && this._showId) {
+            GLib.source_remove(this._showId);
+            this._showId = 0;
+        }
+    }
+
+    /** win waits hidden for _settleMonitors and is not on its monitor yet. */
+    goingHome(win) {
+        if (!this._settling.has(win))
+            return false;
+        const away = this._away.get(win);
+        const index = away ? (this._monitorKeys ?? []).indexOf(away.key) : -1;
+        return index >= 0 && win.get_monitor() !== index;
+    }
+
+    /**
+     * Show a window hidden while it waited for _settleMonitors. One that
+     * has changed monitor since it was hidden slides in from the side of
+     * the monitor it was hidden on (_arriveFrom), as Obsidian going back to
+     * the laptop's screen at a lid open; one still on that monitor shows
+     * at its place.
+     */
+    _showWindow(win, fly = true) {
+        if (!this._settling.delete(win))
+            return;
+        const from = this._hiddenOn.get(win);
+        this._hiddenOn.delete(win);
+        // Its frame was not asked for while it went home (goingHome).
+        const tile = this.tiles.get(win);
+        tile?.strip?.layout(true);
+        const actor = win.get_compositor_private();
+        const to = this._keyOf(tile?.strip);
+        if (!fly || !this._arriveFrom(win, from, to)) {
+            if (actor)
+                actor.opacity = 255;
+        }
+        this.ring.sync();
+        this._changed();
+    }
+
+    /** The key of the monitor of a strip, also of one that has gone. */
+    _keyOf(strip) {
+        if (!strip)
+            return null;
+        return strip.monitor >= 0 ? this._monitorKeys?.[strip.monitor] ?? null : strip.key ?? null;
+    }
+
+    /** Note where each monitor is, see _monitorRects. */
+    _noteRects() {
+        (this._monitorKeys ?? []).forEach((key, i) =>
+            this._monitorRects.set(key, global.display.get_monitor_geometry(i)));
+    }
+
+    /**
+     * A window has changed monitor because a monitor went or came: it
+     * slides in on its monitor from the side the monitor it left is on,
+     * as a window sent to the workspace on the screen comes in from that
+     * workspace's side (_flyIn). The sides come from where the two
+     * monitors were before the change, as Mutter moves the ones that stay
+     * when one goes. Only a window on the workspace on the screen moves.
+     * Returns whether it slides.
+     */
+    _arriveFrom(win, fromKey, toKey) {
+        if (!fromKey || !toKey || fromKey === toKey)
+            return false;
+        // Seen where it goes: on a monitor without workspaces, or on the
+        // workspace shown. Mutter puts a window on every workspace only
+        // after it is on such a monitor, so the strip says where it goes.
+        const strip = this.tiles.get(win)?.strip;
+        const ws = global.workspace_manager.get_active_workspace();
+        if (strip?.workspace && strip.workspace !== ws)
+            return false;
+        const rects = this._rectsBefore ?? this._monitorRects;
+        const from = rects.get(fromKey) ?? this._monitorRects.get(fromKey);
+        const to = rects.get(toKey) ?? this._monitorRects.get(toKey);
+        if (!from || !to)
+            return false;
+        const dx = from.x + from.width / 2 - (to.x + to.width / 2);
+        const dy = from.y + from.height / 2 - (to.y + to.height / 2);
+        const horizontal = Math.abs(dx) >= Math.abs(dy);
+        const side = Math.sign(horizontal ? dx : dy) || 1;
+        const actor = win.get_compositor_private();
+        if (actor && !(this._keysBefore ?? []).includes(toKey)) {
+            actor.opacity = 0;
+            this._whenLit(win.get_monitor(), () => {
+                if (!this._flyIn(win, side, horizontal))
+                    actor.opacity = 255;
+            }, () => {
+                actor.opacity = 255;
+            }, actor);
+            return true;
+        }
+        return this._flyIn(win, side, horizontal);
+    }
+
+    /**
+     * Run go LIT_MS after the monitor has shown its first frame, or after
+     * LIT_WAIT_MS. cancel runs in its place when the extension is
+     * disabled first; neither runs once owner is destroyed.
+     */
+    _whenLit(index, go, cancel, owner) {
+        const area = global.display.get_monitor_geometry(index);
+        let litId = 0;
+        let waitId = 0;
+        const end = () => {
+            global.stage.disconnectObject(entry);
+            if (litId)
+                GLib.source_remove(litId);
+            if (waitId)
+                GLib.source_remove(waitId);
+            litId = waitId = 0;
+            owner.disconnectObject(entry);
+            this._lighting.delete(entry);
+        };
+        const entry = {
+            run: () => {
+                end();
+                go();
+            },
+            cancel: () => {
+                end();
+                cancel();
+            },
+        };
+        this._lighting.add(entry);
+        // 'presented' passes a frame info that GJS cannot take. Frames are
+        // asked for one after another: each is painted once the one before
+        // it is on the screen, so they come a refresh apart once the
+        // monitor is on, and the gap is long while its panel powers up.
+        let last = 0;
+        let steady = 0;
+        global.stage.connectObject('after-paint', (_stage, view) => {
+            const r = new Mtk.Rectangle();
+            view.get_layout(r);
+            if (litId || r.x + r.width <= area.x || area.x + area.width <= r.x ||
+                r.y + r.height <= area.y || area.y + area.height <= r.y)
+                return;
+            const now = GLib.get_monotonic_time();
+            steady = last && now - last < LIT_GAP_MS * 1000 ? steady + 1 : 0;
+            last = now;
+            if (steady < LIT_STEADY) {
+                global.stage.queue_redraw();
+                return;
+            }
+            litId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LIT_MS, () => {
+                litId = 0;
+                entry.run();
+                return GLib.SOURCE_REMOVE;
+            });
+        }, entry);
+        global.stage.queue_redraw();
+        waitId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, LIT_WAIT_MS, () => {
+            waitId = 0;
+            entry.run();
+            return GLib.SOURCE_REMOVE;
+        });
+        owner.connectObject('destroy', end, entry);
     }
 
     _rehome(win) {
@@ -6506,24 +6799,47 @@ export class Tiling {
         // A window of a secondary monitor waits for _settleMonitors,
         // which gives it a workspace of its own, in place of joining the
         // columns of the workspace that is shown.
-        if (strip?.workspace && this._change?.secondary.has(win) && !win.is_on_all_workspaces())
+        if (strip?.workspace && this._change?.secondary.has(win) && !win.is_on_all_workspaces()) {
+            // Hidden until then: Mutter puts it on the workspace that is
+            // shown, and it stood there among that workspace's windows
+            // for SETTLE_MS before it went to its own.
+            const actor = win.get_compositor_private();
+            if (actor && !this._settling.has(win)) {
+                this._settling.add(win);
+                this._hiddenOn.set(win, monitorKeys()[win.get_monitor()] ?? null);
+                actor.opacity = 0;
+                this.ring.sync();
+                this._changed();
+            }
             return;
+        }
         const now = monitorKeys();
         const key = strip ? now[strip.monitor] : null;
-        const away = this._away?.get(win);
+        let away = this._away?.get(win);
+        // Put back already: the entry stays until _settleMonitors finds the
+        // window on its monitor, see there.
+        if (away?.back) {
+            // Moved off it again: _settleMonitors moves it back, and it
+            // takes its place there again then.
+            if (key !== away.key)
+                away.back = false;
+            away = null;
+        }
         // Back on the monitor it was on before that went away, at the
         // place it had there, also when it is on that strip already.
         if (away && key === away.key && strip === tile.strip && tile.column) {
-            this._away.delete(win);
+            away.back = true;
             strip.remove(tile);
             strip.restore(tile, away.place, away.proportion);
             strip.layout(true);
+            this._showWindow(win);
             this._changed();
             return;
         }
         if (!strip || strip === tile.strip)
             return;
         const old = tile.strip;
+        const fromKey = this._keyOf(old);
         const proportion = tile.column?.proportion ?? null;
         // Off a monitor that has gone away: remembered for its return.
         const oldKey = old ? this._monitorKeys?.[old.monitor] : null;
@@ -6545,8 +6861,9 @@ export class Tiling {
         // once its focused window has left.
         let place = old?.monitor === strip.monitor ? tile.places.get(strip) : null;
         let width = proportion;
-        if (away && key === away.key) {
-            this._away.delete(win);
+        const home = away && key === away.key;
+        if (home) {
+            away.back = true;
             place = away.place;
             width = away.proportion;
         }
@@ -6563,6 +6880,14 @@ export class Tiling {
         }
         old?.layout(true);
         strip.layout(true);
+        if (this._settling.has(win)) {
+            if (home)
+                this._showWindow(win);
+        } else if (home || old?.monitor < 0) {
+            // Back to its monitor, or off one that has gone, as the
+            // laptop's screen at a lid close.
+            this._arriveFrom(win, fromKey, key);
+        }
         this._changed();
     }
 
@@ -7308,7 +7633,7 @@ export class Tiling {
         const seen = new Set(tiled);
         const rest = ws.list_windows().filter(w =>
             !seen.has(w) && this._listed(w) && w.get_monitor() === primary &&
-            !w.is_on_all_workspaces());
+            !w.is_on_all_workspaces() && !this._settling?.has(w));
         rest.sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence());
         return [...tiled, ...rest];
     }

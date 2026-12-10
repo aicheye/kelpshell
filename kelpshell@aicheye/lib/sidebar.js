@@ -216,6 +216,16 @@ const Reveal = GObject.registerClass({
 // height and moved with the top of the slot would slide down and be cut
 // off at the slot's lower edge: a card is to get shorter where it is. The
 // media card and the notifications card are in such slots too.
+/** ms of an icon's flight from `was`: what a flight cut short had left, or ROW_MS. */
+function flightMs(was) {
+    return was.left ? Math.max(1, Math.round(ROW_MS * was.left)) : ROW_MS;
+}
+
+// ms the sidebar keeps where the icon of a window was drawn after it has
+// gone from the rows: a window of a monitor that went comes back in another
+// row within SETTLE_MS of lib/tiling.js, and its icon flies there.
+const SEEN_MS = 2000;
+
 const CardSlot = GObject.registerClass({
     Properties: {
         'share': GObject.ParamSpec.double('share', 'share', 'share',
@@ -235,6 +245,11 @@ const CardSlot = GObject.registerClass({
 
     get share() {
         return this._share ?? 1;
+    }
+
+    /** Open or opening, as setShown() left it. */
+    get shown() {
+        return this._shown;
     }
 
     set share(value) {
@@ -866,16 +881,20 @@ const Flyer = GObject.registerClass({
         this.get_parent()?.queue_relayout();
     }
 
-    /** To the place of its icon over ROW_MS, and to the opacity the icons there have. */
-    start(opacity) {
+    /**
+     * To the place of its icon over ROW_MS, or over `duration` for one that
+     * goes on from a flight a rebuild cut short, and to the opacity the
+     * icons there have.
+     */
+    start(opacity, duration = ROW_MS) {
         this.ease_property('progress', 1, {
-            duration: ROW_MS,
+            duration,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             onComplete: () => this.destroy(),
         });
         const held = ['progress'];
         if (opacity !== this.opacity) {
-            this.ease({opacity, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            this.ease({opacity, duration, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
             held.push('opacity');
         }
         // The rows have just been built, as in EaseRow.growFrom().
@@ -912,12 +931,18 @@ class KelpMarkedList extends St.Viewport {
      * Draw cell, an icon that has just been built, from `from` to its
      * place. opacity: of the picture at `from`, and at the place.
      */
-    fly(cell, from, [before, after]) {
+    fly(cell, from, [before, after], duration = ROW_MS) {
         if (!St.Settings.get().enable_animations)
             return;
         const flyer = new Flyer(cell, from, before);
         this.add_child(flyer);
-        flyer.start(after);
+        flyer.start(after, duration);
+    }
+
+    /** The share of its flight a picture of cell has still to go, 0 if none. */
+    leftOf(cell) {
+        const flyer = this.get_children().find(a => a instanceof Flyer && a.cell === cell);
+        return flyer ? 1 - flyer.progress : 0;
     }
 
     /** The icons are built again: the pictures on their way are gone with them. */
@@ -1533,6 +1558,9 @@ class Minimap {
             visible: false,
         });
         this._monitorCards = new Map();   // monitor index -> {actor, surface, row}
+        this.monitorSlot = null;          // the CardSlot of this.monitors, set by the sidebar
+        this._seen = new Map();           // window id -> where its icon was last drawn, see _rebuild
+        this._across = new Set();         // stops for the flights of _flyAcross
 
         this._preview = new Preview(sidebar);
         this._menu = new WindowMenu(sidebar, this);
@@ -1695,9 +1723,38 @@ class Minimap {
                     const box = this._marked.drawnAt(cell);
                     if (!box)
                         return;
-                    places.set(win.get_id(),
-                        {space: row._space, at, box, opacity: row._cellBox?.opacity ?? 255});
+                    places.set(win.get_id(), {
+                        space: row._space, at, box, opacity: row._cellBox?.opacity ?? 255,
+                        left: this._marked.leftOf(cell),
+                    });
                 });
+            }
+            // The cards of the other monitors, while they are open: a
+            // window of a monitor that goes, as the laptop's screen at a
+            // lid close, flies from its card to its workspace's row.
+            if (this.monitorSlot?.shown ?? this.monitors.visible) {
+                for (const card of this._monitorCards.values()) {
+                    card.row?._slots?.forEach(({win, cell}, at) => {
+                        const across = cell._across;
+                        const box = across?.box() ?? this._outsidePlace(cell);
+                        if (box) {
+                            places.set(win.get_id(),
+                                {space: card, at, box, opacity: 255, cell, left: across?.left() ?? 0});
+                        }
+                    });
+                }
+            }
+            // Kept for a while: such a window is in no row while it waits
+            // for its workspace (Tiling._settleMonitors).
+            const now = GLib.get_monotonic_time();
+            // Without the icon itself, which is gone with its row.
+            for (const [id, was] of places)
+                this._seen.set(id, {...was, cell: null, left: 0, time: now});
+            for (const [id, was] of this._seen) {
+                if (now - was.time > SEEN_MS * 1000)
+                    this._seen.delete(id);
+                else if (!places.has(id))
+                    places.set(id, was);
             }
         }
         // The icons of the row of a workspace that has become the active
@@ -1709,12 +1766,14 @@ class Minimap {
 
         this._hidePreview();
         this._marked.land();
+        for (const stop of [...this._across])
+            stop();
         if (ease) {
             // The row of a workspace that is gone closes where it is,
             // before the row of the workspace that came after it (_next).
             // The icons of windows that are in other rows by now are taken
             // out of it; the icon of a window that closed goes out with it.
-            const shown = new Set(model.flat());
+            const shown = new Set([...model.flat(), ...others.flatMap(o => o.wins)]);
             old.forEach((row, index) => {
                 if (spaces.includes(row._space)) {
                     row.destroy();
@@ -1779,7 +1838,7 @@ class Minimap {
         const flights = [];
         rows.forEach((row, index) => row._slots?.forEach(({win, cell}, at) => {
             const was = places.get(win.get_id());
-            if (!was || (was.space === row._space && was.at === at))
+            if (!was || (was.space === row._space && was.at === at && !was.left))
                 return;
             focusMoved ||= win === focus;
             if (was.space !== row._space || !(arrives && index === active))
@@ -1796,8 +1855,14 @@ class Minimap {
         // rows had been laid out.
         const still = this._stillIcons;
         this._stillIcons = false;
-        for (const {cell, was, opacity} of still ? [] : flights)
-            this._marked.fly(cell, was.box, [was.opacity, opacity]);
+        for (const {cell, was, opacity} of still ? [] : flights) {
+            // Out of the card of a monitor that has gone, which closes
+            // with the icon it showed taken out of it.
+            if (was.cell)
+                was.cell.opacity = 0;
+            // One cut short by this rebuild goes on for the time it had left.
+            this._marked.fly(cell, was.box, [was.opacity, opacity], flightMs(was));
+        }
         const focused = focus ? cellOf(focus.get_id()) : null;
         // By its workspace: the row of a workspace that has another
         // number now is the same target, and the fill stays on it as it
@@ -1818,6 +1883,19 @@ class Minimap {
         this._settleCaption(rows[active] ?? null,
             before && before.space === activeSpace ? before : null);
         this._rebuildMonitors(others, focus, beforeOn);
+        // An icon that comes to the card of another monitor from a row, as
+        // a window going back to the laptop's screen at a lid open.
+        // Only into the cards of monitors there are: the card of one that
+        // went stays, closed, until a monitor comes again.
+        if (ease && !still && others.length > 0) {
+            for (const card of this._monitorCards.values()) {
+                card.row?._slots?.forEach(({win, cell}) => {
+                    const was = places.get(win.get_id());
+                    if (was && (was.space !== card || was.left))
+                        this._flyAcross(cell, was.box, flightMs(was));
+                });
+            }
+        }
         if (arrives)
             this._arrive(rows[active] ?? null);
         this._morphed = false;
@@ -2016,8 +2094,105 @@ class Minimap {
         });
     }
 
+    /**
+     * Some window whose icon was last in the card of another monitor is in
+     * no row yet: it waits for its workspace (Tiling._settleMonitors). A
+     * rebuild after SEEN_MS closes the card in any case.
+     */
+    _waiting() {
+        const inRows = new Set(this._rows.rows.flatMap(r => r._slots ?? []).map(s => s.win.get_id()));
+        const waiting = [...this._seen].some(([id, was]) =>
+            !inRows.has(id) && [...this._monitorCards.values()].includes(was.space));
+        if (waiting && !this._seenId) {
+            this._seenId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SEEN_MS, () => {
+                this._seenId = 0;
+                this._seen.clear();
+                this._signature = null;
+                this._rebuild();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+        return waiting;
+    }
+
+    /**
+     * Draw cell, an icon in the card of another monitor, from `from` (in
+     * the list's coordinates) to its place, over the cards: the list cuts
+     * what is drawn in it at its edges.
+     */
+    _flyAcross(cell, from, duration = ROW_MS) {
+        if (!St.Settings.get().enable_animations)
+            return;
+        const [mx, my] = this._marked.get_transformed_position();
+        const start = [from[0] + mx, from[1] + my, from[2], from[3]];
+        const clone = new Clutter.Clone({source: cell, reactive: false});
+        Main.layoutManager.uiGroup.add_child(clone);
+        cell.opacity = 0;
+        const timeline = new Clutter.Timeline({actor: clone, duration});
+        timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
+        const step = () => {
+            const t = timeline.get_progress();
+            const [x, y] = cell.get_transformed_position();
+            const [w, h] = cell.get_transformed_size();
+            // Not laid out yet in its first frame: it starts where it was.
+            const to = [x, y, w, h].some(Number.isNaN) ? start : [x, y, w, h];
+            const at = start.map((v, i) => v + (to[i] - v) * t);
+            clone.set_position(Math.round(at[0]), Math.round(at[1]));
+            clone.set_size(at[2], at[3]);
+        };
+        step();
+        timeline.connect('new-frame', step);
+        let gone = false;
+        timeline.connect('stopped', () => {
+            clone.destroy();
+            if (gone)
+                return;
+            cell.disconnectObject(clone);
+            cell._across = null;
+            cell.opacity = 255;
+        });
+        cell.connectObject('destroy', () => {
+            gone = true;
+            timeline.stop();
+        }, clone);
+        // Where it is drawn, in the list's coordinates, and the share of
+        // the flight it has still to go: for a rebuild that cuts it short.
+        cell._across = {
+            box: () => {
+                const [lx, ly] = this._marked.get_transformed_position();
+                return [clone.x - lx, clone.y - ly, clone.width, clone.height];
+            },
+            left: () => 1 - timeline.get_progress(),
+        };
+        const stop = () => timeline.stop();
+        this._across.add(stop);
+        timeline.connect('stopped', () => this._across.delete(stop));
+        timeline.start();
+    }
+
+    /** [x, y, width, height] of an icon out of the list, in the list's coordinates. */
+    _outsidePlace(cell) {
+        if (!cell.mapped)
+            return null;
+        const [cx, cy] = cell.get_transformed_position();
+        const [mx, my] = this._marked.get_transformed_position();
+        const [width, height] = cell.get_transformed_size();
+        return [cx - mx, cy - my, width, height];
+    }
+
     /** One card for each monitor in `others`: [{monitor, wins}]. */
     _rebuildMonitors(others, focus, before) {
+        // The last card of another monitor gets shorter in its slot and
+        // goes, as at a lid close, with what it showed: it is replaced at
+        // the next rebuild with cards in it.
+        const slot = this.monitorSlot;
+        if (others.length === 0 && slot) {
+            // Open until the windows it showed are in rows: their icons
+            // fly out of it as it closes (_rebuild).
+            if (!this._waiting())
+                slot.setShown(false);
+            return;
+        }
         const live = new Set(others.map(o => o.monitor));
         for (const [monitor, card] of this._monitorCards) {
             if (live.has(monitor))
@@ -2046,7 +2221,10 @@ class Minimap {
             card.surface.add_child(row);
             this._settleCaption(row, before.get(monitor) ?? null);
         }
-        this.monitors.visible = others.length > 0;
+        if (slot)
+            slot.setShown(others.length > 0);
+        else
+            this.monitors.visible = others.length > 0;
     }
 
     /**
@@ -2947,6 +3125,9 @@ class Minimap {
         if (this._settleId)
             GLib.source_remove(this._settleId);
         this._settleId = 0;
+        if (this._seenId)
+            GLib.source_remove(this._seenId);
+        this._seenId = 0;
         this._insert?.destroy();
         this._insert = null;
         this._dropRow = null;
@@ -7724,10 +7905,10 @@ export class Sidebar {
         this.actor.add_child(this._clock.actor);
         // The minimap and the cards under it that come and go, each in a
         // slot with the spacing over it, in a box with no spacing of its
-        // own: see CardSlot. The cards of the other monitors are shown and
-        // hidden in one frame, their slot is only their spacing.
+        // own: see CardSlot. The cards of the other monitors open and close
+        // in theirs as a monitor comes and goes (Minimap._rebuildMonitors).
         const monitors = new CardSlot(this._minimap.monitors, true);
-        monitors.share = 1;
+        this._minimap.monitorSlot = monitors;
         this._gapSlots = [monitors, this._media.slot, this._notifications.slot];
         // Never more than its cards: the room left is the spacer's. The
         // card behind the media card expands to fill its stack, and without
