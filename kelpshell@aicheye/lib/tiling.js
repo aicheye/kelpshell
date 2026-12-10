@@ -117,6 +117,9 @@ const SETTLE_MS = 300;
 // The longest a window stays hidden on its way back to its monitor after
 // a change of the monitors, see Tiling._showSettled.
 const SETTLE_HIDE_MS = 1500;
+// A window that stands where a frame asked for in the last LATE_MS put
+// it, and not where the last one does, has answered late (Tile.landedLate).
+const LATE_MS = 2000;
 // Times a window is moved to its monitor when that is back, SETTLE_MS
 // apart, see Tiling._returnAway.
 const HOME_TRIES = 5;
@@ -1084,9 +1087,29 @@ class Tile {
             return;
         if (!force)
             this._retries = 0;
+        // The frames asked for in the last LATE_MS, kept also when
+        // _request is cleared, see landedLate.
+        const t0 = GLib.get_monotonic_time() / 1000;
+        this._asked = (this._asked ?? []).filter(a => t0 - a.time < LATE_MS).slice(-3);
+        this._asked.push({x: q.x, y: q.y, time: t0});
         this._request = q;
         this.win.move_resize_frame(true, q.x, q.y, q.width, q.height);
         this._queueWidthCheck();
+    }
+
+    /**
+     * The window stands where an earlier request of the last LATE_MS put
+     * it, not where the last one does. Spotify answers a move one request
+     * late this way.
+     */
+    landedLate() {
+        const asked = this._asked ?? [];
+        const last = asked.at(-1);
+        const f = this.win.get_frame_rect();
+        if (!last || (f.x === last.x && f.y === last.y))
+            return false;
+        const t0 = GLib.get_monotonic_time() / 1000;
+        return asked.some(a => t0 - a.time < LATE_MS && a.x === f.x && a.y === f.y);
     }
 
     /**
@@ -6794,6 +6817,15 @@ export class Tiling {
         const tile = this.tiles.get(win);
         if (!tile || tile.grabbed || this._rehomeHeld)
             return;
+        // Landed one request late on the monitor it was asked to leave: it
+        // is asked for its place again and stays on its strip. Spotify
+        // went between the Dell and the laptop's screen five times a
+        // second, each landing taking it to the strip of the other
+        // monitor, whose layout sent it back.
+        if (tile.landedLate()) {
+            tile.applyFrame(true);
+            return;
+        }
         this._renumber();
         const strip = this._stripFor(win);
         // A window of a secondary monitor waits for _settleMonitors,
