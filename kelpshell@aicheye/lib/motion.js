@@ -4,8 +4,8 @@
 // into it: a notification banner by the notification card, the AirPods
 // card, the window preview and the media details. It moves SLIDE px to the
 // right while it fades in, and back while it fades out, over the shell's
-// banner time. A card under the sidebar's cards goes back all the way
-// under them (goUnder).
+// banner time. A card beside the sidebar's cards goes back into them,
+// under them, until its left edge is at theirs (goUnder).
 
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
@@ -74,20 +74,15 @@ export function goIn(actor, {onStopped, animate = true} = {}) {
 }
 
 /**
- * actor, placed under the cards, slides distance px to the left, under
- * them, and fades out as it gets there: the fade starts slowly, so it is
- * seen going under the cards and not fading where it was. onStopped as for
- * goIn().
+ * actor, placed under the cards, slides distance px to the left into
+ * them and fades out as it goes, as goIn() over a longer way. onStopped as
+ * for goIn().
  */
 export function goUnder(actor, distance, {onStopped} = {}) {
     actor.remove_all_transitions();
     leaving.add(actor);
     actor.ease({
         opacity: 0,
-        duration: MOTION_MS,
-        mode: Clutter.AnimationMode.EASE_IN_CUBIC,
-    });
-    actor.ease({
         translation_x: actor.translation_x - distance,
         duration: MOTION_MS,
         mode: MODE,

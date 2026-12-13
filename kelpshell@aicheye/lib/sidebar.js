@@ -1332,15 +1332,16 @@ function showBeside(actor) {
 }
 
 /**
- * Hide a card placed with placeBeside(): it slides back under the cards
- * of the sidebar until its right edge is at theirs.
+ * Hide a card placed with placeBeside(): it slides into the cards of the
+ * sidebar, under them, fading as it goes, and is gone when its left edge
+ * is at theirs: no part of it passes them.
  */
 function hideBeside(actor, onHidden = null, sidebar = null) {
     if (!actor.visible || isLeaving(actor))
         return;
-    const edge = sidebar?.actor?.visible ? sidebar.rightEdge : null;
+    const edge = sidebar?.actor?.visible ? sidebar.leftEdge : null;
     const [x] = actor.get_transformed_position();
-    const distance = edge === null ? 0 : x + actor.width - edge;
+    const distance = edge === null ? 0 : x - edge;
     if (distance <= 0) {
         goIn(actor, {
             onStopped: finished => {
@@ -8586,6 +8587,11 @@ export class Sidebar {
     /** Stage x of the cards' right edge. */
     get rightEdge() {
         return this.actor.x + this._cardWidth() + this._margin();
+    }
+
+    /** x of the left edge of the cards. */
+    get leftEdge() {
+        return this.actor.x + this._margin();
     }
 
     _margin() {
