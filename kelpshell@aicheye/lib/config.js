@@ -156,8 +156,10 @@ export const DEFAULTS = {
         // The window in focus to a side of the screen, or to its middle.
         'align-left': ['<Super><Shift>a'],
         'align-right': ['<Super><Shift>d'],
-        'align-center': ['<Super><Shift>w'],
+        'align-center': [],
         'minimize-window': ['<Super><Shift>s'],
+        // The window minimized last on the workspace in view.
+        'unminimize-window': ['<Super><Shift>w'],
         'toggle-float': ['<Super>t'],
         'close-window': ['<Super>q'],
         'blank-screen': [],

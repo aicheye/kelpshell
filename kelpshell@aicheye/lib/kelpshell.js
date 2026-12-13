@@ -639,6 +639,7 @@ export default class Kelpshell extends Extension {
             'align-right': {run: () => t.alignColumn('right')},
             'align-center': {run: () => t.alignColumn('middle')},
             'minimize-window': {run: () => t.minimizeWindow()},
+            'unminimize-window': {run: () => t.unminimizeWindow()},
             'toggle-float': {run: () => t.toggleFloat()},
             'close-window': {run: () => t.closeWindow()},
             'reopen-closed': {run: () => t.reopenClosed()},

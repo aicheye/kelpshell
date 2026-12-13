@@ -4330,6 +4330,10 @@ export class Tiling {
         this.strips = new Map();
         this.floating = new Set();     // floated by hand in this session
         this.floaters = new Map();     // window on no strip -> its Floater, while a key moves it
+        // window -> the count of minimizes when it was minimized, so that
+        // unminimizeWindow() brings back the last one first.
+        this._minimizedAt = new WeakMap();
+        this._minimizes = 0;
         // window on no strip -> the place it had before maximize-column
         // made it fill the view, see _toggleFloatFill.
         this._floatRestore = new WeakMap();
@@ -6945,6 +6949,8 @@ export class Tiling {
     _onMinimized(win) {
         this.floaters.get(win)?.stop();
         if (win.minimized)
+            this._minimizedAt.set(win, ++this._minimizes);
+        if (win.minimized)
             this._untrack(win, true);
         else
             this._retile(win);
@@ -9317,6 +9323,22 @@ export class Tiling {
         const win = global.display.focus_window;
         if (win && win.get_window_type() === Meta.WindowType.NORMAL && win.can_minimize())
             win.minimize();
+    }
+
+    /**
+     * Bring back the window of the workspace in view that was minimized
+     * last, and focus it. A window minimized before Kelpshell started
+     * has no count and comes after the others, the one used last first.
+     */
+    unminimizeWindow() {
+        const workspace = global.workspace_manager.get_active_workspace();
+        const win = workspace.list_windows()
+            .filter(w => w.minimized && w.get_window_type() === Meta.WindowType.NORMAL &&
+                !w.skip_taskbar)
+            .sort((a, b) => ((this._minimizedAt.get(b) ?? 0) - (this._minimizedAt.get(a) ?? 0)) ||
+                b.get_user_time() - a.get_user_time())[0];
+        if (win)
+            Main.activateWindow(win);
     }
 
     toggleFloat() {
