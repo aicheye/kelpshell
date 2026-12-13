@@ -348,8 +348,13 @@ class KelpShadowBin extends St.Widget {
      * The bin may have moved on the stage: give the pieces the part of the
      * picture that is behind them now. A piece asks for that itself when
      * its own box changes, and not when an actor above the bin moves it.
+     * A bin that is not shown is skipped: its pieces are placed when they
+     * are mapped (Backdrop.attach). Of 26 bins 3 are shown, and while the
+     * sidebar moved the others took 2 to 3 ms of every frame.
      */
     followMaterial() {
+        if (!this.mapped)
+            return;
         for (const piece of this._pieces ?? [])
             this._backdrop.place(piece);
     }
