@@ -1033,11 +1033,21 @@ class KelpMarkedList extends St.Viewport {
 // the next reading, and then jump to its value.
 const FillBar = GObject.registerClass(
 class KelpFillBar extends St.Widget {
-    _init(fillClass, props) {
+    /** handleClass: a knob at the end of the fill, as on the media card's bar. */
+    _init(fillClass, props, handleClass = null) {
         super._init(props);
         this._fraction = 0;
         this._fill = new St.Widget({style_class: fillClass});
         this.add_child(this._fill);
+        this._handle = handleClass ? new St.Widget({style_class: handleClass}) : null;
+        if (this._handle) {
+            this._handle.set_pivot_point(0.5, 0.5);
+            this.add_child(this._handle);
+        }
+    }
+
+    get handle() {
+        return this._handle;
     }
 
     get fill() {
@@ -1064,6 +1074,17 @@ class KelpFillBar extends St.Widget {
             Math.round((content.x2 - content.x1) * this._fraction),
             content.y2 - content.y1);
         this._fill.allocate(fill);
+        if (this._handle) {
+            // Centred on the end of the fill, past the bar's height.
+            const [, w] = this._handle.get_preferred_width(-1);
+            const [, h] = this._handle.get_preferred_height(w);
+            const at = new Clutter.ActorBox();
+            at.set_origin(
+                Math.round(fill.x2 - w / 2),
+                Math.round((content.y1 + content.y2) / 2 - h / 2));
+            at.set_size(w, h);
+            this._handle.allocate(at);
+        }
     }
 });
 
@@ -3212,6 +3233,14 @@ class Minimap {
 const BAR_MS = 200;
 // With no position to show, the bar closes after this time without one.
 const BAR_CLOSE_MS = 900;
+// The handle of the media card's bar this much larger while it is dragged,
+// over SCRUB_HANDLE_MS.
+const SCRUB_HANDLE_GROW = 1.4;
+const SCRUB_HANDLE_MS = 120;
+// After a seek, positions the player gives more than SEEK_SLACK_US (us) from
+// the new one are passed over for SEEK_HOLD_MS, see MediaCard._beforeSeek().
+const SEEK_HOLD_MS = 2000;
+const SEEK_SLACK_US = 2000000;
 
 /** m:ss, or h:mm:ss from an hour on, for a time in microseconds. */
 function clockTime(us) {
@@ -3419,7 +3448,7 @@ class MediaCard {
         this._progress = new FillBar('kelp-media-progress-fill', {
             style_class: 'kelp-media-progress',
             x_expand: true,
-        });
+        }, 'kelp-media-progress-handle');
         // Expanded, the time played and the length of the track are under
         // the bar, as in the details beside the collapsed card.
         this._elapsed = label('', 'kelp-media-time');
@@ -4191,6 +4220,8 @@ class MediaCard {
                 }
                 if (!this._source)
                     return;
+                if (Number.isFinite(position) && this._beforeSeek(p, position))
+                    return;
                 if (Number.isFinite(position))
                     this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
                 else
@@ -4213,6 +4244,7 @@ class MediaCard {
         if (event.get_button() !== Clutter.BUTTON_PRIMARY || length <= 0 || !this._barOpen)
             return Clutter.EVENT_PROPAGATE;
         this._scrubbing = {player: p, length, grab: global.stage.grab(this._scrubArea), fraction: 0};
+        this._growHandle(true);
         this._scrubShow(this._scrubFraction(event));
         return Clutter.EVENT_STOP;
     }
@@ -4243,8 +4275,23 @@ class MediaCard {
     }
 
     _scrubDone() {
-        this._scrubbing?.grab.dismiss();
+        if (!this._scrubbing)
+            return;
+        this._scrubbing.grab.dismiss();
         this._scrubbing = null;
+        this._growHandle(false);
+    }
+
+    /** The handle a little larger while the bar is dragged. */
+    _growHandle(grow) {
+        const handle = this._progress.handle;
+        handle.remove_all_transitions();
+        handle.ease({
+            scale_x: grow ? SCRUB_HANDLE_GROW : 1,
+            scale_y: grow ? SCRUB_HANDLE_GROW : 1,
+            duration: SCRUB_HANDLE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
     }
 
     /**
@@ -4275,7 +4322,31 @@ class MediaCard {
             call('Seek', new GLib.Variant('(x)', [Math.round(position - (Number.isFinite(from) ? from : 0))]));
         }
         this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
+        this._seekHold = {player: p, position, at: GLib.get_monotonic_time()};
         this._showPosition(position, length);
+    }
+
+    /**
+     * Whether a position p gives is one from before a seek: the player
+     * takes a moment to move, and gave the old position for the next
+     * reading or two, so the bar went back and forth. One more than
+     * SEEK_SLACK_US from where the seek put the track is passed over for
+     * SEEK_HOLD_MS after it, or until one near it comes.
+     */
+    _beforeSeek(p, position) {
+        const hold = this._seekHold;
+        if (!hold || hold.player !== p)
+            return false;
+        const since = GLib.get_monotonic_time() - hold.at;
+        if (since > SEEK_HOLD_MS * 1000) {
+            this._seekHold = null;
+            return false;
+        }
+        const expected = hold.position + (p.status === 'Playing' ? since : 0);
+        if (Math.abs(position - expected) > SEEK_SLACK_US)
+            return true;
+        this._seekHold = null;
+        return false;
     }
 
     /**

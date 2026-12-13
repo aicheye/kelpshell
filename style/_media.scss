@@ -66,6 +66,12 @@
   border-radius: $radius-tiny;
   background-color: $track-fill;
 }
+.kelp-media-progress-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: $radius-pill;
+  background-color: $track-fill;
+}
 .collapsed .kelp-media-scrub {
   padding: $space-1 $space-1 0 $space-1;
 }

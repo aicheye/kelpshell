@@ -659,6 +659,13 @@
   background-color: rgba(255, 255, 255, 0.85);
 }
 
+.kelp-media-progress-handle {
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background-color: rgba(255, 255, 255, 0.85);
+}
+
 .collapsed .kelp-media-scrub {
   padding: 2px 2px 0 2px;
 }
