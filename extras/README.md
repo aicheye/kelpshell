@@ -1,6 +1,6 @@
 # Extras
 
-Optional styles for two apps, so they match the desktop. Kelpshell does not need them.
+Optional styles for two apps, so they match the desktop, and a fix for GIO's gvfs module. Kelpshell does not need them.
 
 ## Firefox theme
 
@@ -29,3 +29,13 @@ echo "gtk-custom-css = resize.css" >> ~/.config/ghostty/config.ghostty
 ```
 
 Reload the configuration in Ghostty (`Ctrl+Shift+,`). The colour equals the backgrounds of the Ghostty themes "Adwaita" and "Adwaita Dark".
+
+## gvfs mount cache fix
+
+`gvfs/build.sh` builds GIO's gvfs module with `invalidate-on-unmounted.patch`. A process that read a web address through GIO kept its mount after gvfsd-http unmounted it for being idle for 10 minutes, so every later read of that address failed with "Object does not exist at path /org/gtk/vfs/mount/N".
+
+```bash
+extras/gvfs/build.sh --install
+```
+
+Programs started after the install use it. A gvfs update puts the stock module back, so run the script again after one.
