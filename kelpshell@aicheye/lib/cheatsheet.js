@@ -42,6 +42,7 @@ const COLUMNS = [
                 },
                 {label: 'To the left, right side', actions: ['align-left', 'align-right']},
                 {label: 'To the middle', actions: ['align-center']},
+                {label: 'Centre', actions: ['center-column']},
             ],
         },
     ],
@@ -53,13 +54,12 @@ const COLUMNS = [
                 {label: 'Shorter, taller', actions: ['height-decrease', 'height-increase']},
                 {label: 'Full width', actions: ['maximize-column']},
                 {label: 'Fullscreen', actions: ['fullscreen']},
-                {label: 'Centre', actions: ['center-column']},
             ],
         },
         {
             title: 'Window', rows: [
                 {label: 'Float or tile', actions: ['toggle-float']},
-                {label: 'Minimize', actions: ['minimize-window']},
+                {label: 'Minimize, restore', actions: ['minimize-window', 'unminimize-window']},
                 {label: 'Close', actions: ['close-window']},
                 {label: 'Reopen closed', actions: ['reopen-closed']},
             ],

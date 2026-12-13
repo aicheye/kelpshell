@@ -196,8 +196,9 @@
     "center-column": ["<Super>c"],
     "align-left": ["<Super><Shift>a"],      // the window to the left side of the screen: the view scrolls
     "align-right": ["<Super><Shift>d"],
-    "align-center": ["<Super><Shift>w"],    // to the middle, as center-column
+    "align-center": [],                      // to the middle, as center-column
     "minimize-window": ["<Super><Shift>s"],
+    "unminimize-window": ["<Super><Shift>w"], // the window minimized last on this workspace
     "toggle-float": ["<Super>t"],
     "close-window": ["<Super>q"],
     "blank-screen": [],                // black and the displays off, no lock. Any input wakes
