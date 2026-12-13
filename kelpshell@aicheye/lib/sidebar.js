@@ -4385,10 +4385,12 @@ class NotificationsCard {
             child: headBox,
             x_expand: true,
             can_focus: true,
-            button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.MIDDLE,
+            button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.MIDDLE | St.ButtonMask.SECONDARY,
         });
+        // A middle or right click clears every notification, as one on a
+        // row clears that row.
         this._head.connect('clicked', (_b, button) => {
-            if (button === 2)
+            if (button !== 1)
                 this._clear();
             else
                 sidebar.toggleToday(this.actor);
