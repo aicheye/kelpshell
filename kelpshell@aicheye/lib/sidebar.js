@@ -973,7 +973,6 @@ class KelpMarkedList extends St.Viewport {
 
     vfunc_allocate(box) {
         super.vfunc_allocate(box);
-        let rowShift = 0;
         for (const mark of [this.rowMark, this.cellMark]) {
             const to = mark.target ? this._place(mark.target) : null;
             // With no target it fades out where it is.
@@ -991,18 +990,17 @@ class KelpMarkedList extends St.Viewport {
                 const t = mark.progress;
                 at = mark.from && t < 1 ? mark.from.map((v, i) => v + (to[i] - v) * t) : to;
             }
-            // Past an end, by a rubber band: the row fill moves with the
-            // workspaces and the window fill with its row, and with the
-            // windows of the strip. MARK_STRETCH times as far as they do,
-            // in rows and in icons, at most MARK_STRETCH_MAX of them. At
-            // their own share a key's bounce moved the row fill 2 px.
-            const stretch = n => Math.max(-MARK_STRETCH_MAX, Math.min(MARK_STRETCH_MAX, n * MARK_STRETCH));
-            if (mark === this.rowMark) {
-                rowShift = stretch(this.stretch[0]) * (at[3] || 0);
-                at = [at[0], at[1] + rowShift, at[2], at[3]];
-            } else {
-                at = [at[0] + stretch(this.stretch[1]) * (at[2] || 0), at[1] + rowShift, at[2], at[3]];
-            }
+            // Past an end, by a rubber band: the row fill goes on past its
+            // row the way the swipe goes, against the workspaces, and the
+            // window fill past its icon against the windows of the strip.
+            // MARK_STRETCH times as far as they move, in rows and in
+            // icons, at most MARK_STRETCH_MAX of them. At their own share a
+            // key's bounce moved the row fill 2 px.
+            const stretch = n => Math.max(-MARK_STRETCH_MAX, Math.min(MARK_STRETCH_MAX, -n * MARK_STRETCH));
+            if (mark === this.rowMark)
+                at = [at[0], at[1] + stretch(this.stretch[0]) * (at[3] || 0), at[2], at[3]];
+            else
+                at = [at[0] + stretch(this.stretch[1]) * (at[2] || 0), at[1], at[2], at[3]];
             mark.box = at;
             mark.allocate(new Clutter.ActorBox({
                 x1: at[0], y1: at[1], x2: at[0] + at[2], y2: at[1] + at[3],
