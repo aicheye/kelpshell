@@ -429,6 +429,20 @@ const HOST_STATE_MASK = 0x0f;
 // and closed at and away from the laptop, came in at -68 to -38 dB; -75
 // leaves 7 dB for the signal to swing.
 const ADVERT_RSSI = -75;
+// The advertisement monitor kelpshell registers with BlueZ.
+const MONITOR_ROOT = '/dev/kelpshell/AirPodsMonitor';
+const MONITOR_XML = `<node>
+  <interface name="org.bluez.AdvertisementMonitor1">
+    <method name="Release"/>
+    <method name="Activate"/>
+    <method name="DeviceFound"><arg type="o" direction="in"/></method>
+    <method name="DeviceLost"><arg type="o" direction="in"/></method>
+    <property name="Type" type="s" access="read"/>
+    <property name="Patterns" type="a(yyay)" access="read"/>
+  </interface>
+</node>`;
+// The advertising data type of manufacturer data.
+const AD_MANUFACTURER = 0xff;
 // Without their IRK, AirPods of the same model this close are taken for
 // the user's.
 const ADVERT_RSSI_UNKEYED = -60;
@@ -1767,6 +1781,11 @@ export class AirPods {
         this.adapterAddress = '';
         this._adapterPath = null;
         this._scanning = false;
+        // How the scan runs: 'monitor', 'discovery' or null.
+        this._scanBy = null;
+        // Whether BlueZ offers advertisement monitors; null until asked.
+        this._monitors = null;
+        this._monitorServer = null;
         this._restarting = 0;
     }
 
@@ -1832,6 +1851,8 @@ export class AirPods {
                     'object-removed', (_m, object) => {
                         if (object.get_interface('org.bluez.MediaTransport1'))
                             this._podsAt(object.get_object_path())?.transportLost();
+                        if (object.get_object_path() === this._adapterPath)
+                            this._adapterLost();
                         this._remove(object.get_object_path());
                     },
                     'interface-proxy-properties-changed', (_m, _o, proxy, changed) =>
@@ -1999,6 +2020,8 @@ export class AirPods {
         if (adapter && !this._adapterPath) {
             this._adapterPath = object.get_object_path();
             this.adapterAddress = adapter.get_cached_property('Address')?.deepUnpack() ?? '';
+            if (this._objects)
+                this._syncScan();
         }
         const proxy = object.get_interface('org.bluez.Device1');
         if (!proxy)
@@ -2024,6 +2047,18 @@ export class AirPods {
         if (this._registered)
             pods.syncConnected();
         this._syncScan();
+    }
+
+    /**
+     * The adapter went away, as when bluetoothd restarts: its scan and
+     * monitor went with it, and the new bluetoothd may offer monitors.
+     */
+    _adapterLost() {
+        this._adapterPath = null;
+        this._scanning = false;
+        this._scanBy = null;
+        this._monitors = null;
+        this._dropMonitor();
     }
 
     _remove(path) {
@@ -2194,6 +2229,63 @@ export class AirPods {
 
     _startScan() {
         this._scanning = true;
+        if (this._monitors === false)
+            this._startDiscovery();
+        else
+            this._startMonitor();
+    }
+
+    /**
+     * An advertisement monitor: BlueZ reports only devices whose
+     * advertisement starts with Apple's company id and the AirPods type,
+     * and not the other phones, laptops and tags in range. BlueZ sends
+     * each report to every client on the system bus; with a discovery a
+     * crowded place gave 140 a second and WirePlumber used 13% of a core
+     * reading them. BlueZ offers monitors with Experimental set in
+     * /etc/bluetooth/main.conf; without it the scan is a discovery.
+     */
+    _startMonitor() {
+        if (!this._monitorServer) {
+            const server = new Gio.DBusObjectManagerServer({object_path: MONITOR_ROOT});
+            const object = Gio.DBusObjectSkeleton.new(`${MONITOR_ROOT}/0`);
+            object.add_interface(Gio.DBusExportedObject.wrapJSObject(MONITOR_XML, {
+                Type: 'or_patterns',
+                Patterns: [[0, AD_MANUFACTURER, [0x4c, 0x00, ADVERT_TYPE]]],
+                Release() {},
+                Activate() {},
+                DeviceFound() {},
+                DeviceLost() {},
+            }));
+            server.export(object);
+            server.set_connection(Gio.DBus.system);
+            this._monitorServer = server;
+        }
+        this._scanBy = 'monitor';
+        Gio.DBus.system.call('org.bluez', this._adapterPath,
+            'org.bluez.AdvertisementMonitorManager1', 'RegisterMonitor',
+            new GLib.Variant('(o)', [MONITOR_ROOT]), null, Gio.DBusCallFlags.NONE, -1, null,
+            (bus, result) => {
+                try {
+                    bus.call_finish(result);
+                    this._monitors = true;
+                } catch (e) {
+                    this._dropMonitor();
+                    if (this._monitors === null)
+                        log(`advertisement monitors not offered, scan by discovery: ${e.message}`);
+                    this._monitors = false;
+                    if (this._scanning && this._scanBy === 'monitor')
+                        this._startDiscovery();
+                }
+            });
+    }
+
+    _dropMonitor() {
+        this._monitorServer?.set_connection(null);
+        this._monitorServer = null;
+    }
+
+    _startDiscovery() {
+        this._scanBy = 'discovery';
         // Every advertisement, also one that did not change: a lid that
         // opens again is a new opening.
         this._adapterCall('SetDiscoveryFilter', new GLib.Variant('(a{sv})', [{
@@ -2208,8 +2300,20 @@ export class AirPods {
         if (!this._scanning)
             return;
         this._scanning = false;
-        if (this._adapterPath)
+        const by = this._scanBy;
+        this._scanBy = null;
+        if (!this._adapterPath)
+            return;
+        if (by === 'discovery') {
             this._adapterCall('StopDiscovery', null);
+        } else if (by === 'monitor') {
+            Gio.DBus.system.call('org.bluez', this._adapterPath,
+                'org.bluez.AdvertisementMonitorManager1', 'UnregisterMonitor',
+                new GLib.Variant('(o)', [MONITOR_ROOT]), null, Gio.DBusCallFlags.NONE, -1,
+                null, null);
+            // Gone at once: a reload exports a new one at the same path.
+            this._dropMonitor();
+        }
     }
 
     _maybeAdvert(proxy) {
@@ -2223,6 +2327,9 @@ export class AirPods {
             return;
         const address = proxy.get_cached_property('Address')?.deepUnpack() ?? '';
         const rssi = proxy.get_cached_property('RSSI')?.deepUnpack() ?? -127;
+        // A monitor has no floor of its own.
+        if (rssi < ADVERT_RSSI)
+            return;
         for (const pods of this._pods.values()) {
             const keys = this.keysOf(pods);
             // Connected AirPods are followed only to see their lid close,
