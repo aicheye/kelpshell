@@ -609,7 +609,10 @@ class Handoff {
         this._cb = callbacks;
         this._ids = {};
         this.taken = false;     // another device had them since this one
-        this._lostSound = false; // taken only because the sound stopped
+        // The sound to them stopped and nothing has played to them since:
+        // their output stays broken until it is started again, also after
+        // their channel closed and opened.
+        this._lostSound = false;
         this.here = false;      // they play from this computer
         this._source = null;
         this._call = false;
@@ -723,7 +726,8 @@ class Handoff {
                 this._cancel(name);
             this._cb.hold(false);
             this.taken = false;
-            this._lostSound = false;
+            if (source === 'computer')
+                this._lostSound = false;
             this._call = false;
             this._paused = false;
         }
@@ -773,11 +777,10 @@ class Handoff {
             this._reclaims = 0;
         this._startedAt = now;
         // Only AirPods that report their source say whether another device
-        // still has them. AirPods taken for gone only because the sound
-        // stopped say nothing either way, so playback started here brings
-        // the sound back to them.
-        if (this.taken && (this._source !== null || this._lostSound)) {
-            this._lostSound = false;
+        // still has them. After the sound to them stopped, playback started
+        // here starts their output again whatever they report: PipeWire
+        // leaves it in an error state until then.
+        if ((this.taken && this._source !== null) || this._lostSound) {
             this._paused = false;
             this._cb.hold(false);
             this._restartIn(HANDOFF_PLAY_DELAY_MS);
