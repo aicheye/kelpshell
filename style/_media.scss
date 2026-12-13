@@ -48,8 +48,11 @@
 .kelp-media-progress {
   margin: $space-1 $space-2 0 $space-2;
 }
+/* Collapsed, the bar only shows the position (the details beside the cover
+   are where it is moved), so it has no handle. */
 .collapsed .kelp-media-progress {
   margin: $space-1 $space-1 0 $space-1;
+  -slider-handle-radius: 0;
 }
 /* Under the bar, its ends level with the bar's. The padding below keeps the
    text inside the clip of the bar's reveal. */

@@ -637,8 +637,11 @@
   margin: 2px 4px 0 4px;
 }
 
+/* Collapsed, the bar only shows the position (the details beside the cover
+   are where it is moved), so it has no handle. */
 .collapsed .kelp-media-progress {
   margin: 2px 2px 0 2px;
+  -slider-handle-radius: 0;
 }
 
 /* Under the bar, its ends level with the bar's. The padding below keeps the
