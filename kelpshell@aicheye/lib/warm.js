@@ -27,7 +27,9 @@
 // open() running for the first time.
 //
 // One popup is shown at a time, when nothing has been pressed or moved for
-// IDLE_MS, so the 10 to 40 ms each takes do not delay input. A popup that
+// IDLE_MS, so the 10 to 60 ms each takes do not delay input, and none
+// while a monitor shows a fullscreen window, a video whose frames they
+// would drop. A popup that
 // was opened before its turn is left out, and one that is opened during its
 // turn is given back at once (endRehearsal).
 //
@@ -92,6 +94,16 @@ export class Rehearsal {
             this._start();
         St.ThemeContext.get_for_stage(global.stage).connectObject(
             'changed', () => this._start(), this);
+        // Waiting for the end of a fullscreen window, see _next().
+        global.display.connectObject('in-fullscreen-changed', () => {
+            if (!this._anyFullscreen())
+                this._next();
+        }, this);
+    }
+
+    /** Whether a monitor shows a fullscreen window. */
+    _anyFullscreen() {
+        return Main.layoutManager.monitors.some(m => global.display.get_monitor_in_fullscreen(m.index));
     }
 
     /** The styles of the popups were dropped: all of them again. */
@@ -117,6 +129,7 @@ export class Rehearsal {
         this._enabled = false;
         Main.layoutManager.disconnectObject(this);
         St.ThemeContext.get_for_stage(global.stage).disconnectObject(this);
+        global.display.disconnectObject(this);
         current?.end();
         for (const id of this._sources)
             GLib.source_remove(id);
@@ -141,6 +154,11 @@ export class Rehearsal {
 
     _next() {
         if (this._queue.length === 0 || current)
+            return;
+        // Not over a fullscreen window: nothing pressed for a while there
+        // is a video, and a rehearsal of up to 60 ms dropped its frames.
+        // The end of the fullscreen window calls this again.
+        if (this._anyFullscreen())
             return;
         if (this._monitor.get_idletime() < IDLE_MS) {
             // Called once, when nothing was pressed or moved for IDLE_MS.
