@@ -4581,9 +4581,10 @@ class MediaCard {
                 GLib.mkdir_with_parents(dir, 0o755);
                 file.replace_contents(bytes, null, false,
                     Gio.FileCreateFlags.REPLACE_DESTINATION, null);
-            } catch {
+            } catch (e) {
                 if (cancellable.is_cancelled())
                     return;
+                console.warn(`kelpshell: media cover ${url}: ${e.message}`);
                 saved = null;
             }
             const callbacks = this._coverFetches.get(url) ?? [];
