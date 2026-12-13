@@ -65,8 +65,14 @@ const END_SESSION_IFACE = 'org.gnome.SessionManager.EndSessionDialog';
 
 // px between the edges of a tiled window and the edges of a banner over it.
 const BANNER_INSET = 12;
+// A window whose left edge is this near the banner's place counts as at the
+// sidebar's edge, see _bannerPlace().
+const BANNER_EDGE_REACH = 24;
+// ms after the last change of the layout before the banner moves: the
+// windows take about that long to get to their new places.
+const BANNER_LAYOUT_MS = 300;
 // ms a banner by the card takes to follow the card to where it has settled.
-const BANNER_SETTLE_MS = 120;
+const BANNER_SETTLE_MS = 200;
 
 // Touchpad units of a three-finger swipe that slide the workspaces by one.
 // The shell's own length is 300 (TOUCHPAD_BASE_HEIGHT in swipeTracker.js).
@@ -927,16 +933,21 @@ export class Tweaks {
         const [, height] = banner.get_preferred_height(width);
         const gap = this._config.values.layout.gap * s;
         const bottom = monitor.y + monitor.height - gap;
-        // Level with the top of the card: only its x moves away from the
-        // edges of the windows, 12 px as the other cards beside the
-        // sidebar (besidePlace in lib/apart.js). The default 24 px put it
-        // over 30 px from the sidebar, past the edge of the first window.
+        // Level with the top of the card: only its x moves, and only away
+        // from the left edge of a window that starts at the sidebar's edge,
+        // the one edge the banner's own left edge could run along: 12 px,
+        // as the other cards beside the sidebar (besidePlace in
+        // lib/apart.js). Edges further right moved it for nothing.
         const y = Math.max(monitor.y + gap, Math.min(anchor.y, bottom - height));
-        const rect = apartRect({x: anchor.x, y, width, height},
-            windowRects(this.tiling, monitor.index), {
-                xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
-                yLo: y, yHi: y + height, apart: 12,
-            });
+        const reach = BANNER_EDGE_REACH * s;
+        const edges = windowRects(this.tiling, monitor.index)
+            .filter(r => Math.abs(r.x - anchor.x) < reach &&
+                r.y < y + height && y < r.y + r.height)
+            .map(r => ({x: r.x, y: r.y, width: 0, height: r.height}));
+        const rect = apartRect({x: anchor.x, y, width, height}, edges, {
+            xLo: anchor.x, xHi: monitor.x + monitor.width - gap,
+            yLo: y, yHi: y + height, apart: 12,
+        });
         // The bin's corner is that of the tray, which has the work area.
         const [trayX, trayY] = tray.get_transformed_position();
         return {x: Math.round(rect.x - trayX - margin), y: Math.round(rect.y - trayY - margin)};
@@ -961,9 +972,29 @@ export class Tweaks {
         // moves to the place of its new size.
         const fresh = !this._bannerNear;
         this._bannerNear = true;
-        // It follows the card while it is shown.
+        // It follows the card while it is shown, and the windows: once
+        // they have moved to a new layout, it eases in or out from the edge
+        // of a window that is now at the sidebar's edge or has left it.
         this._stopBannerFollow?.();
-        this._stopBannerFollow = this.sidebar?.onBannerAnchorMoved(() => this._settleBanner(tray)) ?? null;
+        const stopAnchor = this.sidebar?.onBannerAnchorMoved(() => this._settleBanner(tray)) ?? null;
+        let laterId = 0;
+        const onLayout = () => {
+            if (laterId)
+                GLib.source_remove(laterId);
+            laterId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, BANNER_LAYOUT_MS, () => {
+                laterId = 0;
+                this._settleBanner(tray);
+                return GLib.SOURCE_REMOVE;
+            });
+        };
+        this.tiling?.onChanged(onLayout);
+        this._stopBannerFollow = () => {
+            stopAnchor?.();
+            this.tiling?.offChanged(onLayout);
+            if (laterId)
+                GLib.source_remove(laterId);
+            laterId = 0;
+        };
         comeOut(bin, place.x, {
             fresh,
             onComplete: () => {
