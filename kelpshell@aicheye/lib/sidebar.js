@@ -910,6 +910,9 @@ class KelpMarkedList extends St.Viewport {
         super._init({layout_manager: new Clutter.BinLayout(), x_expand: true});
         this.rowMark = new Mark('kelp-ws-mark');
         this.cellMark = new Mark('kelp-win-mark');
+        // [rows, icons] the workspaces and the windows are past an end by,
+        // see vfunc_allocate and Sidebar._syncBetween.
+        this.stretch = [0, 0];
         this.add_child(this.rowMark);
         this.add_child(this.cellMark);
         this.add_child(list);
@@ -987,6 +990,17 @@ class KelpMarkedList extends St.Viewport {
                 const t = mark.progress;
                 at = mark.from && t < 1 ? mark.from.map((v, i) => v + (to[i] - v) * t) : to;
             }
+            // Past an end, by a rubber band: the row fill goes on past its
+            // row the way the swipe goes, against the workspaces, and the
+            // window fill past its icon against the windows of the strip.
+            // MARK_STRETCH times as far as they move, in rows and in
+            // icons, at most MARK_STRETCH_MAX of them. At their own share a
+            // key's bounce moved the row fill 2 px.
+            const stretch = n => Math.max(-MARK_STRETCH_MAX, Math.min(MARK_STRETCH_MAX, -n * MARK_STRETCH));
+            if (mark === this.rowMark)
+                at = [at[0], at[1] + stretch(this.stretch[0]) * (at[3] || 0), at[2], at[3]];
+            else
+                at = [at[0] + stretch(this.stretch[1]) * (at[2] || 0), at[1], at[2], at[3]];
             mark.box = at;
             mark.allocate(new Clutter.ActorBox({
                 x1: at[0], y1: at[1], x2: at[0] + at[2], y2: at[1] + at[3],
@@ -2008,6 +2022,11 @@ class Minimap {
             else if (mark.release())
                 ended = true;
         };
+        const stretch = [workspaces?.[3] ?? 0, windows?.[3] ?? 0];
+        if (stretch.some((v, i) => v !== this._marked.stretch[i])) {
+            this._marked.stretch = stretch;
+            this._marked.queue_relayout();
+        }
         place(this._marked.rowMark,
             workspaces && rows[workspaces[0]], workspaces && rows[workspaces[1]], workspaces?.[2]);
         // The window a workspace shows as focused: the one that has the
@@ -7116,6 +7135,11 @@ const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
 // ms: the volume bar beside the collapsed sidebar stays this long after the last change.
+// The fills move this many times as far past an end as the workspaces or
+// the windows do, in rows and icons, at most MARK_STRETCH_MAX of them
+// (MarkedList.vfunc_allocate).
+const MARK_STRETCH = 3;
+const MARK_STRETCH_MAX = 1;
 const VOLUME_FLYOUT_MS = 1500;
 // A volume key pressed while muted or at full volume makes the speaker
 // icon this much larger and back, over MUTED_BUMP_MS (VolumeRow._keyAtEnd).

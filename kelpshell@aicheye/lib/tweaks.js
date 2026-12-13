@@ -22,6 +22,7 @@ import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
 import {PEEL_MS, SIDEBAR_AT, setOpening, sidebarIn, whenQuiet, windowsOut} from './peel.js';
 import {holdTransitions} from './settle.js';
+import {rubberBand} from './spring.js';
 
 // The wallpaper, blurred and a little darker, is what a session starts from
 // and ends on, as on macOS, where the login window is the user's wallpaper
@@ -73,6 +74,10 @@ const WORKSPACE_SWIPE_UNITS = 440;
 // A progress of the workspaces' slide this near a workspace is at it
 // (EPSILON in swipeTracker.js).
 const WORKSPACE_AT = 0.005;
+// A swipe past the first or the last workspace slides on by a rubber band,
+// as a swipe past an end of the strip does (Strip.swipeUpdate): at most
+// this share of a workspace (the size of rubberBand).
+const WORKSPACE_STRETCH = 0.5;
 
 const BANNER_ALIGN = {
     left: Clutter.ActorAlign.START,
@@ -765,6 +770,7 @@ export class Tweaks {
         global.stage.disconnectObject(gesture);
         delete gesture.emit;
         delete tracker.confirmSwipe;
+        delete tracker._updateGesture;
         if (how === 'detached')
             return;
         const handle = gesture._handleEvent.bind(gesture);
@@ -783,12 +789,37 @@ export class Tweaks {
         };
         const confirm = tracker.confirmSwipe;
         tracker.confirmSwipe = (distance, points, progress, cancelProgress) => {
+            tracker._kelpEnds = [points[0], points.at(-1)];
+            tracker._kelpRaw = null;
             const below = points.filter(point => point <= progress).at(-1);
             const above = points.find(point => point >= progress);
             if (below !== undefined && above !== undefined &&
                 progress - below > WORKSPACE_AT && above - progress > WORKSPACE_AT)
                 points = [below, above];
             return confirm.call(tracker, distance, points, progress, cancelProgress);
+        };
+        // The shell stops the slide at the first and the last workspace.
+        // Past them it goes on by rubberBand, and comes back when the
+        // fingers lift: the end of the swipe goes to the nearest workspace.
+        // Between the workspaces the shell's limits stay.
+        const update = tracker._updateGesture;
+        tracker._updateGesture = function (delta, distance) {
+            const ends = this._kelpEnds;
+            if (this._state !== 1 || !ends) {
+                update.call(this, delta, distance);
+                return;
+            }
+            const [lo, hi] = this._getBounds(this._initialProgress);
+            let raw = (this._kelpRaw ?? this._progress) + delta / distance;
+            raw = Math.max(lo === ends[0] ? -Infinity : lo, Math.min(hi === ends[1] ? Infinity : hi, raw));
+            this._kelpRaw = raw;
+            let p = raw;
+            if (raw < ends[0])
+                p = ends[0] - rubberBand(ends[0] - raw, WORKSPACE_STRETCH);
+            else if (raw > ends[1])
+                p = ends[1] + rubberBand(raw - ends[1], WORKSPACE_STRETCH);
+            this._progress = p;
+            this.emit('update', p);
         };
         tracker.orientation = Clutter.Orientation.VERTICAL;
     }
