@@ -12,6 +12,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {easeSettled} from './settle.js';
+import {sectionHead} from './ui.js';
 import {endRehearsal} from './warm.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -75,20 +76,27 @@ const COLUMNS = [
             ],
         },
         {
-            title: 'Shell', rows: [
+            title: 'Open', rows: [
                 {label: 'Launcher', actions: ['launcher']},
                 {label: 'Clipboard', actions: ['clipboard']},
                 {label: 'Emoji and symbols', actions: ['emoji']},
                 {label: 'Terminal', actions: ['terminal']},
                 {label: 'Files', actions: ['files']},
-                {label: 'Sidebar', actions: ['toggle-sidebar']},
-                {label: 'Control Center', actions: ['control-center']},
-                {label: 'Today', actions: ['today']},
-                {label: 'Shortcuts', actions: ['shortcuts']},
             ],
         },
     ],
 ];
+
+// Under the columns, over their whole width: one group with its rows side
+// by side, so the three columns above have ten rows each.
+const STRIP = {
+    title: 'Panels', rows: [
+        {label: 'Sidebar', actions: ['toggle-sidebar']},
+        {label: 'Control Center', actions: ['control-center']},
+        {label: 'Today', actions: ['today']},
+        {label: 'Shortcuts', actions: ['shortcuts']},
+    ],
+};
 
 const MOD_LABELS = {
     super: 'Super', mod4: 'Super',
@@ -300,19 +308,54 @@ export class Cheatsheet {
         for (const groups of COLUMNS) {
             const column = new St.BoxLayout({orientation: VERTICAL, style_class: 'kelp-sheet-column'});
             for (const group of groups) {
-                const rows = group.rows.map(row => this._row(row)).filter(Boolean);
-                if (rows.length === 0)
-                    continue;
-                const box = new St.BoxLayout({orientation: VERTICAL, style_class: 'kelp-sheet-group'});
-                box.add_child(new St.Label({text: group.title, style_class: 'kelp-sheet-title'}));
-                for (const row of rows)
-                    box.add_child(row);
-                column.add_child(box);
+                const section = this._section(group, VERTICAL);
+                if (section)
+                    column.add_child(section);
             }
             if (column.get_n_children() > 0)
                 columns.add_child(column);
         }
         this._surface.add_child(columns);
+        const strip = this._section(STRIP, Clutter.Orientation.HORIZONTAL);
+        if (strip)
+            this._surface.add_child(strip);
+    }
+
+    /**
+     * A group's title over its rows, which lie on a fill of their own with
+     * a hairline between two: one under the other, or side by side.
+     */
+    _section(group, orientation) {
+        const rows = group.rows.map(row => this._row(row)).filter(Boolean);
+        if (rows.length === 0)
+            return null;
+        const across = orientation === Clutter.Orientation.HORIZONTAL;
+        const section = new St.BoxLayout({orientation: VERTICAL, style_class: 'kelp-sheet-section'});
+        section.add_child(sectionHead(group.title));
+        const box = new St.BoxLayout({
+            orientation,
+            style_class: across ? 'kelp-sheet-group kelp-sheet-group-across' : 'kelp-sheet-group',
+        });
+        // Side by side, the rows are as wide as each other, each with the
+        // line before it: the layout gives every child the same width.
+        if (across)
+            box.layout_manager.homogeneous = true;
+        rows.forEach((row, i) => {
+            row.x_expand = true;
+            if (!across) {
+                if (i > 0)
+                    box.add_child(new St.Widget({style_class: 'kelp-sheet-separator', x_expand: true}));
+                box.add_child(row);
+                return;
+            }
+            const cell = new St.BoxLayout({x_expand: true});
+            if (i > 0)
+                cell.add_child(new St.Widget({style_class: 'kelp-sheet-separator-across'}));
+            cell.add_child(row);
+            box.add_child(cell);
+        });
+        section.add_child(box);
+        return section;
     }
 
     /** The first key bound to an action, parsed, or null. */

@@ -6,50 +6,60 @@
   background-color: rgba(0, 0, 0, 0.36);
 }
 .kelp-sheet {
-  padding: $space-7 $space-7 $space-7 $space-7;
+  padding: $panel-padding;
+  spacing: $space-5;
   border-radius: $radius-panel;
 }
 .kelp-sheet-columns {
-  spacing: 40px; /* own: between the columns of the sheet */
+  spacing: $space-5;
 }
 .kelp-sheet-column {
-  spacing: $space-7;
+  spacing: $space-5;
 }
+/* A group of rows on a fill of its own, as the groups of a panel. */
 .kelp-sheet-group {
-  spacing: $space-3;
-  min-width: 300px;
+  border-radius: $radius-panel-row;
+  background-color: $fill-subtle;
+  min-width: 320px;
 }
-.kelp-sheet-title {
-  font-size: $text-small;
-  font-weight: $weight-bold;
-  color: -st-accent-color;
-  padding-bottom: $space-2;
+.kelp-sheet-group-across {
+  min-width: 0;
+}
+.kelp-sheet-separator {
+  height: 1px;
+  margin: 0 $row-padding-x;
+  background-color: $line;
+}
+.kelp-sheet-separator-across {
+  width: 1px;
+  margin: $space-3 0;
+  background-color: $line;
 }
 .kelp-sheet-row {
-  spacing: $space-7;
+  spacing: $space-6;
+  padding: $space-3 $space-3 $space-3 $row-padding-x;
 }
 .kelp-sheet-label {
   font-size: $text-body;
-  color: $icon;
+  color: $text;
 }
 .kelp-sheet-caps {
   spacing: $space-2;
 }
-/* A key cap: lit from above, with a darker lower edge. */
+/* A key cap: a flat fill, all of one height. A modifier is lighter than
+   the key it goes with, so the Super on most rows reads as the same and
+   the key as what differs. A cap of one character is square. */
 .kelp-keycap {
   font-size: $text-small;
   font-weight: 600;
   color: $text-secondary;
-  min-width: 14px;
+  min-width: 12px;
   text-align: center;
-  padding: $space-2 $space-4;
-  border-radius: 7px; /* own: a key cap */
+  padding: $space-2 $space-3;
+  border-radius: $radius-least;
   background-color: $fill-subtle;
-  border: 1px solid $line;
-  border-bottom: pick(2px solid rgba(0, 0, 0, 0.34), 2px solid rgba(0, 0, 0, 0.18));
 }
 .kelp-keycap-key {
-  font-size: $text-body;
   font-weight: $weight-bold;
   color: $text-strong;
   background-color: $fill-pressed;

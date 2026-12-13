@@ -5,9 +5,17 @@
 /* One row of equal parts, $space-1 inside the row. */
 .kelp-picker-tabs {
   padding: $space-1;
-  spacing: $space-1;
   border-radius: $radius-card-row;
   background-color: $fill-subtle;
+}
+.kelp-picker-tab-row {
+  spacing: $space-1;
+}
+/* The fill of the tab shown, one actor that moves from tab to tab
+   (lib/clipboard.js _syncTabFill). */
+.kelp-picker-tab-fill {
+  border-radius: inset($radius-card-row, $space-1);
+  background-color: $fill-selected;
 }
 .kelp-picker-tab {
   padding: $space-3 0;
@@ -20,7 +28,6 @@
 }
 .kelp-picker-tab:checked {
   color: $text-strong;
-  background-color: $fill-selected;
 }
 .kelp-picker-tab-icon {
   icon-size: $icon-body;

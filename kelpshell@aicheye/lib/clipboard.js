@@ -78,6 +78,7 @@
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GObject from 'gi://GObject';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
@@ -95,6 +96,8 @@ import {picture} from './picture.js';
 import {easeSettled} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {kept} from './kept.js';
+import {NaturalColumn} from './menu.js';
+import {SLIDE} from './motion.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
@@ -108,6 +111,7 @@ const ROW_TEXT = 240;               // characters of an entry shown in its row
 const ROW_IMAGE = [260, 64];        // px, the most room an image has in its row
 const WIDTH = 340;                  // px
 const GAP = 8;                      // px between the text cursor and the list
+const PAGE_MS = 200;                // a change of page, as in lib/menu.js
 const PASTE_DELAY_MS = 40;
 // How often the pointer is read while the list is open, for a press
 // outside it.
@@ -158,6 +162,26 @@ function textKey(text) {
 function imageKey(data) {
     return `i:${GLib.compute_checksum_for_data(GLib.ChecksumType.SHA1, data)}`;
 }
+
+/**
+ * The layout of the row of tabs: the row over the whole box, and the fill
+ * under it at the place of the tab in `target`. The fill is placed here,
+ * at each layout, and not from the place a tab had when it was chosen:
+ * the picker is laid out once before it is first shown (lib/warm.js), on
+ * another page, and a tab that does not move again reports no new place.
+ */
+const TabBarLayout = GObject.registerClass(
+class KelpTabBarLayout extends Clutter.BinLayout {
+    vfunc_allocate(container, box) {
+        super.vfunc_allocate(container, box);
+        if (!this.fill || !this.target)
+            return;
+        const b = this.target.get_allocation_box();
+        this.fill.allocate(new Clutter.ActorBox({
+            x1: box.x1 + b.x1, y1: box.y1 + b.y1, x2: box.x1 + b.x2, y2: box.y1 + b.y2,
+        }));
+    }
+});
 
 export class Clipboard {
     constructor({config, backdrop, launcher, dir}) {
@@ -231,8 +255,17 @@ export class Clipboard {
         // or a short text each. The one that is shown has a fill, as a
         // chosen row has. The panel of Windows has its tabs at the left
         // with a line under the one shown, then a title ("Clipboard") with
-        // a "Clear all" button: that look is not taken over.
-        this._tabs = new St.BoxLayout({style_class: 'kelp-picker-tabs'});
+        // a "Clear all" button: that look is not taken over. The fill is
+        // one actor under the row that slides to the tab shown
+        // (_syncTabFill).
+        this._tabLayout = new TabBarLayout();
+        this._tabBar = new St.Widget({style_class: 'kelp-picker-tabs', layout_manager: this._tabLayout});
+        this._tabFill = new St.Widget({style_class: 'kelp-picker-tab-fill'});
+        this._tabs = new St.BoxLayout({style_class: 'kelp-picker-tab-row', x_expand: true});
+        this._tabBar.add_child(this._tabFill);
+        this._tabBar.add_child(this._tabs);
+        this._tabLayout.fill = this._tabFill;
+
         this._tabButtons = new Map();
         for (const tab of TABS) {
             const button = new St.Button({
@@ -295,18 +328,25 @@ export class Clipboard {
         };
         this._glyphs.enable();
 
-        const surface = new St.BoxLayout({
+        // What changes from page to page, under the tabs: it slides in from
+        // the side of its tab as the picker eases to its height (_turn()).
+        this._page = new St.BoxLayout({orientation: VERTICAL});
+        this._page.add_child(this._field);
+        this._page.add_child(this._empty);
+        this._page.add_child(this._scroll);
+        this._page.add_child(this._hint);
+        this._page.add_child(this._grid.actor);
+        this._page.add_child(this._sections);
+        const surface = new St.Widget({
             style_class: 'kelp-card kelp-launcher kelp-clipboard',
-            orientation: VERTICAL,
+            // Each child at its own height and the surface cutting off
+            // the rest while the height eases, as in a menu.
+            layout_manager: new NaturalColumn({orientation: VERTICAL}),
+            clip_to_allocation: true,
             reactive: true,
         });
-        surface.add_child(this._tabs);
-        surface.add_child(this._field);
-        surface.add_child(this._empty);
-        surface.add_child(this._scroll);
-        surface.add_child(this._hint);
-        surface.add_child(this._grid.actor);
-        surface.add_child(this._sections);
+        surface.add_child(this._tabBar);
+        surface.add_child(this._page);
         this._box = this._backdrop.wrap(surface, 'kelp-shadow-launcher', {
             visible: false, opacity: 0, reactive: true,
         });
@@ -333,6 +373,7 @@ export class Clipboard {
         Main.layoutManager.removeChrome(this._box);
         this._box.destroy();
         this._box = this._list = this._scroll = this._empty = this._grid = null;
+        this._tabBar = this._tabFill = this._tabLayout = this._page = null;
         this._tabs = this._field = this._title = this._hint = null;
         this._cursor = this._interface = null;
         this._sections = this._sectionButtons = null;
@@ -487,12 +528,12 @@ export class Clipboard {
             return;
         this._entries = this._entries.filter((_e, i) => i !== index);
         clipStore.saved = this._entries;
-        this._render(Math.min(index, this._entries.length - 1));
+        this._turn(0, () => this._render(Math.min(index, this._entries.length - 1)));
     }
 
     _clear() {
         this._entries = clipStore.saved = [];
-        this._render(0);
+        this._turn(0, () => this._render(0));
     }
 
     // ---- the popup ----
@@ -589,6 +630,10 @@ export class Clipboard {
         this._render(0);
 
         this._box.remove_all_transitions();
+        this._box.height = -1;
+        this._page.remove_all_transitions();
+        this._page.opacity = 255;
+        this._page.translation_x = 0;
         this._box.show();
         // Again now that the list is shown: hidden, the first time after
         // the extension was enabled, it reported 16 px more than the height
@@ -618,11 +663,19 @@ export class Clipboard {
      * where the monitor has no room below.
      */
     _place() {
-        if (!this.isOpen || !this._at)
+        // While the height eases, the place it goes to is set with it.
+        if (!this.isOpen || !this._at || this._easing || this._box.get_transition('height'))
             return;
+        const [, height] = this._box.get_preferred_height(this._box.width);
+        const {x, y} = this._placeFor(height);
+        this._box.set_position(x, y);
+    }
+
+    /** Where the list goes with a height of height. */
+    _placeFor(height) {
         const {anchor, monitor} = this._at;
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const [, , width, height] = this._box.get_preferred_size();
+        const width = this._box.width;
         const gap = GAP * s;
         let x = anchor.x;
         let y = anchor.y + anchor.height + gap;
@@ -630,7 +683,7 @@ export class Clipboard {
             y = anchor.y - height - gap;
         x = Math.max(monitor.x + gap, Math.min(x, monitor.x + monitor.width - width - gap));
         y = Math.max(monitor.y + gap, Math.min(y, monitor.y + monitor.height - height - gap));
-        this._box.set_position(Math.round(x), Math.round(y));
+        return {x: Math.round(x), y: Math.round(y)};
     }
 
     close(animate = true) {
@@ -644,6 +697,7 @@ export class Clipboard {
         this._watchId = 0;
         this._cursor.stop();
         this._box.remove_all_transitions();
+        this._box.height = -1;
         if (!animate) {
             this._box.opacity = 0;
             this._box.hide();
@@ -816,9 +870,101 @@ export class Clipboard {
     // ---- the pages ----
 
     _showTab(tab) {
+        const was = TABS.findIndex(t => t.name === this._tab);
         this._tab = TABS.some(t => t.name === tab) ? tab : 'clipboard';
         this._query = '';
-        this._syncPage();
+        const now = TABS.findIndex(t => t.name === this._tab);
+        if (now === was) {
+            this._syncPage();
+            return;
+        }
+        this._turn(Math.sign(now - was), () => this._syncPage());
+    }
+
+    /**
+     * Change what is shown by change(), with the page coming in SLIDE px
+     * from the side of its tab (1: a tab further right, -1: further left,
+     * 0: the same page) as it fades in, and the picker taking its new
+     * height and place over the same time.
+     */
+    _turn(direction, change) {
+        if (!this.isOpen) {
+            change();
+            return;
+        }
+        const from = this._box.height;
+        this._easing = true;
+        change();
+        this._easing = false;
+        if (direction !== 0) {
+            const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
+            this._page.remove_all_transitions();
+            this._page.opacity = 0;
+            this._page.translation_x = direction * SLIDE * s;
+            this._page.ease({
+                opacity: 255,
+                translation_x: 0,
+                duration: PAGE_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+        }
+        this._easeHeight(from);
+    }
+
+    /** From height from to the height of what is shown, moving to its place over the same time. */
+    _easeHeight(from) {
+        const [, to] = this._box.get_preferred_height(this._box.width);
+        this._box.remove_transition('height');
+        this._box.remove_transition('y');
+        if (Math.abs(to - from) < 1) {
+            this._box.height = -1;
+            this._place();
+            return;
+        }
+        const target = this._placeFor(to);
+        this._box.x = target.x;
+        this._box.height = from;
+        this._box.ease({
+            height: to,
+            y: target.y,
+            duration: PAGE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: finished => {
+                if (finished && this._box) {
+                    this._box.height = -1;
+                    this._place();
+                }
+            },
+        });
+    }
+
+    /**
+     * The fill under the tab shown. Animated, it starts where it is drawn
+     * now and slides to the tab: the layout puts it at the tab, and an
+     * offset from there eases to nothing.
+     */
+    _syncTabFill(animate) {
+        const button = this._tabButtons?.get(this._tab);
+        if (!button)
+            return;
+        const old = this._tabLayout.target;
+        this._tabLayout.target = button;
+        this._tabBar.queue_relayout();
+        // The places of the tabs from their last layout: has_allocation()
+        // is false once the page has queued a new one.
+        if (!animate || !old || old === button || button.get_allocation_box().get_width() <= 0) {
+            this._tabFill.remove_transition('translation-x');
+            this._tabFill.translation_x = 0;
+            return;
+        }
+        const from = old.get_allocation_box().x1 + this._tabFill.translation_x;
+        this._tabFill.remove_transition('translation-x');
+        this._tabFill.translation_x = from - button.get_allocation_box().x1;
+        this._tabFill.ease({
+            translation_x: 0,
+            duration: PAGE_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
     }
 
     _nextTab(step) {
@@ -837,6 +983,7 @@ export class Clipboard {
             else
                 button.remove_style_pseudo_class('checked');
         }
+        this._syncTabFill(this.isOpen && this._box.visible);
         this._field.visible = grid;
         this._title.text = this._query || `Search ${tab.title.toLowerCase()}`;
         if (this._query) {
@@ -872,7 +1019,8 @@ export class Clipboard {
             this._ungrabKeys();
             this._grabKeys();
         }
-        this._place();
+        if (!this._easing)
+            this._place();
     }
 
     _fill() {

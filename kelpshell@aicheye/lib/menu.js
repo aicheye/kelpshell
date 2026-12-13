@@ -90,7 +90,7 @@ function scaleFactor() {
  * together or moved down; here the rows keep their places and the
  * surface cuts them off.
  */
-const NaturalColumn = GObject.registerClass(
+export const NaturalColumn = GObject.registerClass(
 class NaturalColumn extends Clutter.BoxLayout {
     vfunc_allocate(container, box) {
         const width = box.get_width();

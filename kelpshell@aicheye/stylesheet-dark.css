@@ -1990,9 +1990,19 @@
 /* One row of equal parts, $space-1 inside the row. */
 .kelp-picker-tabs {
   padding: 2px;
-  spacing: 2px;
   border-radius: 9px;
   background-color: rgba(255, 255, 255, 0.05);
+}
+
+.kelp-picker-tab-row {
+  spacing: 2px;
+}
+
+/* The fill of the tab shown, one actor that moves from tab to tab
+   (lib/clipboard.js _syncTabFill). */
+.kelp-picker-tab-fill {
+  border-radius: 7px;
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .kelp-picker-tab {
@@ -2008,7 +2018,6 @@
 
 .kelp-picker-tab:checked {
   color: #ffffff;
-  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .kelp-picker-tab-icon {
@@ -2142,59 +2151,71 @@
 }
 
 .kelp-sheet {
-  padding: 24px 24px 24px 24px;
+  padding: 10px;
+  spacing: 12px;
   border-radius: 20px;
 }
 
 .kelp-sheet-columns {
-  spacing: 40px; /* own: between the columns of the sheet */
+  spacing: 12px;
 }
 
 .kelp-sheet-column {
-  spacing: 24px;
+  spacing: 12px;
 }
 
+/* A group of rows on a fill of its own, as the groups of a panel. */
 .kelp-sheet-group {
-  spacing: 6px;
-  min-width: 300px;
+  border-radius: 9px;
+  background-color: rgba(255, 255, 255, 0.05);
+  min-width: 320px;
 }
 
-.kelp-sheet-title {
-  font-size: 12px;
-  font-weight: 700;
-  color: -st-accent-color;
-  padding-bottom: 4px;
+.kelp-sheet-group-across {
+  min-width: 0;
+}
+
+.kelp-sheet-separator {
+  height: 1px;
+  margin: 0 12px;
+  background-color: rgba(255, 255, 255, 0.1);
+}
+
+.kelp-sheet-separator-across {
+  width: 1px;
+  margin: 6px 0;
+  background-color: rgba(255, 255, 255, 0.1);
 }
 
 .kelp-sheet-row {
-  spacing: 24px;
+  spacing: 16px;
+  padding: 6px 6px 6px 12px;
 }
 
 .kelp-sheet-label {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.8);
+  color: #f4f4f6;
 }
 
 .kelp-sheet-caps {
   spacing: 4px;
 }
 
-/* A key cap: lit from above, with a darker lower edge. */
+/* A key cap: a flat fill, all of one height. A modifier is lighter than
+   the key it goes with, so the Super on most rows reads as the same and
+   the key as what differs. A cap of one character is square. */
 .kelp-keycap {
   font-size: 12px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.62);
-  min-width: 14px;
+  min-width: 12px;
   text-align: center;
-  padding: 4px 8px;
-  border-radius: 7px; /* own: a key cap */
+  padding: 4px 6px;
+  border-radius: 6px;
   background-color: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-bottom: 2px solid rgba(0, 0, 0, 0.34);
 }
 
 .kelp-keycap-key {
-  font-size: 13px;
   font-weight: 700;
   color: #ffffff;
   background-color: rgba(255, 255, 255, 0.16);
