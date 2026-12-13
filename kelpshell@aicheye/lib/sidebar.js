@@ -37,7 +37,7 @@ import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
-import {MOTION_MS, SLIDE, comeOut, goIn, goUnder, isLeaving} from './motion.js';
+import {MOTION_MS, comeOut, goIn, goUnder, isLeaving} from './motion.js';
 import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
@@ -6721,91 +6721,47 @@ class TrayRow {
 class VolumeFlyout {
     constructor(sidebar) {
         this._sidebar = sidebar;
-        sidebar.volumeFlyout = this;
         this._bar = new FillBar('kelp-volume-flyout-fill', {
             style_class: 'kelp-volume-flyout-bar',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        // Over a fullscreen window, where no speaker icon of the sidebar
-        // is in sight, the card has one of its own.
-        this._icon = new St.Icon({
-            style_class: 'kelp-icon kelp-volume-flyout-icon',
-            y_align: Clutter.ActorAlign.CENTER,
-            visible: false,
-        });
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
-        this._surface = surface;
-        surface.add_child(this._icon);
         surface.add_child(this._bar);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
-        // The width is known only after the icon is laid out: the card at
-        // the top is put in the middle again when it changes.
-        this.actor.connect('notify::width', () => {
-            if (this._top && this.actor.visible)
-                this.actor.x = this._topX();
-        });
         this._hideId = 0;
-        this._top = false;   // shown at the top of a fullscreen window, see _showTop
-        this._held = false;  // direct scanout held off, see _hold
         this._unwatchMenus = watchMenus(() => {
             if (anyMenuOpen())
                 this.hide();
         });
     }
 
-    /**
-     * Show level (0 to 1) next to anchor, and go after a while. anchor
-     * 'fullscreen': at the top of the primary monitor, with gicon, see
-     * _showTop.
-     */
-    show(level, anchor, gicon = null) {
+    /** Show level (0 to 1) next to anchor, and go after a while. */
+    show(level, anchor) {
         if (anyMenuOpen())
             return;
         this._bar.fraction = level;
-        const top = anchor === 'fullscreen';
         this._fading = false;
-        if (top !== this._top && this.actor.visible) {
-            // From beside the sidebar to the top or back: gone at once,
-            // and shown again the other way.
-            this.actor.remove_all_transitions();
-            this.actor.hide();
-            this.actor.translation_y = 0;
-            this._leaving = false;
-            this._hold(false);
+        if (!this.actor.visible || isLeaving(this.actor)) {
+            placeBeside(this._sidebar, this.actor, anchor);
+            showBeside(this.actor);
         }
-        this._top = top;
-        this._icon.visible = top;
-        if (top)
-            this._surface.add_style_class_name('kelp-volume-flyout-top');
-        else
-            this._surface.remove_style_class_name('kelp-volume-flyout-top');
-        if (gicon && top)
-            this._icon.gicon = gicon;
-        if (top) {
-            this._showTop();
-        } else {
-            if (!this.actor.visible || isLeaving(this.actor)) {
-                placeBeside(this._sidebar, this.actor, anchor);
-                showBeside(this.actor);
-            }
-            this._follow(anchor);
-        }
+        this._follow(anchor);
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
             this._hideId = 0;
-            this._leave();
+            hideBeside(this.actor, null, this._sidebar);
             return GLib.SOURCE_REMOVE;
         });
     }
 
     /**
-     * Beside the sidebar, the card stays level with anchor while it is
-     * shown, at the x it came out at: a key pressed as the sidebar collapses showed it beside the
-     * icon where it was in that animation, and it stayed there.
+     * The card stays level with anchor while it is shown, at the x it
+     * came out at: a key pressed as the sidebar collapses showed it beside
+     * the icon where it was in that animation, and it stayed there.
      */
     _follow(anchor) {
         this._anchor = anchor;
@@ -6813,7 +6769,7 @@ class VolumeFlyout {
             return;
         this._followLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             const actor = this.actor;
-            if (this._top || this._fading || !actor.visible || isLeaving(actor) || !this._anchor.mapped) {
+            if (this._fading || !actor.visible || isLeaving(actor) || !this._anchor.mapped) {
                 this._followLater = 0;
                 return GLib.SOURCE_REMOVE;
             }
@@ -6829,105 +6785,6 @@ class VolumeFlyout {
         });
     }
 
-    /**
-     * Over a fullscreen window: in the middle of the monitor, at the top. It comes down SLIDE px as it fades in, and goes
-     * back up as it fades out, as the banners beside the sidebar slide
-     * sideways. The top keeps it off the controls and subtitles of a
-     * video, which are at the bottom.
-     */
-    _showTop() {
-        const actor = this.actor;
-        const s = scaleFactor();
-        const monitor = Main.layoutManager.primaryMonitor;
-        const coming = !actor.visible || actor.opacity === 0 || this._leaving;
-        this._leaving = false;
-        this._hold(true);
-        actor.x = this._topX();
-        actor.y = monitor.y + this._sidebar.config.values.sidebar.margin * s;
-        if (!coming && !actor.get_transition('translation-y'))
-            return;
-        actor.remove_transition('opacity');
-        actor.remove_transition('translation-y');
-        actor.show();
-        if (coming) {
-            actor.opacity = 0;
-            actor.translation_y = -SLIDE * s;
-        }
-        actor.ease({
-            opacity: 255, translation_y: 0,
-            duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
-    }
-
-    /**
-     * Over a fullscreen window the compositor can give the display that
-     * window alone and skip everything else, this card too. While the
-     * card is there, it is told not to, as GNOME's own volume popup does.
-     */
-    _hold(on) {
-        if (on === this._held)
-            return;
-        this._held = on;
-        if (on)
-            global.compositor.disable_unredirect();
-        else
-            global.compositor.enable_unredirect();
-    }
-
-    /** x of the card at the top: the middle of the monitor, wherever the cards are. */
-    _topX() {
-        const monitor = Main.layoutManager.primaryMonitor;
-        const [, width] = this.actor.get_preferred_width(-1);
-        return Math.round(monitor.x + (monitor.width - width) / 2);
-    }
-
-    /**
-     * The fullscreen window is gone: the card at the top goes at once.
-     * The level shows in the sidebar again from the next change.
-     */
-    fullscreenEnded() {
-        if (!this._top || !this.actor.visible)
-            return;
-        if (this._hideId)
-            GLib.source_remove(this._hideId);
-        this._hideId = 0;
-        this.actor.remove_all_transitions();
-        this.actor.hide();
-        this.actor.translation_y = 0;
-        this._leaving = false;
-        this._hold(false);
-    }
-
-    _leave() {
-        if (!this._top) {
-            hideBeside(this.actor, null, this._sidebar);
-            return;
-        }
-        const actor = this.actor;
-        if (!actor.visible || this._leaving)
-            return;
-        this._leaving = true;
-        actor.remove_transition('opacity');
-        actor.remove_transition('translation-y');
-        actor.ease({
-            opacity: 0, translation_y: -SLIDE * scaleFactor(),
-            duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onStopped: finished => {
-                if (!finished || !this._leaving)
-                    return;
-                this._leaving = false;
-                actor.hide();
-                actor.translation_y = 0;
-                this._hold(false);
-            },
-        });
-    }
-
-    /** The speaker icon of the card at the top, which VolumeRow._miss colours and shakes. */
-    get icon() {
-        return this._icon;
-    }
-
     /** The bar and its fill, which VolumeRow._miss colours and shakes. */
     get bar() {
         return this._bar;
@@ -6937,12 +6794,12 @@ class VolumeFlyout {
         return this._bar.fill;
     }
 
-    /** inPlace: beside the sidebar, fade where it is. */
+    /** inPlace: fade where it is. */
     hide(inPlace = false) {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
-        if (inPlace && !this._top && this.actor.visible) {
+        if (inPlace && this.actor.visible) {
             const actor = this.actor;
             this._fading = true;
             actor.remove_all_transitions();
@@ -6959,7 +6816,7 @@ class VolumeFlyout {
             });
             return;
         }
-        this._leave();
+        hideBeside(this.actor, null, this._sidebar);
     }
 
     destroy() {
@@ -6967,7 +6824,6 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
-        this._hold(false);
         if (this._followLater)
             global.compositor.get_laters().remove(this._followLater);
         this._followLater = 0;
@@ -6992,26 +6848,39 @@ class VolumeRow {
         // GNOME's volume OSD, the large card with the device name, is not
         // shown while the sidebar shows the level, see _levelPlace().
         const osd = Main.osdWindowManager;
-        const isVolume = icon => (icon?.names ?? []).some(n => n.startsWith('audio-volume')) ||
-            String(icon?.to_string?.() ?? '').includes('audio-volume');
+        // Over a fullscreen window, where the cards are out of sight, it is
+        // GNOME's. Its show() takes (icon, label, levels); showOne() goes
+        // through it.
+        const isVolume = icon => (icon?.names ?? []).some(n => n.startsWith('audio-')) ||
+            String(icon?.to_string?.() ?? '').includes('audio-');
         const ownLevel = () => this._levelPlace() !== null;
         this._osdShow = osd.show;
         this._osdShowAll = osd.showAll;
         const show = this._osdShow, showAll = this._osdShowAll;
         const row = this;
-        osd.show = function (monitor, icon, ...rest) {
-            if (isVolume(icon) && ownLevel()) {
-                row._keyAtEnd();
-                return;
+        // The device name GNOME's popup gave last, as "Headphones": the
+        // popup of a level set elsewhere has it too, or the name went and
+        // came back with each key.
+        this._osdLabel = null;
+        osd.show = function (icon, text, ...rest) {
+            if (isVolume(icon)) {
+                if (ownLevel()) {
+                    row._keyAtEnd();
+                    return;
+                }
+                row._osdLabel = text ?? null;
             }
-            show.call(this, monitor, icon, ...rest);
+            show.call(this, icon, text, ...rest);
         };
-        osd.showAll = function (icon, ...rest) {
-            if (isVolume(icon) && ownLevel()) {
-                row._keyAtEnd();
-                return;
+        osd.showAll = function (icon, text, ...rest) {
+            if (isVolume(icon)) {
+                if (ownLevel()) {
+                    row._keyAtEnd();
+                    return;
+                }
+                row._osdLabel = text ?? null;
             }
-            showAll.call(this, icon, ...rest);
+            showAll.call(this, icon, text, ...rest);
         };
         // Told each level the slider shows, also the ones AirPods send
         // before PipeWire has them: fn(level, fromUser).
@@ -7183,9 +7052,17 @@ class VolumeRow {
             fn(level);
         if (changed)
             this._endMiss();
-        const place = changed ? this._levelPlace() : null;
-        if (place && place !== true)
-            this._flyout.show(level, place, levelIcon(level));
+        if (!changed)
+            return;
+        const place = this._levelPlace();
+        if (place && place !== true) {
+            this._flyout.show(level, place);
+        } else if (place === null && this._sidebar.overFullscreen) {
+            // A level set by the AirPods or an app: GNOME's popup, as for
+            // a key.
+            this._osdShow.call(Main.osdWindowManager, levelIcon(level), this._osdLabel,
+                {[Main.layoutManager.primaryIndex]: {level, maxLevel: 1}});
+        }
     }
 
     /**
@@ -7229,14 +7106,12 @@ class VolumeRow {
         });
         const place = this._levelPlace();
         if (place && place !== true)
-            this._flyout.show(Math.min(1, level), place, levelIcon(level));
+            this._flyout.show(Math.min(1, level), place);
         if (this._atEndPresses >= AT_END_PRESSES) {
             this._miss();
             return;
         }
-        // Over a fullscreen window the icon of the card at the top; the
-        // one of the sidebar is out of sight.
-        const icon = this._flyout.icon.mapped ? this._flyout.icon : this._icon;
+        const icon = this._icon;
         if (!icon.mapped)
             return;
         icon.set_pivot_point(0.5, 0.5);
@@ -7261,13 +7136,11 @@ class VolumeRow {
      */
     _miss() {
         this._endMiss(false);
-        // The speaker icons in sight: the sidebar's, and over a fullscreen
-        // window the one of the card at the top. The first one in sight
-        // gives the red and drives the timeline, which an actor out of
-        // sight would not.
-        const icons = [this._icon, this._flyout.icon].filter(a => a.mapped);
-        if (!icons.length)
+        // The speaker icon gives the red and drives the timeline, which an
+        // actor out of sight would not.
+        if (!this._icon.mapped)
             return;
+        const icons = [this._icon];
         const bar = this._flyout.bar;
         const fill = this._flyout.fill;
         const rgba = c => `rgba(${c.red}, ${c.green}, ${c.blue}, ${c.alpha / 255})`;
@@ -7323,7 +7196,6 @@ class VolumeRow {
             timeline.run_dispose();
         }
         this._icon.style = null;
-        this._flyout.icon.style = null;
         this._flyout.bar.style = null;
         this._flyout.fill.style = null;
         for (const a of this._missShaken ?? [])
@@ -7341,16 +7213,15 @@ class VolumeRow {
     }
 
     /**
-     * Where the sidebar shows a change of the level: 'fullscreen' over a
-     * fullscreen window, the flyout at the top with its own icon; the
-     * speaker icon of the collapsed sidebar, which the flyout comes out
-     * beside; true while
+     * Where the sidebar shows a change of the level: the speaker icon of
+     * the collapsed sidebar, which the flyout comes out beside; true while
      * the slider of the expanded sidebar is in sight and shows it; null
-     * while neither is.
+     * while neither is, as over a fullscreen window unless the sidebar
+     * peeks.
      */
     _levelPlace() {
-        if (this._sidebar.overFullscreen)
-            return 'fullscreen';
+        if (this._sidebar.overFullscreen && !this._sidebar.peeked)
+            return null;
         if (this._collapsed)
             return this._mute?.mapped ? this._mute : null;
         return this._slider?.mapped ? true : null;
@@ -8899,8 +8770,6 @@ export class Sidebar {
         this._placeStrut();
         this._peek = peek;
         this._airpodsPopup?.relocate();
-        if (!covered)
-            this.volumeFlyout?.fullscreenEnded();
         this._hold(peek);
         const shown = !covered || peek;
         const shift = -(this._margin() + this._cardWidth());
@@ -9086,6 +8955,11 @@ export class Sidebar {
     /** Whether a fullscreen window covers the monitor of the cards. */
     get overFullscreen() {
         return this._covered === true;
+    }
+
+    /** Whether the cards are in sight over a fullscreen window. */
+    get peeked() {
+        return this._covered === true && !!this._peek;
     }
 
     get cardsAway() {

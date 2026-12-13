@@ -1123,16 +1123,6 @@
   background-color: rgba(0, 0, 0, 0.1);
 }
 
-/* Over a fullscreen window the card has a speaker icon before the bar,
-   and the same padding all round it. */
-.kelp-volume-flyout {
-  spacing: 8px;
-}
-
-.kelp-volume-flyout-top {
-  padding: 8px;
-}
-
 .kelp-volume-flyout-fill {
   height: 6px;
   border-radius: 2px;
@@ -1142,8 +1132,7 @@
 /* The red of a volume key pressed again and again while muted or at full
    volume (VolumeRow._miss), as the fingerprint's for a finger that does
    not match. */
-.kelp-volume-mute,
-.kelp-volume-flyout-icon {
+.kelp-volume-mute {
   -kelp-fail-color: #d01b24;
 }
 
