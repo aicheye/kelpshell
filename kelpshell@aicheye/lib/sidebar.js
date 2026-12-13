@@ -3215,6 +3215,8 @@ const BAR_CLOSE_MS = 900;
 // After a seek, positions the player gives more than SEEK_SLACK_US (us) from
 // the new one are passed over for SEEK_HOLD_MS, see MediaCard._beforeSeek().
 const SEEK_HOLD_MS = 2000;
+// ms the media details stay after the pointer leaves the cover, to reach them.
+const DETAILS_LEAVE_MS = 250;
 const SEEK_SLACK_US = 2000000;
 
 /** m:ss, or h:mm:ss from an hour on, for a time in microseconds. */
@@ -3258,7 +3260,19 @@ class MediaDetails {
         this._album = label('', 'kelp-media-details-album');
         this._progress = new MediaSlider();
         this._progress.add_style_class_name('kelp-media-details-progress');
-        this._progress.reactive = false;
+        // A drag moves the track on release, as on the card: onSeek(fraction).
+        this.onSeek = null;
+        this._length_us = 0;
+        this._scrubbing = false;
+        this._progress.connect('drag-begin', () => (this._scrubbing = true));
+        this._progress.connect('drag-end', () => {
+            this._scrubbing = false;
+            this.onSeek?.(this._progress.value);
+        });
+        this._progress.connect('notify::value', () => {
+            if (this._scrubbing && this._length_us > 0)
+                this._elapsed.text = clockTime(this._progress.value * this._length_us);
+        });
         this._elapsed = label('', 'kelp-media-details-time');
         this._length = label('', 'kelp-media-details-time', {
             x_expand: true,
@@ -3285,8 +3299,10 @@ class MediaDetails {
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-media-details'});
         surface.add_child(this._cover);
         surface.add_child(column);
+        // Reactive, so the pointer can go from the cover to it and scrub.
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
-            reactive: false,
+            reactive: true,
+            track_hover: true,
             visible: false,
             opacity: 0,
         }, true);
@@ -3295,6 +3311,11 @@ class MediaDetails {
 
     get shown() {
         return this.actor.visible;
+    }
+
+    /** The pointer is over it, or it is being dragged. */
+    get held() {
+        return this.actor.hover || this._scrubbing;
     }
 
     show(anchor) {
@@ -3337,9 +3358,12 @@ class MediaDetails {
         }
         if (!known)
             return;
+        this._length_us = length;
+        this._length.text = clockTime(length);
+        if (this._scrubbing)
+            return;
         this._progress.value = Math.max(0, Math.min(1, position / length));
         this._elapsed.text = clockTime(Math.min(position, length));
-        this._length.text = clockTime(length);
     }
 
     /** Keep the middle where it was when the height changes while shown. */
@@ -3553,7 +3577,17 @@ class MediaCard {
         // Collapsed, the title, artist and position are shown next to the
         // card while the pointer is on the cover, after the delay of the
         // window preview.
+        this._detailsLeaveId = 0;
         this._details = new MediaDetails(sidebar);
+        this._details.onSeek = fraction => {
+            const p = this._player;
+            const length = p ? this._trackLength(p) : 0;
+            if (length > 0)
+                this._seek(p, Math.round(fraction * length), length);
+            // A drag that ends away from the details lets them go.
+            this._syncDetails(this._head);
+        };
+        this._details.actor.connect('notify::hover', () => this._syncDetails(this._head));
         this._detailsId = 0;
         this._head.connect('notify::hover', () => this._syncDetails(this._head));
 
@@ -3596,6 +3630,9 @@ class MediaCard {
         this._collapsed = collapsed;
         this._text.visible = !collapsed;
         this._times.visible = !collapsed;
+        // Collapsed, the bar only shows the position; the details beside
+        // the cover are where it is moved.
+        this._progress.reactive = !collapsed;
         this._controls.orientation = collapsed ? VERTICAL : Clutter.Orientation.HORIZONTAL;
         const align = collapsed ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
         this._head.x_align = align;
@@ -3606,9 +3643,29 @@ class MediaCard {
 
     /** cover: the button of the cover, which the details are shown beside. */
     _syncDetails(cover) {
-        if (!cover.hover || !this._collapsed || !this._player) {
+        if (!this._collapsed || !this._player) {
             this._hideDetails();
             return;
+        }
+        if (!cover.hover && !this._details.held) {
+            // A moment for the pointer to cross from the cover to the
+            // details beside it, which keep themselves open while it is
+            // over them.
+            if (this._details.shown && !this._detailsLeaveId) {
+                this._detailsLeaveId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DETAILS_LEAVE_MS, () => {
+                    this._detailsLeaveId = 0;
+                    if (!this._head.hover && !this._details.held)
+                        this._hideDetails();
+                    return GLib.SOURCE_REMOVE;
+                });
+            } else if (!this._details.shown) {
+                this._hideDetails();
+            }
+            return;
+        }
+        if (this._detailsLeaveId) {
+            GLib.source_remove(this._detailsLeaveId);
+            this._detailsLeaveId = 0;
         }
         if (this._detailsId || this._details.shown)
             return;
@@ -3627,6 +3684,9 @@ class MediaCard {
         if (this._detailsId)
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;
+        if (this._detailsLeaveId)
+            GLib.source_remove(this._detailsLeaveId);
+        this._detailsLeaveId = 0;
         this._details.hide();
     }
 
@@ -4490,6 +4550,9 @@ class MediaCard {
         if (this._detailsId)
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;
+        if (this._detailsLeaveId)
+            GLib.source_remove(this._detailsLeaveId);
+        this._detailsLeaveId = 0;
         this._details.destroy();
         this._endSwap();
         this._coverCancel.cancel();
