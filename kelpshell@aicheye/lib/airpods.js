@@ -609,6 +609,7 @@ class Handoff {
         this._cb = callbacks;
         this._ids = {};
         this.taken = false;     // another device had them since this one
+        this._lostSound = false; // taken only because the sound stopped
         this.here = false;      // they play from this computer
         this._source = null;
         this._call = false;
@@ -722,6 +723,7 @@ class Handoff {
                 this._cancel(name);
             this._cb.hold(false);
             this.taken = false;
+            this._lostSound = false;
             this._call = false;
             this._paused = false;
         }
@@ -747,6 +749,7 @@ class Handoff {
     _lost() {
         log('the sound to the AirPods stopped while playing: another device took them');
         this.taken = true;
+        this._lostSound = true;
         this._call = false;
         this._paused = true;
         this._cb.pause(() => this._cb.kept(true));
@@ -770,8 +773,12 @@ class Handoff {
             this._reclaims = 0;
         this._startedAt = now;
         // Only AirPods that report their source say whether another device
-        // still has them.
-        if (this.taken && this._source !== null) {
+        // still has them. AirPods taken for gone only because the sound
+        // stopped say nothing either way, so playback started here brings
+        // the sound back to them.
+        if (this.taken && (this._source !== null || this._lostSound)) {
+            this._lostSound = false;
+            this._paused = false;
             this._cb.hold(false);
             this._restartIn(HANDOFF_PLAY_DELAY_MS);
         }
