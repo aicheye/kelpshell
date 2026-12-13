@@ -6,3 +6,6 @@
 
 # Packed extension
 *.shell-extension.zip
+
+# Claude Code session files
+/.claude/
