@@ -4,11 +4,13 @@
 // most recently used first, fanned out as a hand of cards. The selected
 // window is in front at full size, and the others lie behind it to both
 // sides, smaller, turned outwards and darker the further back they are. A
-// new selection slides the hand over in 120 ms, with no turn in depth: the
+// new selection slides the hand over in 150 ms, with no turn in depth: the
 // cards keep their order on the screen, so a fast run of Tab presses is
-// easy to follow. Under the fan a card holds the icon of every window in
-// the same order, the selected one marked, and a card under that one the
-// title of the selected window. A card or an icon under the pointer lifts
+// easy to follow. Which card lies over which changes with the selection,
+// and the hand fades from the old order to the new one over the same time
+// (SwitcherList._ghostOrder). Under the fan a card holds the icon of every
+// window in the same order, the selected one marked, and a card under that
+// one the title of the selected window. A card or an icon under the pointer lifts
 // and gets clear, and a click picks it. A card has the number of its
 // workspace when that is another one.
 //
@@ -148,6 +150,7 @@ const SwitcherList = GObject.registerClass({
         const s = scaleFactor();
         this._cards = [];
         this._icons = [];
+        this._ghosts = null;     // the hand in the order it had before, fading out
         this._selected = -1;
         this._hovered = -1;
         this._height = Math.round(Math.min(FRONT_HEIGHT * s, monitor.height * FRONT_SHARE));
@@ -205,6 +208,7 @@ const SwitcherList = GObject.registerClass({
             const y = middleY - Math.round(card._height / 2);
             card.allocate(new Clutter.ActorBox({x1: x, y1: y, x2: x + card._width, y2: y + card._height}));
         }
+        this._ghosts?.allocate(new Clutter.ActorBox({x1: 0, y1: 0, x2: width, y2: box.get_height()}));
         const place = (bin, w, y) => {
             const [, h] = bin.get_preferred_height(w);
             const x = Math.round((width - w) / 2);
@@ -392,10 +396,14 @@ const SwitcherList = GObject.registerClass({
             opacity: p.shown ? 255 : 0,
         };
         const dim = Math.round(255 * p.dim * (lifted ? HOVER_DIM : 1));
-        card.remove_all_transitions();
+        // The card's copy in the old order moves as the card does.
+        const moved = card._ghost ? [card, card._ghost] : [card];
+        for (const actor of moved)
+            actor.remove_all_transitions();
         card._dim.remove_all_transitions();
         if (!duration || !St.Settings.get().enable_animations) {
-            card.set(to);
+            for (const actor of moved)
+                actor.set(to);
             card._dim.opacity = dim;
             return;
         }
@@ -403,12 +411,74 @@ const SwitcherList = GObject.registerClass({
         // A move starts once the frame it changes has been drawn: a card
         // that comes into the fan is drawn for the first time, and a move
         // on the clock that took that frame's time looked too fast.
-        easeSettled(card, {...to, duration, mode});
+        for (const actor of moved)
+            easeSettled(actor, {...to, duration, mode});
         easeSettled(card._dim, {opacity: dim, duration, mode});
+    }
+
+    /**
+     * Keep the hand on the screen in the order its cards lie in now, as
+     * copies over the cards, and fade the copies out over FAN_MS: the
+     * cards under them are put in their new order by highlight(). A card
+     * was in front of its neighbour from the frame of the key press, while
+     * it was still the smaller one of the two and 150 ms from its place.
+     *
+     * A copy has the place, size, turn and opacity of its card in every
+     * frame: _place() gives both the same move. The darkening is in the
+     * card, so the copy shows it.
+     */
+    _ghostOrder() {
+        const ghosts = new Clutter.Actor({reactive: false});
+        // Drawn as one picture, which fades: a copy that fades by itself
+        // shows the copy under it.
+        ghosts.set_offscreen_redirect(Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY);
+        for (const card of this.get_children()) {
+            if (!this._cards.includes(card))
+                continue;
+            const box = card.get_allocation_box();
+            const ghost = new Clutter.Clone({
+                source: card,
+                x: box.x1, y: box.y1, width: card._width, height: card._height,
+                translation_x: card.translation_x, translation_y: card.translation_y,
+                scale_x: card.scale_x, scale_y: card.scale_y,
+                rotation_angle_z: card.rotation_angle_z,
+                opacity: card.opacity,
+            });
+            ghost.set_pivot_point(0.5, 0.5);
+            ghosts.add_child(ghost);
+            card._ghost = ghost;
+        }
+        this._ghosts = ghosts;
+        this.add_child(ghosts);
+        easeSettled(ghosts, {
+            opacity: 0,
+            duration: FAN_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: () => {
+                if (this._ghosts === ghosts)
+                    this._dropGhosts();
+            },
+        });
+    }
+
+    _dropGhosts() {
+        const ghosts = this._ghosts;
+        if (!ghosts)
+            return;
+        this._ghosts = null;
+        for (const card of this._cards)
+            card._ghost = null;
+        ghosts.remove_all_transitions();
+        ghosts.destroy();
     }
 
     highlight(index) {
         const first = this._selected < 0;
+        // A selection that comes while the hand still fades from an older
+        // order starts from the order of the cards, the one before this.
+        this._dropGhosts();
+        if (!first && index !== this._selected && St.Settings.get().enable_animations)
+            this._ghostOrder();
         this._selected = index;
         const places = this._fan(index);
         // The front card on top, then outwards.
@@ -416,6 +486,8 @@ const SwitcherList = GObject.registerClass({
             .sort((p, q) => q.a - p.a);
         for (const {card} of order)
             this.set_child_above_sibling(card, null);
+        if (this._ghosts)
+            this.set_child_above_sibling(this._ghosts, null);
         this.set_child_above_sibling(this._iconBin, null);
         this.set_child_above_sibling(this._titleBin, null);
         this._cards.forEach((card, i) => {
@@ -479,6 +551,7 @@ const SwitcherList = GObject.registerClass({
     }
 
     removeItem(index) {
+        this._dropGhosts();
         const [card] = this._cards.splice(index, 1);
         const [icon] = this._icons.splice(index, 1);
         card?.destroy();
