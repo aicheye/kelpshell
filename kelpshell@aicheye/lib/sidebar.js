@@ -1796,7 +1796,9 @@ class Minimap {
             end._space = endSpace;
         }
         this._plain = false;
-        const heights = new Map(old.map(row => [row._space, row.height]));
+        // Read only for an ease: a row's height lays it out, with the
+        // style of a card that has just changed (setCollapsed).
+        const heights = new Map(ease ? old.map(row => [row._space, row.height]) : []);
         const spacing = this._rows.layout_manager?.spacing ?? 0;
         let tail = this._rows.tail;
         // Where the icon of each window is drawn now, and at which place of
@@ -5896,6 +5898,11 @@ class ControlsCard {
         this._batteryTime.text = h > 0 ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}m`;
     }
 
+    /** The icons are read where they are, see Sidebar._applyCollapsed. */
+    beforeCollapse() {
+        this._iconsWillMove();
+    }
+
     setCollapsed(collapsed) {
         const orientation = collapsed ? VERTICAL : HORIZONTAL;
         this._collapsed = collapsed;
@@ -9293,6 +9300,11 @@ export class Sidebar {
     }
 
     _applyCollapsed() {
+        // What a card reads from the layout is read before the style
+        // changes: read after it, each read lays out and styles the whole
+        // stage again (clutter_actor_get_allocation_box), 2 to 4 ms.
+        for (const card of this._cards)
+            card.beforeCollapse?.();
         if (this.collapsed)
             this.actor.add_style_class_name('collapsed');
         else
