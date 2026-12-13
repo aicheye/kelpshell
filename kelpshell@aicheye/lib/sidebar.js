@@ -6858,17 +6858,16 @@ class VolumeRow {
         this._osdShowAll = osd.showAll;
         const show = this._osdShow, showAll = this._osdShowAll;
         const row = this;
-        // The device name GNOME's popup gave last, as "Headphones": the
-        // popup of a level set elsewhere has it too, or the name went and
-        // came back with each key.
-        this._osdLabel = null;
+        // Its popup has the sidebar's speaker icon, as the AirPods, and no
+        // device name.
         osd.show = function (icon, text, ...rest) {
             if (isVolume(icon)) {
                 if (ownLevel()) {
                     row._keyAtEnd();
                     return;
                 }
-                row._osdLabel = text ?? null;
+                icon = row._icon.gicon ?? icon;
+                text = null;
             }
             show.call(this, icon, text, ...rest);
         };
@@ -6878,7 +6877,8 @@ class VolumeRow {
                     row._keyAtEnd();
                     return;
                 }
-                row._osdLabel = text ?? null;
+                icon = row._icon.gicon ?? icon;
+                text = null;
             }
             showAll.call(this, icon, text, ...rest);
         };
@@ -7060,7 +7060,7 @@ class VolumeRow {
         } else if (place === null && this._sidebar.overFullscreen) {
             // A level set by the AirPods or an app: GNOME's popup, as for
             // a key.
-            this._osdShow.call(Main.osdWindowManager, levelIcon(level), this._osdLabel,
+            this._osdShow.call(Main.osdWindowManager, this._icon.gicon ?? levelIcon(level), null,
                 {[Main.layoutManager.primaryIndex]: {level, maxLevel: 1}});
         }
     }
