@@ -1123,6 +1123,11 @@
   background-color: rgba(0, 0, 0, 0.1);
 }
 
+/* Over a fullscreen window the card has a speaker icon before the bar. */
+.kelp-volume-flyout {
+  spacing: 8px;
+}
+
 .kelp-volume-flyout-fill {
   height: 6px;
   border-radius: 2px;

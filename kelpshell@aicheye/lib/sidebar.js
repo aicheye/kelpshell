@@ -37,7 +37,7 @@ import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
-import {comeOut, goIn, isLeaving} from './motion.js';
+import {MOTION_MS, SLIDE, comeOut, goIn, isLeaving} from './motion.js';
 import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
@@ -6686,29 +6686,56 @@ class TrayRow {
 class VolumeFlyout {
     constructor(sidebar) {
         this._sidebar = sidebar;
+        sidebar.volumeFlyout = this;
         this._bar = new FillBar('kelp-volume-flyout-fill', {
             style_class: 'kelp-volume-flyout-bar',
             y_align: Clutter.ActorAlign.CENTER,
         });
+        // Over a fullscreen window, where no speaker icon of the sidebar
+        // is in sight, the card has one of its own.
+        this._icon = new St.Icon({
+            style_class: 'kelp-icon kelp-volume-flyout-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
+        surface.add_child(this._icon);
         surface.add_child(this._bar);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        this._top = false;   // shown at the top of a fullscreen window, see _showTop
         this._unwatchMenus = watchMenus(() => {
             if (anyMenuOpen())
                 this.hide();
         });
     }
 
-    /** Show level (0 to 1) next to anchor, and go after a while. */
-    show(level, anchor) {
+    /**
+     * Show level (0 to 1) next to anchor, and go after a while. anchor
+     * 'fullscreen': at the top of the primary monitor, with gicon, see
+     * _showTop.
+     */
+    show(level, anchor, gicon = null) {
         if (anyMenuOpen())
             return;
         this._bar.fraction = level;
-        if (!this.actor.visible || isLeaving(this.actor)) {
+        const top = anchor === 'fullscreen';
+        if (top !== this._top && this.actor.visible) {
+            // From beside the sidebar to the top or back: gone at once,
+            // and shown again the other way.
+            this.actor.remove_all_transitions();
+            this.actor.hide();
+        }
+        this._top = top;
+        this._icon.visible = top;
+        if (gicon && top)
+            this._icon.gicon = gicon;
+        if (top) {
+            this._showTop();
+        } else if (!this.actor.visible || isLeaving(this.actor)) {
             placeBeside(this._sidebar, this.actor, anchor);
             showBeside(this.actor);
         }
@@ -6716,9 +6743,89 @@ class VolumeFlyout {
             GLib.source_remove(this._hideId);
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
             this._hideId = 0;
-            hideBeside(this.actor);
+            this._leave();
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    /**
+     * Over a fullscreen window: in the middle of the room right of the
+     * cards, at the top. It comes down SLIDE px as it fades in, and goes
+     * back up as it fades out, as the banners beside the sidebar slide
+     * sideways. The top keeps it off the controls and subtitles of a
+     * video, which are at the bottom.
+     */
+    _showTop() {
+        const actor = this.actor;
+        const s = scaleFactor();
+        const monitor = Main.layoutManager.primaryMonitor;
+        const coming = !actor.visible || actor.opacity === 0 || this._leaving;
+        this._leaving = false;
+        actor.x = this._topX();
+        actor.y = monitor.y + this._sidebar.config.values.sidebar.margin * s;
+        if (!coming && !actor.get_transition('translation-y'))
+            return;
+        actor.remove_transition('opacity');
+        actor.remove_transition('translation-y');
+        actor.show();
+        if (coming) {
+            actor.opacity = 0;
+            actor.translation_y = -SLIDE * s;
+        }
+        actor.ease({
+            opacity: 255, translation_y: 0,
+            duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    /** x of the card at the top: the middle of the monitor right of the peeked cards. */
+    _topX() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        const left = this._sidebar.fullscreenLeft(monitor);
+        const [, width] = this.actor.get_preferred_width(-1);
+        return Math.round(left + (monitor.x + monitor.width - left - width) / 2);
+    }
+
+    /**
+     * The cards over the fullscreen window came or went: the card at the
+     * top moves to the middle of the room over CARD_MS.
+     */
+    relocate() {
+        if (!this._top || !this.actor.visible || this._leaving)
+            return;
+        const x = this._topX();
+        if (this.actor.x === x && !this.actor.get_transition('x'))
+            return;
+        this.actor.ease({x, duration: CARD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+    }
+
+    _leave() {
+        if (!this._top) {
+            hideBeside(this.actor);
+            return;
+        }
+        const actor = this.actor;
+        if (!actor.visible || this._leaving)
+            return;
+        this._leaving = true;
+        actor.remove_transition('opacity');
+        actor.remove_transition('translation-y');
+        actor.ease({
+            opacity: 0, translation_y: -SLIDE * scaleFactor(),
+            duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onStopped: finished => {
+                if (!finished || !this._leaving)
+                    return;
+                this._leaving = false;
+                actor.hide();
+                actor.translation_y = 0;
+            },
+        });
+    }
+
+    /** The speaker icon of the card at the top, which VolumeRow._miss colours and shakes. */
+    get icon() {
+        return this._icon;
     }
 
     /** The bar and its fill, which VolumeRow._miss colours and shakes. */
@@ -6734,7 +6841,7 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
-        hideBeside(this.actor);
+        this._leave();
     }
 
     destroy() {
@@ -6747,8 +6854,15 @@ class VolumeFlyout {
     }
 }
 
+/** The speaker icon for level, 0 to 1: muted, low, medium or high. */
+function levelIcon(level) {
+    const names = ['muted', 'low', 'medium', 'high'];
+    return Gio.ThemedIcon.new(`audio-volume-${names[level <= 0 ? 0 : Math.min(3, Math.ceil(level * 3))]}-symbolic`);
+}
+
 class VolumeRow {
     constructor(sidebar) {
+        this._sidebar = sidebar;
         this._control = Volume.getMixerControl();
         this._flyout = new VolumeFlyout(sidebar);
         this._stream = null;
@@ -6941,7 +7055,7 @@ class VolumeRow {
             this._endMiss();
         const place = changed ? this._levelPlace() : null;
         if (place && place !== true)
-            this._flyout.show(level, place);
+            this._flyout.show(level, place, levelIcon(level));
     }
 
     /**
@@ -6970,7 +7084,7 @@ class VolumeRow {
         });
         const place = this._levelPlace();
         if (place && place !== true)
-            this._flyout.show(Math.min(1, level), place);
+            this._flyout.show(Math.min(1, level), place, levelIcon(level));
         if (this._atEndPresses >= AT_END_PRESSES) {
             this._miss();
             return;
@@ -7014,16 +7128,20 @@ class VolumeRow {
         const [found, fail] = node.lookup_color('-kelp-fail-color', false);
         if (!found)
             return;
+        const top = this._flyout.icon.mapped ? this._flyout.icon : null;
         const iconColor = icon.get_theme_node().get_foreground_color();
+        const topColor = top?.get_theme_node().get_foreground_color();
         const barColor = bar.mapped ? bar.get_theme_node().get_background_color() : null;
         const fillColor = fill.mapped ? fill.get_theme_node().get_background_color() : null;
         const failTrack = {red: fail.red, green: fail.green, blue: fail.blue, alpha: Math.round(fail.alpha * MISS_TRACK_ALPHA)};
-        const shaken = [icon, bar];
+        const shaken = [icon, bar, ...top ? [top] : []];
         const timeline = new Clutter.Timeline({actor: this._mute, duration: MISS_FADE_MS});
         timeline.connect('new-frame', () => {
             const ms = timeline.get_elapsed_time();
             const k = 1 - Math.min(1, ms / MISS_FADE_MS);
             icon.style = `color: ${rgba(mix(iconColor, fail, k))};`;
+            if (top)
+                top.style = `color: ${rgba(mix(topColor, fail, k))};`;
             if (barColor)
                 bar.style = `background-color: ${rgba(mix(barColor, failTrack, k))};`;
             if (fillColor)
@@ -7054,6 +7172,7 @@ class VolumeRow {
             timeline.run_dispose();
         }
         this._icon.style = null;
+        this._flyout.icon.style = null;
         this._flyout.bar.style = null;
         this._flyout.fill.style = null;
         for (const a of this._missShaken ?? [])
@@ -7068,12 +7187,16 @@ class VolumeRow {
     }
 
     /**
-     * Where the sidebar shows a change of the level: the speaker icon of
-     * the collapsed sidebar, which the flyout comes out beside; true while
+     * Where the sidebar shows a change of the level: 'fullscreen' over a
+     * fullscreen window, the flyout at the top with its own icon; the
+     * speaker icon of the collapsed sidebar, which the flyout comes out
+     * beside; true while
      * the slider of the expanded sidebar is in sight and shows it; null
      * while neither is.
      */
     _levelPlace() {
+        if (this._sidebar.overFullscreen)
+            return 'fullscreen';
         if (this._collapsed)
             return this._mute?.mapped ? this._mute : null;
         return this._slider?.mapped ? true : null;
@@ -8604,6 +8727,7 @@ export class Sidebar {
         this._placeStrut();
         this._peek = peek;
         this._airpodsPopup?.relocate();
+        this.volumeFlyout?.relocate();
         this._hold(peek);
         const shown = !covered || peek;
         const shift = -(this._margin() + this._cardWidth());
@@ -8678,6 +8802,7 @@ export class Sidebar {
         this._peekStop();
         this._peek = true;
         this._airpodsPopup?.relocate();
+        this.volumeFlyout?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         actor.show();
@@ -8720,6 +8845,7 @@ export class Sidebar {
             this._peekPos.set(0);
         this._peek = true;
         this._airpodsPopup?.relocate();
+        this.volumeFlyout?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         this._peekDraw();
@@ -8740,6 +8866,8 @@ export class Sidebar {
         pos.target = target;
         pos.velocity = velocity;
         animator.add(this._peekItem);
+        // The volume card at the top moves with the cards as they set out.
+        this.volumeFlyout?.relocate();
     }
 
     _peekDraw() {
@@ -8757,6 +8885,7 @@ export class Sidebar {
             return;
         this._peek = false;
         this._airpodsPopup?.relocate();
+        this.volumeFlyout?.relocate();
         this.actor.hide();
         this._hold(false);
     }
@@ -8786,6 +8915,22 @@ export class Sidebar {
      * Whether the cards are out of view: over a fullscreen window, not
      * peeked, or sent away for the overview.
      */
+    /** Whether a fullscreen window covers the monitor of the cards. */
+    get overFullscreen() {
+        return this._covered === true;
+    }
+
+    /**
+     * Over a fullscreen window, the left edge of the room right of the
+     * cards on monitor: past them while they are peeked, or on their way
+     * in, else the edge of the monitor.
+     */
+    fullscreenLeft(monitor) {
+        if (this._covered === true && this._peek && this._peekPos.target > 0)
+            return monitor.x + this._margin() + this._cardWidth();
+        return monitor.x;
+    }
+
     get cardsAway() {
         return this._overviewAway === true || (this._covered === true && !this._peek);
     }
@@ -8796,6 +8941,7 @@ export class Sidebar {
             return;
         this._overviewAway = away;
         this._airpodsPopup?.relocate();
+        this.volumeFlyout?.relocate();
         const slide = this._covered !== true;
         const shift = -(this._margin() + this._cardWidth());
         const opacity = away ? 0 : 255;

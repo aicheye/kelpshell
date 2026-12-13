@@ -89,6 +89,10 @@
   border-radius: $radius-tiny;
   background-color: $fill-selected;
 }
+/* Over a fullscreen window the card has a speaker icon before the bar. */
+.kelp-volume-flyout {
+  spacing: $space-4;
+}
 .kelp-volume-flyout-fill {
   height: 6px;
   border-radius: $radius-tiny;
