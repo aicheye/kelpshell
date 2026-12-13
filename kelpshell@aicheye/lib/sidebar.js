@@ -7010,7 +7010,13 @@ class VolumeRow {
         const kind = level > 0
             ? outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream)) : null;
         const icon = kind ?? `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
-        this._showIcon(typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon, kind !== null);
+        // To muted at once, and back from it on the same output: that is a
+        // key or the slider, not AirPods that connect.
+        const muted = level <= 0;
+        const now = muted || (this._iconMuted && this._iconStream === stream);
+        this._iconMuted = muted;
+        this._iconStream = stream;
+        this._showIcon(typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon, kind !== null, now);
     }
 
     /**
@@ -7019,16 +7025,16 @@ class VolumeRow {
      * ICON_SETTLE_MS: as AirPods connect, the output, its volume and the
      * AirPods' state change a few times within a second, and the icon went
      * from one to the other with each. A change of the level alone is
-     * shown at once.
+     * shown at once, and so is any change when now is true.
      */
-    _showIcon(gicon, isKind) {
+    _showIcon(gicon, isKind, now = false) {
         const shown = this._icon.gicon;
         if (shown?.equal(gicon)) {
             this._cancelIcon();
             return;
         }
         const sameKind = !isKind && !this._iconIsKind;
-        if (!shown || sameKind) {
+        if (!shown || sameKind || now) {
             this._cancelIcon();
             this._icon.gicon = gicon;
             this._iconIsKind = isKind;
