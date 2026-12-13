@@ -128,6 +128,9 @@ const NOTIFICATIONS = [...HEADER, 0x0f, 0x00, 0xff, 0xff, 0xff, 0xff];
 const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
 // The state is asked for again when none came this long after the channel opened.
 const ASK_AGAIN_MS = 2000;
+// Still nothing this long, ms, after asking again: the AirPods are connected
+// again (Pods._reconnectSilent).
+const SILENT_MS = 3000;
 
 const OP_BATTERY = 0x04;
 const OP_EAR = 0x06;
@@ -1279,6 +1282,12 @@ class Pods {
             if (!this.ready && this.ears === null) {
                 log(`${this.name}: no battery or ears reported: asking again`);
                 this._send(NOTIFICATIONS);
+                this._askAgainId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SILENT_MS, () => {
+                    this._askAgainId = 0;
+                    if (!this.ready && this.ears === null)
+                        this._reconnectSilent();
+                    return GLib.SOURCE_REMOVE;
+                });
             }
             return GLib.SOURCE_REMOVE;
         });
@@ -1294,6 +1303,33 @@ class Pods {
             });
         }
         this._manager.changed(this);
+    }
+
+    /**
+     * The channel opened and the AirPods answer nothing on it, not even when
+     * asked again: disconnect and connect them, at most once in
+     * STUCK_AGAIN_MS. On 2026-12-12 and 2026-12-13 a channel opened again by a
+     * reload of kelpshell stayed silent for up to 44 minutes, and both times
+     * the left bud played louder than the right until the AirPods connected
+     * again; the sound sent to them was even.
+     */
+    _reconnectSilent() {
+        const now = GLib.get_monotonic_time();
+        if (!this.connected || (this._unstuckAt && now - this._unstuckAt < STUCK_AGAIN_MS * 1000))
+            return;
+        this._unstuckAt = now;
+        log(`${this.name}: nothing reported on the channel: connecting again`);
+        // Closed here first, so the disconnect is not taken for the AirPods
+        // going to another device (close, transportLost).
+        this.close(false);
+        this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
+            try {
+                proxy.call_finish(result);
+            } catch (e) {
+                console.warn(`kelpshell: disconnecting ${this.name}: ${e.message}`);
+            }
+            this.connect();
+        });
     }
 
     /** left: the AirPods went, not this computer. */
