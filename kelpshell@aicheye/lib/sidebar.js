@@ -6766,6 +6766,7 @@ class VolumeFlyout {
             return;
         this._bar.fraction = level;
         const top = anchor === 'fullscreen';
+        this._fading = false;
         if (top !== this._top && this.actor.visible) {
             // From beside the sidebar to the top or back: gone at once,
             // and shown again the other way.
@@ -6812,7 +6813,7 @@ class VolumeFlyout {
             return;
         this._followLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
             const actor = this.actor;
-            if (this._top || !actor.visible || isLeaving(actor) || !this._anchor.mapped) {
+            if (this._top || this._fading || !actor.visible || isLeaving(actor) || !this._anchor.mapped) {
                 this._followLater = 0;
                 return GLib.SOURCE_REMOVE;
             }
@@ -6933,10 +6934,28 @@ class VolumeFlyout {
         return this._bar.fill;
     }
 
-    hide() {
+    /** inPlace: beside the sidebar, fade where it is. */
+    hide(inPlace = false) {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
+        if (inPlace && !this._top && this.actor.visible) {
+            const actor = this.actor;
+            this._fading = true;
+            actor.remove_all_transitions();
+            actor.ease({
+                opacity: 0,
+                duration: MOTION_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                onStopped: finished => {
+                    if (!finished)
+                        return;
+                    actor.hide();
+                    actor.translation_x = 0;
+                },
+            });
+            return;
+        }
         this._leave();
     }
 
@@ -7349,8 +7368,10 @@ class VolumeRow {
 
     setCollapsed(collapsed) {
         this._collapsed = collapsed;
+        // The cards widen over it: it fades where it is, as a slide into
+        // them went the other way.
         if (!collapsed)
-            this._flyout.hide();
+            this._flyout.hide(true);
         this._sync();
     }
 
