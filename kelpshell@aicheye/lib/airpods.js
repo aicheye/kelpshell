@@ -128,6 +128,8 @@ const NOTIFICATIONS = [...HEADER, 0x0f, 0x00, 0xff, 0xff, 0xff, 0xff];
 const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
 // The state is asked for again when none came this long after the channel opened.
 const ASK_AGAIN_MS = 2000;
+// ms between the step and the level of _sendVolume with force.
+const VOLUME_NUDGE_MS = 50;
 // Still nothing this long, ms, after asking again: the AirPods are connected
 // again (Pods._reconnectSilent).
 const SILENT_MS = 3000;
@@ -2646,7 +2648,7 @@ export class AirPods {
         this._keep ??= new Map();
         this._keep.set(pods, {level, until: GLib.get_monotonic_time() + VOLUME_KEEP_MS * 1000});
         log(`${pods.name}: playing from here: the volume here (${level}/${TRANSPORT_VOLUME_MAX})`);
-        this._sendVolume(pods, level);
+        this._sendVolume(pods, level, true);
         return true;
     }
 
@@ -2671,23 +2673,48 @@ export class AirPods {
         return keep.level;
     }
 
-    _sendVolume(pods, level) {
+    /**
+     * Set the volume of the AirPods' transport. BlueZ sends nothing to the
+     * AirPods for the level it has already: after a connection it has the
+     * level WirePlumber gave the new output, while the AirPods kept their
+     * own, and on 2026-12-13 they played quieter than the slider until the
+     * volume was changed. With force, a level BlueZ has already goes
+     * through one step off first, then itself.
+     */
+    _sendVolume(pods, level, force = false) {
         const transport = this._objects?.get_objects().find(object =>
             object.get_object_path().startsWith(`${pods.path}/`) &&
             object.get_interface('org.bluez.MediaTransport1'));
         if (!transport)
             return;
-        Gio.DBus.system.call('org.bluez', transport.get_object_path(),
+        const set = (value, then = null) => Gio.DBus.system.call('org.bluez', transport.get_object_path(),
             'org.freedesktop.DBus.Properties', 'Set',
             new GLib.Variant('(ssv)', ['org.bluez.MediaTransport1', 'Volume',
-                new GLib.Variant('q', level)]),
+                new GLib.Variant('q', value)]),
             null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
                 try {
                     bus.call_finish(result);
                 } catch (e) {
                     log(`${pods.name}: the volume could not be sent: ${e.message}`);
+                    return;
                 }
+                then?.();
             });
+        const now = transport.get_interface('org.bluez.MediaTransport1')
+            .get_cached_property('Volume')?.deepUnpack();
+        // The level itself VOLUME_NUDGE_MS after the step: sent at once it
+        // was overwritten by WirePlumber passing the step back in 2 of 3
+        // tries; 30 ms and 50 ms later it held in 10 of 10 (2026-12-13).
+        if (force && now === level) {
+            set(level > 0 ? level - 1 : level + 1, () => {
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_NUDGE_MS, () => {
+                    set(level);
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
+        } else {
+            set(level);
+        }
     }
 
     _sinkOf(pods) {
