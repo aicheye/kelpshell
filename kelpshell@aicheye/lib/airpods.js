@@ -175,8 +175,6 @@ const IN_CASE = 0x02;
 // Both buds in the case this long, ms, and this computer lets them go, as a
 // Mac does. At once when the lid closes on them.
 const CASE_DISCONNECT_MS = 1000;
-// A connection this soon after connect(), ms, is one this computer asked for.
-const ASKED_CONNECT_MS = 30000;
 // A setting this computer changed keeps the value it was given for this
 // long, ms, while the AirPods report the values they pass through on the
 // way to it. Modes chosen fast one after the other are reported one by
@@ -1439,15 +1437,7 @@ class Pods {
                     this._manager.takenOut(this);
                 this._tipi.earsChanged(b[6] === IN_EAR, b[7] === IN_EAR, b[6] === 0x02 || b[7] === 0x02);
                 this._manager.earsChanged(this, before);
-                // AirPods connect themselves when their lid opens. With both
-                // buds still in the case they go at once: they are for here
-                // once a bud is out (AirPods._maybeConnect). Not when this
-                // computer asked, as with the Connect button of the card.
-                if (before === null && this.ears.every(e => e === IN_CASE) &&
-                    this.sinceConnect > ASKED_CONNECT_MS)
-                    this.disconnectInCase('connected in the case');
-                else
-                    this._syncCase();
+                this._syncCase();
             }
             break;
         case OP_CONTROL:
