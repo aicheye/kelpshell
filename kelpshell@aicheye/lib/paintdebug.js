@@ -5,16 +5,25 @@
 // are read from a file in the runtime directory: its words are the names
 // of Clutter.DrawDebugFlag (disable-clipped-redraws, paint-damage-region,
 // ...), and an empty or missing file turns every flag off again.
+//
+// The word trace-text logs each frame in which a text of the shell's own
+// actors (not the windows) changed and its old or new paint volume is not
+// wholly inside the region that frame repaints.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Mtk from 'gi://Mtk';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 const FILE = 'kelpshell-paint-debug';
 
 export class PaintDebug {
     constructor() {
         this._set = 0;
+        this._traceId = 0;
+        this._last = new Map();   // Clutter.Text -> {text, box} at its last paint
         this._file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), FILE]));
         try {
             this._monitor = this._file.monitor_file(Gio.FileMonitorFlags.NONE, null);
@@ -39,7 +48,8 @@ export class PaintDebug {
             // No file: no flags.
         }
         let flags = 0;
-        for (const word of words) {
+        this._trace(words.includes('trace-text'));
+        for (const word of words.filter(w => w !== 'trace-text')) {
             const flag = Clutter.DrawDebugFlag[word.toUpperCase().replace(/-/g, '_')];
             if (flag === undefined)
                 console.warn(`kelpshell: paint debug: no flag ${word}`);
@@ -61,9 +71,66 @@ export class PaintDebug {
         global.stage.queue_redraw();
     }
 
+    _trace(on) {
+        if (on === !!this._traceId)
+            return;
+        this._last.clear();
+        if (!on) {
+            global.stage.disconnect(this._traceId);
+            this._traceId = 0;
+            console.log('kelpshell: paint debug trace off');
+            return;
+        }
+        // A Rectangle of the region is not read: GJS cannot take the struct
+        // that mtk_region_get_rectangle() returns, and the shell aborts.
+        const inside = (region, box) => region.contains_rectangle(new Mtk.Rectangle(
+            {x: box[0], y: box[1], width: box[2], height: box[3]})) === Mtk.RegionOverlap.IN;
+        const boxOf = actor => {
+            const v = actor.get_transformed_paint_volume(global.stage);
+            if (!v)
+                return null;
+            const o = v.get_origin();
+            const x = Math.floor(o.x), y = Math.floor(o.y);
+            return [x, y, Math.ceil(o.x + v.get_width()) - x, Math.ceil(o.y + v.get_height()) - y];
+        };
+        const texts = [];
+        const walk = actor => {
+            if (actor === global.window_group || !actor.mapped)
+                return;
+            if (actor instanceof Clutter.Text)
+                texts.push(actor);
+            for (const child of actor.get_children())
+                walk(child);
+        };
+        this._traceId = global.stage.connect('paint-view', (_stage, _view, region) => {
+            texts.length = 0;
+            walk(Main.uiGroup);
+            const seen = new Map();
+            for (const text of texts) {
+                const now = {text: text.text, box: boxOf(text)};
+                seen.set(text, now);
+                const was = this._last.get(text);
+                if (!was || (was.text === now.text && `${was.box}` === `${now.box}`))
+                    continue;
+                if (!region) {
+                    console.log(`kelpshell: paint trace "${now.text}" full redraw`);
+                    continue;
+                }
+                const newIn = !now.box || inside(region, now.box);
+                const oldIn = !was.box || inside(region, was.box);
+                console.log(`kelpshell: paint trace "${was.text}" -> "${now.text}" ` +
+                    `${was.box} -> ${now.box}, ${region.num_rectangles()} rects` +
+                    `${newIn ? '' : ', NEW OUTSIDE'}${oldIn ? '' : ', OLD OUTSIDE'}`);
+            }
+            this._last = seen;
+        });
+        console.log('kelpshell: paint debug trace on');
+    }
+
     destroy() {
         this._monitor?.cancel();
         this._monitor = null;
+        this._trace(false);
         this._apply(0);
     }
 }
