@@ -315,17 +315,19 @@ function drawMask(width, height, bounds, radii) {
  * Draws the outline of a window and the shade over it, as a child of its
  * window actor above the surface. The shape is in the actor's units, and
  * the shader works in pixels of the monitor (the resource scale), as the
- * offscreen buffer of CornerEffect does.
+ * offscreen buffer of CornerEffect does. An overlay made with alone: true
+ * is of a picture of the window, a thumbnail, and draws no shade.
  */
-const CornerOverlay = GObject.registerClass(
+export const CornerOverlay = GObject.registerClass(
 class KelpCornerOverlay extends Clutter.Actor {
-    _init() {
+    _init({alone = false} = {}) {
         super._init({reactive: false});
+        this._alone = alone;
         this._shape = null;
     }
 
     /** As CornerEffect.setShape. */
-    setShape(frame, radius, line, outlineWidth, topRadius) {
+    setShape(frame, radius, line, outlineWidth = 1, topRadius = radius) {
         this._shape = {frame, radius, topRadius, line: line ?? [0, 0, 0, 0], outlineWidth};
         this._uniformKey = null;
         this.queue_redraw();
@@ -345,19 +347,27 @@ class KelpCornerOverlay extends Clutter.Actor {
         const pipeline = this._pipeline;
         const f = shape.frame;
         const scale = Math.max(1, Math.round(this.get_resource_scale()));
-        const key = `${f.join(',')},${shape.radius},${shape.topRadius},${shape.line.join(',')},${shape.outlineWidth},${scale}`;
+        // Pixels of the screen for a unit of the actor. A thumbnail is drawn
+        // at a third of its size or less, and its outline is then as the
+        // window's seen from as far: a line of one pixel, as much fainter.
+        const [drawnWidth] = this.get_transformed_size();
+        const zoom = this.width > 0 && drawnWidth > 0 ? drawnWidth / this.width : 1;
+        const unit = scale * zoom;
+        const width = shape.outlineWidth * unit;
+        const line = width < 1 ? shape.line.map(c => c * width) : shape.line;
+        const key = `${f.join(',')},${shape.radius},${shape.topRadius},${line.join(',')},${width},${unit}`;
         if (key !== this._uniformKey) {
             this._uniformKey = key;
             const limit = r => Math.max(0, Math.min(r, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
             pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_bounds'), 4, 1,
-                f.map(v => v * scale));
+                f.map(v => v * unit));
             pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_radius'), 2, 1,
-                [limit(shape.topRadius) * scale, limit(shape.radius) * scale]);
-            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_line'), 4, 1, shape.line);
+                [limit(shape.topRadius) * unit, limit(shape.radius) * unit]);
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_line'), 4, 1, line);
             pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_width'), 1, 1,
-                [shape.outlineWidth * scale]);
+                [Math.max(1, width)]);
         }
-        const shaded = this._setShade(pipeline, scale);
+        const shaded = this._setShade(pipeline, unit);
         const node = Clutter.PipelineNode.new(pipeline);
         root.add_child(node);
         // Only where there is something to draw: the band along the edge
@@ -371,7 +381,7 @@ class KelpCornerOverlay extends Clutter.Actor {
             if (x2 <= x1 || y2 <= y1)
                 return;
             node.add_texture_rectangle(new Clutter.ActorBox({x1, y1, x2, y2}),
-                x1 * scale, y1 * scale, x2 * scale, y2 * scale);
+                x1 * unit, y1 * unit, x2 * unit, y2 * unit);
         };
         if (shaded) {
             const [x1, x2] = shaded;
@@ -399,7 +409,7 @@ class KelpCornerOverlay extends Clutter.Actor {
         let ramp = 0;
         let color = [0, 0, 0, 0];
         let covered = null;
-        if (shade && alonePaints === 0) {
+        if (shade && alonePaints === 0 && !this._alone) {
             const [ax, ay] = this.get_transformed_position();
             const [aw, ah] = this.get_transformed_size();
             const kx = aw > 0 ? this.width / aw : 1;
@@ -682,6 +692,14 @@ export class Corners {
     /** Whether the window is cut to its frame, so nothing it draws past that shows. */
     cuts(win) {
         return this._surfaces?.has(win) ?? false;
+    }
+
+    /**
+     * Whether win is cut by a mask on its texture. A clone of its surface
+     * is then drawn cut too, at a paint opacity below 255 (MaskedWindow).
+     */
+    masks(win) {
+        return this._masked?.has(win) ?? false;
     }
 
     /** The frame the window is drawn with has changed, see drawnFrame() in crop.js. */
