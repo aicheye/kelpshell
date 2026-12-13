@@ -401,7 +401,8 @@ const FullHeight = GObject.registerClass({
         const tail = this.tail;
         if (!tail)
             return [min, nat];
-        const height = Math.max(0, nat + tail);
+        // A whole pixel, as for EaseList.
+        const height = Math.round(Math.max(0, nat + tail));
         return [height, height];
     }
 
@@ -620,7 +621,12 @@ const EaseList = GObject.registerClass({
         children.forEach((child, i) => {
             height += child.get_preferred_height(width)[1] + gaps[i];
         });
-        height = Math.max(0, height);
+        // The rows are not rounded (EaseRow), their sum is: with a part of
+        // a pixel in the height of the card, the sidebar gives the space
+        // between its upper and its lower cards a part of a pixel less,
+        // and the lower cards are drawn a pixel higher for as long as a
+        // row changes its height.
+        height = Math.round(Math.max(0, height));
         return node.adjust_preferred_height(height, height);
     }
 
@@ -1450,6 +1456,15 @@ const REST_OPACITY = 150;
 const DRAG_ICON = 36;
 // The title line of the active workspace opens and closes in this time.
 const CAPTION_MS = 180;
+// The number of the active workspace lies this many px lower than the number
+// of another row: in the middle of a line of icons of 30 px, not 24 (15 px
+// high, so 4 from 4.5 and 8 from 7.5). It is a translation, and the margin
+// in the stylesheet is the one of a row at rest for both. With a margin of
+// 8 px the number is 25 px high with its padding, 1 px more than the icons
+// of a row at rest: the row a swipe leaves was 29 px high at its end and
+// 28 px when it was built again, and the cards under the workspace card
+// moved by that pixel after every swipe.
+const NUMBER_DROP = 4;
 // The icons of a workspace grow in when it becomes the active one.
 const ARRIVE_MS = 200;
 const ARRIVE_STAGGER_MS = 25;
@@ -2544,6 +2559,8 @@ class Minimap {
         row._amount = row._built;
         row._cellBox = cells;
         row._number = grid ? box.first_child : null;
+        if (row._number && active)
+            row._number.translation_y = NUMBER_DROP * scaleFactor();
         row._restCaption = restCaption;
         row._restReveal = restReveal;
         // The empty workspace at the end of dynamic workspaces stays there.
@@ -2804,10 +2821,10 @@ class Minimap {
         if (!row.hover)
             row._cellBox.opacity = Math.round(REST_OPACITY + (255 - REST_OPACITY) * amount);
         // The number of a row at rest has the colour of the active one at
-        // 36% (.kelp-ws-number), and lies 3 px higher.
+        // 36% (.kelp-ws-number), and lies NUMBER_DROP higher.
         row.add_style_pseudo_class('checked');
         row._number.opacity = Math.round(255 * (0.36 + 0.64 * amount));
-        row._number.translation_y = (4 + 3 * amount - (row._built ? 7 : 4)) * k;
+        row._number.translation_y = NUMBER_DROP * amount * k;
         const reveal = row._reveal ?? row._restReveal;
         if (!reveal)
             return;
