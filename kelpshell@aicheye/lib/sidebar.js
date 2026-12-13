@@ -6888,6 +6888,21 @@ class VolumeRow {
             }
             showAll.call(this, icon, text, ...rest);
         };
+        // GNOME's output slider shows its popup when the output changes
+        // between headphones and speakers, as when AirPods connect or go.
+        // The row is hidden for a moment then, so the popup came through.
+        // It does the rest of what it did, the icon.
+        this._gnomeOutput = Main.panel.statusArea.quickSettings?._volumeOutput?._output ?? null;
+        if (this._gnomeOutput?._portChanged) {
+            const gnome = this._gnomeOutput;
+            gnome._portChanged = function () {
+                const hasHeadphones = this._findHeadphones(this._stream);
+                if (hasHeadphones === this._hasHeadphones)
+                    return;
+                this._hasHeadphones = hasHeadphones;
+                this._updateIcon();
+            };
+        }
         // Told each level the slider shows, also the ones AirPods send
         // before PipeWire has them: fn(level, fromUser).
         this._levelWatchers = new Set();
@@ -7269,6 +7284,9 @@ class VolumeRow {
     destroy() {
         Main.osdWindowManager.show = this._osdShow;
         Main.osdWindowManager.showAll = this._osdShowAll;
+        // Its own method again, from its prototype.
+        if (this._gnomeOutput)
+            delete this._gnomeOutput._portChanged;
         this._endMiss();
         this._flyout.destroy();
         if (this._airpodsId)
