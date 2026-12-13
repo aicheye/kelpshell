@@ -5550,7 +5550,9 @@ class ControlsCard {
         // The icons that fill the row, see _syncStatus().
         this._fills = new Map();
         for (const [name, kind] of Object.entries(STATUS_FILLS)) {
-            const icon = new St.Icon({style_class: 'system-status-icon', visible: false});
+            const icon = new St.Icon({
+                style_class: 'system-status-icon', visible: false, x_align: Clutter.ActorAlign.CENTER,
+            });
             this._statusBox.add_child(icon);
             this._fills.set(name, {...kind, icon, toggle: null, own: null});
         }
@@ -5565,7 +5567,9 @@ class ControlsCard {
             x_align: Clutter.ActorAlign.CENTER,
             visible: false,
         });
-        this._batteryFallback = new St.Icon({style_class: 'system-status-icon'});
+        this._batteryFallback = new St.Icon({
+            style_class: 'system-status-icon', x_align: Clutter.ActorAlign.CENTER,
+        });
         this._batteryTime = new St.Label({
             style_class: 'kelp-battery-time',
             y_align: Clutter.ActorAlign.CENTER,
@@ -5943,6 +5947,14 @@ class ControlsCard {
         this._buttons.set_child_at_index(this._search, collapsed ? 0 : 2);
         this._statusBox.orientation = orientation;
         this._batteryBox.orientation = orientation;
+        // Collapsed, the column and the battery group are as wide as the
+        // card, so each icon is centred in the same width. As wide as their
+        // widest child, the time, each was centred on its own and rounded
+        // to a whole px at a scale of 2, and the icons could stand 1 px
+        // apart, by how wide the time was.
+        const across = collapsed ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER;
+        this._statusBox.x_align = across;
+        this._batteryBox.x_align = across;
         if (this._indicators)
             this._indicators.orientation = orientation;
         this._volume.setCollapsed(collapsed);
