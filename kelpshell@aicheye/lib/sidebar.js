@@ -6866,7 +6866,10 @@ class VolumeRow {
                     row._keyAtEnd();
                     return;
                 }
-                icon = row._icon.gicon ?? icon;
+                // The level of the popup, muted from the key that got to 0:
+                // the sidebar's icon changes after it.
+                if (!String(icon?.to_string?.() ?? '').includes('muted'))
+                    icon = row._kindIcon() ?? icon;
                 text = null;
             }
             show.call(this, icon, text, ...rest);
@@ -6877,7 +6880,10 @@ class VolumeRow {
                     row._keyAtEnd();
                     return;
                 }
-                icon = row._icon.gicon ?? icon;
+                // The level of the popup, muted from the key that got to 0:
+                // the sidebar's icon changes after it.
+                if (!String(icon?.to_string?.() ?? '').includes('muted'))
+                    icon = row._kindIcon() ?? icon;
                 text = null;
             }
             showAll.call(this, icon, text, ...rest);
@@ -6950,6 +6956,16 @@ class VolumeRow {
                 this);
         }
         this._sync();
+    }
+
+    /** The icon of the kind of the output, as the AirPods, or null for the machine's own. */
+    _kindIcon() {
+        const stream = this._stream;
+        if (!stream)
+            return null;
+        const device = this._control.lookup_device_from_stream(stream);
+        const kind = outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream));
+        return typeof kind === 'string' ? Gio.ThemedIcon.new(kind) : kind;
     }
 
     _sync() {
@@ -7060,7 +7076,8 @@ class VolumeRow {
         } else if (place === null && this._sidebar.overFullscreen) {
             // A level set by the AirPods or an app: GNOME's popup, as for
             // a key.
-            this._osdShow.call(Main.osdWindowManager, this._icon.gicon ?? levelIcon(level), null,
+            const icon = level <= 0 ? levelIcon(0) : this._kindIcon() ?? levelIcon(level);
+            this._osdShow.call(Main.osdWindowManager, icon, null,
                 {[Main.layoutManager.primaryIndex]: {level, maxLevel: 1}});
         }
     }
