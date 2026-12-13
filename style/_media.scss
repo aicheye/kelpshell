@@ -13,9 +13,9 @@
 .kelp-media-head {
   spacing: $space-4;
 }
-/* The cover in it has square corners, as the picture itself has. */
+/* The cover in it is slightly round, one centre with the jump's corners. */
 .kelp-media-jump {
-  border-radius: 8px; /* own: around the cover, which has square corners */
+  border-radius: 8px; /* own: around the cover */
   padding: $space-2;
   transition-duration: $motion;
 }
@@ -29,6 +29,7 @@
 .kelp-media-cover {
   width: 40px;
   height: 40px;
+  border-radius: 8px - $space-2; /* own: one centre with .kelp-media-jump */
   background-color: $fill-hover;
 }
 .kelp-media-cover-icon {
@@ -68,7 +69,7 @@
   spacing: $space-1;
 }
 .kelp-media-button {
-  border-radius: 8px; /* own: around the cover, which has square corners */
+  border-radius: 8px; /* own: as .kelp-media-jump */
   padding: $space-3 $space-4;
 }
 .collapsed .kelp-media-button {
@@ -87,6 +88,7 @@
 .collapsed .kelp-media-cover {
   width: 34px;
   height: 34px;
+  border-radius: 4px; /* own: slightly round, as the open card's cover */
 }
 .collapsed .kelp-media-button {
   border-radius: $radius-card-row;

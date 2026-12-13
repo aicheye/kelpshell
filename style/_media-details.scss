@@ -2,8 +2,8 @@
 
 /* ---------- media details ---------- */
 
-/* Next to the collapsed media card while the pointer is on it. The cover has
-   square corners, as the picture itself has. */
+/* Next to the collapsed media card while the pointer is on it. The cover is
+   slightly round. */
 .kelp-media-details {
   padding: $space-5;
   spacing: $space-5;
@@ -12,6 +12,7 @@
 .kelp-media-details-cover {
   width: 88px;
   height: 88px;
+  border-radius: $radius-least;
   background-color: $fill-hover;
 }
 .kelp-media-details-cover-icon {
