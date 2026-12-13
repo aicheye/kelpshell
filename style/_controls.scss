@@ -94,6 +94,13 @@
   border-radius: $radius-tiny;
   background-color: $track-fill;
 }
+/* The knob, as the one of the sliders (.kelp-slider's handle). */
+.kelp-volume-flyout-knob {
+  width: 12px;
+  height: 12px;
+  border-radius: 6px; /* own: a circle */
+  background-color: $text-strong;
+}
 /* The red of a volume key pressed again and again while muted or at full
    volume (VolumeRow._miss), as the fingerprint's for a finger that does
    not match. */
