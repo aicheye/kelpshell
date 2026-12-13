@@ -33,13 +33,27 @@ function remember(key, content) {
         cache.delete(cache.keys().next().value);
 }
 
-function decode(stream, size, cancellable) {
+/** pixbuf with `margin` clear texels added on each side. */
+function withMargin(pixbuf, margin) {
+    const source = pixbuf.get_has_alpha() ? pixbuf : pixbuf.add_alpha(false, 0, 0, 0);
+    const width = source.get_width();
+    const height = source.get_height();
+    const padded = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, true, 8,
+        width + 2 * margin, height + 2 * margin);
+    padded.fill(0);
+    source.copy_area(0, 0, width, height, padded, margin, margin);
+    return padded;
+}
+
+function decode(stream, size, margin, cancellable) {
     return new Promise((resolve, reject) => {
         GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, size, size, true, cancellable,
             (_source, result) => {
                 try {
                     let pixbuf = GdkPixbuf.Pixbuf.new_from_stream_finish(result);
                     pixbuf = pixbuf.apply_embedded_orientation() ?? pixbuf;
+                    if (margin)
+                        pixbuf = withMargin(pixbuf, margin);
                     const width = pixbuf.get_width();
                     const height = pixbuf.get_height();
                     const content = St.ImageContent.new_with_preferred_size(width, height);
@@ -83,23 +97,43 @@ function openFile(file, cancellable) {
  * fallback: called with the actor when the picture cannot be read.
  * loaded: called with the actor when a picture that had to be decoded is
  * shown, which with hug changes the actor's size.
+ * margin: with hug, clear texels added around the picture, which the actor
+ * draws past its edges, from a child at a negative position. A picture that is turned is
+ * drawn as a rectangle whose edges have no anti-aliasing: with a clear
+ * border those edges fall on clear texels, and the edge of the picture is
+ * smoothed by the texture filter.
  */
 export function picture({
     key, file = null, bytes = null, width, height, hug = false, fallback = null, loaded = null,
+    margin = 0,
 }) {
+    margin = hug ? margin : 0;
+    key = margin ? `${key} margin ${margin}` : key;
     const actor = new Clutter.Actor({
         width, height,
         content_gravity: Clutter.ContentGravity.RESIZE_ASPECT,
     });
-    actor.set_content_scaling_filters(
+    // What draws the picture: the actor, or with a margin a child of it.
+    let drawn = actor;
+    if (margin) {
+        drawn = new Clutter.Actor({content_gravity: Clutter.ContentGravity.RESIZE_ASPECT});
+        actor.content_gravity = Clutter.ContentGravity.RESIZE_FILL;
+        actor.add_child(drawn);
+    }
+    drawn.set_content_scaling_filters(
         Clutter.ScalingFilter.TRILINEAR, Clutter.ScalingFilter.LINEAR);
     const show = content => {
-        actor.set_content(content);
+        drawn.set_content(content);
         if (!hug)
             return;
         const [, w, h] = content.get_preferred_size();
-        const k = Math.min(width / w, height / h);
-        actor.set_size(Math.round(w * k), Math.round(h * k));
+        const k = Math.min(width / (w - 2 * margin), height / (h - 2 * margin));
+        const edge = margin * k;
+        actor.set_size(Math.round((w - 2 * margin) * k), Math.round((h - 2 * margin) * k));
+        if (drawn !== actor) {
+            drawn.set_position(-edge, -edge);
+            drawn.set_size(actor.width + 2 * edge, actor.height + 2 * edge);
+        }
     };
     const known = cache.get(key);
     if (known) {
@@ -119,7 +153,7 @@ export function picture({
             stream = file
                 ? await openFile(file, cancellable)
                 : Gio.MemoryInputStream.new_from_bytes(bytes);
-            const content = await decode(stream, 2 * Math.max(width, height), cancellable);
+            const content = await decode(stream, 2 * Math.max(width, height), margin, cancellable);
             remember(key, content);
             if (alive) {
                 show(content);

@@ -11,10 +11,11 @@
 .kelp-pile-icon {
   icon-shadow: pick(0 1px 3px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.22));
 }
-/* A picture of the pile or the fan: a line around it, so that a white page
-   shows on a white window. */
+/* A picture of the pile or the fan: a shadow around it, so that a white
+   page shows on a white window. Not a line, which has no anti-aliasing
+   when the picture is turned. */
 .kelp-file-thumb {
-  border: 1px solid rgba(0, 0, 0, 0.26);
+  box-shadow: pick(0 1px 4px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.32));
 }
 /* The name of the file under the pointer, and the names of the fan: they
    lie on windows, not on a card, so they are chips (style/_theme.scss). */

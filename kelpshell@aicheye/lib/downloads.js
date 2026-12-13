@@ -142,6 +142,9 @@ const HOP_UP_MS = 170;
 const HOP_DOWN_MS = 380;
 const SHOW_MS = 200;        // the pile fades in or out
 const SHOW_SCALE = 0.85;    // the size it grows from and shrinks to
+// Clear texels around a picture, which is turned in the pile and the fan
+// (lib/picture.js).
+const PICTURE_MARGIN = 4;
 const PICTURE_MS = 150;     // a picture that had to be decoded fades in
 const TIP_MS = 100;
 const TIP_GAP = 6;          // px between a file of the pile and its name
@@ -169,17 +172,18 @@ function iconOf(item, size, styleClass) {
     if (!file)
         return typeIcon();
     const px = size * scaleFactor();
-    // A thin line around the picture, once there is one. Where the
-    // windows under the sidebar are not darkened (theme.shade lessens
-    // towards the work area) a white page lies on the blur of a white
-    // window with nothing between them.
+    // A shadow around the picture, once there is one. Where the windows
+    // under the sidebar are not darkened (theme.shade lessens towards the
+    // work area) a white page lies on the blur of a white window with
+    // nothing between them. A line was drawn there before: turned, it had
+    // no anti-aliasing and showed as a jagged dark edge.
     const frame = new St.Bin({
         x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
     });
     const framed = () => frame.add_style_class_name('kelp-file-thumb');
     const shown = picture({
         key: `${file.get_uri()} ${item.time} ${item.info.get_size()}`,
-        file, width: px, height: px, hug: true,
+        file, width: px, height: px, hug: true, margin: PICTURE_MARGIN,
         fallback: actor => actor.add_child(typeIcon()),
         // Its place was empty until now, so it fades in with its line.
         loaded: () => {
@@ -194,7 +198,7 @@ function iconOf(item, size, styleClass) {
     });
     frame.child = shown;
     // A picture that was kept is shown at once, and `loaded` is not called.
-    if (shown.content)
+    if (shown.content || shown.get_first_child()?.content)
         framed();
     return new St.Bin({width: px, height: px, child: frame});
 }
