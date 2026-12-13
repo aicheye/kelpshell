@@ -49,8 +49,7 @@
   spacing: $space-2;
   padding: 0 $space-4 0 0;
 }
-.kelp-volume-mute,
-.kelp-volume-flyout-icon {
+.kelp-volume-mute {
   padding: $space-3 $space-4;
 }
 .kelp-volume-slider,
@@ -90,9 +89,13 @@
   border-radius: $radius-tiny;
   background-color: $fill-selected;
 }
-/* Over a fullscreen window the card has a speaker icon before the bar. */
+/* Over a fullscreen window the card has a speaker icon before the bar,
+   and the same padding all round it. */
 .kelp-volume-flyout {
   spacing: $space-4;
+}
+.kelp-volume-flyout-top {
+  padding: $space-4;
 }
 .kelp-volume-flyout-fill {
   height: 6px;

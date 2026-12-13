@@ -1424,9 +1424,10 @@ const ARRIVE_MS = 200;
 const ARRIVE_STAGGER_MS = 25;
 const ARRIVE_SCALE = 0.6;
 
-// px of a smooth scroll over a card that makes one step: the next
-// workspace, the next player.
-const CARD_SCROLL = 180;
+// Units of a smooth scroll over a card that make one step: the next
+// workspace, the next player. A touchpad gives about 0.4 a frame, 3 to 6
+// for a swipe.
+const CARD_SCROLL = 2.5;
 // ms with no scroll after a step before a scroll counts again, see
 // ScrollSteps.
 const CARD_SCROLL_QUIET_MS = 300;
@@ -1434,8 +1435,8 @@ const CARD_SCROLL_QUIET_MS = 300;
 /**
  * The steps of a scroll over a card that goes through things one at a
  * time: the workspaces, the players. A notch of a mouse wheel is a step,
- * and so is one swipe of a touchpad. Steps Mutter makes from a smooth
- * scroll, and smooth scrolls it makes from a notch, count for nothing. After a step, the scroll moves
+ * and so is one swipe of a touchpad. The smooth scroll of a wheel, and
+ * the steps of a touchpad, count for nothing. After a step, the scroll moves
  * nothing until none has come for CARD_SCROLL_QUIET_MS: the scroll goes
  * on after the fingers lift, and with the count started again there it
  * went a second step.
@@ -1449,19 +1450,22 @@ class ScrollSteps {
 
     /** 1 or -1 for a step, 0 for none yet, null for a scroll that is not up or down. */
     step(event) {
-        // Mutter sends a wheel's notch as a step and as a smooth scroll it
-        // makes from it, and a touchpad's smooth scroll also as the steps
-        // it makes from every 10 units. The copies are left out: the steps
-        // made from one swipe went to the next player now and then, past
-        // the hold below.
-        if (event.is_pointer_emulated?.())
-            return 0;
+        // Mutter sends each scroll twice: as steps and as a smooth scroll.
+        // A wheel counts by its steps, a touchpad by its smooth scroll:
+        // the steps Mutter made from a swipe went to the next player now
+        // and then, past the hold below.
+        const source = event.get_scroll_source();
+        const finger = source === Clutter.ScrollSource.FINGER ||
+            source === Clutter.ScrollSource.CONTINUOUS;
+        const wheel = source === Clutter.ScrollSource.WHEEL;
         switch (event.get_scroll_direction()) {
         case Clutter.ScrollDirection.DOWN:
-            return 1;
+            return finger ? 0 : 1;
         case Clutter.ScrollDirection.UP:
-            return -1;
+            return finger ? 0 : -1;
         case Clutter.ScrollDirection.SMOOTH: {
+            if (wheel)
+                return 0;
             const now = GLib.get_monotonic_time();
             const quiet = now - this._at >= CARD_SCROLL_QUIET_MS * 1000;
             this._at = now;
@@ -6707,12 +6711,19 @@ class VolumeFlyout {
             visible: false,
         });
         const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
+        this._surface = surface;
         surface.add_child(this._icon);
         surface.add_child(this._bar);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
         }, true);
         Main.layoutManager.addTopChrome(this.actor);
+        // The width is known only after the icon is laid out: the card at
+        // the top is put in the middle again when it changes.
+        this.actor.connect('notify::width', () => {
+            if (this._top && this.actor.visible)
+                this.actor.x = this._topX();
+        });
         this._hideId = 0;
         this._top = false;   // shown at the top of a fullscreen window, see _showTop
         this._held = false;  // direct scanout held off, see _hold
@@ -6743,6 +6754,10 @@ class VolumeFlyout {
         }
         this._top = top;
         this._icon.visible = top;
+        if (top)
+            this._surface.add_style_class_name('kelp-volume-flyout-top');
+        else
+            this._surface.remove_style_class_name('kelp-volume-flyout-top');
         if (gicon && top)
             this._icon.gicon = gicon;
         if (top) {
@@ -6761,8 +6776,7 @@ class VolumeFlyout {
     }
 
     /**
-     * Over a fullscreen window: in the middle of the room right of the
-     * cards, at the top. It comes down SLIDE px as it fades in, and goes
+     * Over a fullscreen window: in the middle of the monitor, at the top. It comes down SLIDE px as it fades in, and goes
      * back up as it fades out, as the banners beside the sidebar slide
      * sideways. The top keeps it off the controls and subtitles of a
      * video, which are at the bottom.
@@ -6806,25 +6820,28 @@ class VolumeFlyout {
             global.compositor.enable_unredirect();
     }
 
-    /** x of the card at the top: the middle of the monitor right of the peeked cards. */
+    /** x of the card at the top: the middle of the monitor, wherever the cards are. */
     _topX() {
         const monitor = Main.layoutManager.primaryMonitor;
-        const left = this._sidebar.fullscreenLeft(monitor);
         const [, width] = this.actor.get_preferred_width(-1);
-        return Math.round(left + (monitor.x + monitor.width - left - width) / 2);
+        return Math.round(monitor.x + (monitor.width - width) / 2);
     }
 
     /**
-     * The cards over the fullscreen window came or went: the card at the
-     * top moves to the middle of the room over CARD_MS.
+     * The fullscreen window is gone: the card at the top goes at once.
+     * The level shows in the sidebar again from the next change.
      */
-    relocate() {
-        if (!this._top || !this.actor.visible || this._leaving)
+    fullscreenEnded() {
+        if (!this._top || !this.actor.visible)
             return;
-        const x = this._topX();
-        if (this.actor.x === x && !this.actor.get_transition('x'))
-            return;
-        this.actor.ease({x, duration: CARD_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        if (this._hideId)
+            GLib.source_remove(this._hideId);
+        this._hideId = 0;
+        this.actor.remove_all_transitions();
+        this.actor.hide();
+        this.actor.translation_y = 0;
+        this._leaving = false;
+        this._hold(false);
     }
 
     _leave() {
@@ -7085,6 +7102,8 @@ class VolumeRow {
         const changed = this._stream === this._toldStream && this._told !== undefined;
         this._told = level;
         this._toldStream = this._stream;
+        if (changed)
+            this._changedAt = GLib.get_monotonic_time();
         for (const fn of this._levelWatchers)
             fn(level);
         if (changed)
@@ -7103,6 +7122,21 @@ class VolumeRow {
      * is shown as a finger that does not match on the lock screen (_miss).
      */
     _keyAtEnd() {
+        // The popup of a key can come a moment before the level it set,
+        // as the press that unmutes: looked at KEY_SETTLE_MS later, and
+        // nothing for a press that moved the level.
+        const pressed = GLib.get_monotonic_time();
+        if (this._keyId)
+            GLib.source_remove(this._keyId);
+        this._keyId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEY_SETTLE_MS, () => {
+            this._keyId = 0;
+            if (Math.abs((this._changedAt ?? 0) - pressed) >= KEY_MOVED_MS * 1000)
+                this._atEnd();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _atEnd() {
         const stream = this._stream;
         if (!stream)
             return;
@@ -7225,6 +7259,9 @@ class VolumeRow {
             if (this._atEndId)
                 GLib.source_remove(this._atEndId);
             this._atEndId = 0;
+            if (this._keyId)
+                GLib.source_remove(this._keyId);
+            this._keyId = 0;
         }
     }
 
@@ -7318,6 +7355,11 @@ const MUTED_BUMP_MS = 240;
 // MISS_SHAKES turns of MISS_SHAKE_PX over MISS_SHAKE_MS, fewer turns
 // and half the distance of the fingerprint's, which was too strong here.
 const AT_END_PRESSES = 3;
+// ms: a volume key's popup this close to a change of the level, before
+// or after, comes from the press that made the change. The press is
+// looked at KEY_SETTLE_MS after its popup.
+const KEY_MOVED_MS = 250;
+const KEY_SETTLE_MS = 80;
 const MISS_FADE_MS = 900;
 const MISS_SHAKE_MS = 420;
 const MISS_SHAKES = 2;
@@ -8769,7 +8811,8 @@ export class Sidebar {
         this._placeStrut();
         this._peek = peek;
         this._airpodsPopup?.relocate();
-        this.volumeFlyout?.relocate();
+        if (!covered)
+            this.volumeFlyout?.fullscreenEnded();
         this._hold(peek);
         const shown = !covered || peek;
         const shift = -(this._margin() + this._cardWidth());
@@ -8844,7 +8887,6 @@ export class Sidebar {
         this._peekStop();
         this._peek = true;
         this._airpodsPopup?.relocate();
-        this.volumeFlyout?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         actor.show();
@@ -8887,7 +8929,6 @@ export class Sidebar {
             this._peekPos.set(0);
         this._peek = true;
         this._airpodsPopup?.relocate();
-        this.volumeFlyout?.relocate();
         this._hold(true);
         actor.remove_transition('translation-x');
         this._peekDraw();
@@ -8908,8 +8949,6 @@ export class Sidebar {
         pos.target = target;
         pos.velocity = velocity;
         animator.add(this._peekItem);
-        // The volume card at the top moves with the cards as they set out.
-        this.volumeFlyout?.relocate();
     }
 
     _peekDraw() {
@@ -8927,7 +8966,6 @@ export class Sidebar {
             return;
         this._peek = false;
         this._airpodsPopup?.relocate();
-        this.volumeFlyout?.relocate();
         this.actor.hide();
         this._hold(false);
     }
@@ -8962,17 +9000,6 @@ export class Sidebar {
         return this._covered === true;
     }
 
-    /**
-     * Over a fullscreen window, the left edge of the room right of the
-     * cards on monitor: past them while they are peeked, or on their way
-     * in, else the edge of the monitor.
-     */
-    fullscreenLeft(monitor) {
-        if (this._covered === true && this._peek && this._peekPos.target > 0)
-            return monitor.x + this._margin() + this._cardWidth();
-        return monitor.x;
-    }
-
     get cardsAway() {
         return this._overviewAway === true || (this._covered === true && !this._peek);
     }
@@ -8983,7 +9010,6 @@ export class Sidebar {
             return;
         this._overviewAway = away;
         this._airpodsPopup?.relocate();
-        this.volumeFlyout?.relocate();
         const slide = this._covered !== true;
         const shift = -(this._margin() + this._cardWidth());
         const opacity = away ? 0 : 255;
