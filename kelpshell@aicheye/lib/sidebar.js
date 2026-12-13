@@ -7684,6 +7684,21 @@ class AirPodsPopup {
             if (this.actor.visible && !isLeaving(this.actor))
                 this._placeSoon(true);
         });
+        // Over a fullscreen window the compositor can give the display that
+        // window alone and skip the card; while the card is there it is
+        // told not to, as for GNOME's popups.
+        this._held = false;
+        this.actor.connect('notify::visible', () => this._hold(this.actor.visible));
+    }
+
+    _hold(on) {
+        if (on === this._held)
+            return;
+        this._held = on;
+        if (on)
+            global.compositor.disable_unredirect();
+        else
+            global.compositor.enable_unredirect();
     }
 
     /** The cards went out of view or came back: to the corner or beside them. */
@@ -7821,7 +7836,10 @@ class AirPodsPopup {
      * lib/tweaks.js; the card beside it comes after it.
      */
     _sidebarIn() {
-        return !Main.layoutManager._startingUp && sidebarSettled(this._sidebar);
+        // Over a fullscreen window or the overview the cards are away and
+        // the card is in the corner: it does not wait for them.
+        return !Main.layoutManager._startingUp &&
+            (this._sidebar.cardsAway || sidebarSettled(this._sidebar));
     }
 
     _fadeButton() {
@@ -7955,6 +7973,7 @@ class AirPodsPopup {
         this._placeLater = 0;
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
+        this._hold(false);
         this._picture.child = null;
         for (const turn of this._turns.values())
             turn.destroy();
