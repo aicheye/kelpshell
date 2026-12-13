@@ -826,6 +826,10 @@ export class Glass {
     constructor() {
         this._layers = new Set();
         this._pictures = [];
+        // The same for the layers of popups, menus and dialogs: a window
+        // under one of those is in its picture, and its light, spread by
+        // the blur, would darken the cards of the sidebar beside it.
+        this._floats = [];
         this._fine = [];       // the pictures of _fineArea, the least sharp first
         this._fineArea = null;
         this._look = null;
@@ -854,6 +858,10 @@ export class Glass {
     }
 
     /** Whether the cards show the pictures. The caller draws its own material if not. */
+    get _all() {
+        return [...this._pictures, ...this._floats, ...this._fine];
+    }
+
     get active() {
         return this._wanted && this._pictures.length > 0;
     }
@@ -891,7 +899,7 @@ export class Glass {
             console.log(`kelpshell glass: slide group ${group.constructor.name} visible ${group.visible} mapped ${group.mapped} ` +
                 `parent ${group.get_parent()?.constructor.name} switchData ${!!Main.wm._workspaceAnimation?._switchData}`);
         }
-        for (const picture of [...this._pictures, ...this._fine]) {
+        for (const picture of this._all) {
             const shown = mirrors => [...mirrors._clones]
                 .filter(c => c.clone.visible)
                 .map(c => `${name(c.source)}(src vis ${c.source.visible} ws ${c.source.meta_window?.get_workspace()?.index()})`);
@@ -937,11 +945,14 @@ export class Glass {
      * look: [tint as [r, g, b], strength, saturation] for a layer that
      * keeps a look of its own, whatever setLook() gives the cards. level:
      * 0 for the picture of the layer's monitor, 1 to FINE.length for a
-     * sharper one of the area given to setFineArea().
+     * sharper one of the area given to setFineArea(). apart: the layer
+     * is on a popup, a menu or a dialog, and shows pictures apart from
+     * those of the cards.
      */
-    createLayer(look = null, level = 0) {
+    createLayer(look = null, level = 0, apart = false) {
         const layer = new GlassLayer();
         layer.level = level;
+        layer.apart = apart;
         layer.ownLook = look !== null;
         this._layers.add(layer);
         layer.connect('destroy', () => this._layers.delete(layer));
@@ -1217,7 +1228,7 @@ export class Glass {
      * slide.
      */
     _applySliding() {
-        for (const picture of [...this._pictures, ...this._fine]) {
+        for (const picture of this._all) {
             if (!picture.actor)
                 continue;
             const {x, y} = picture.area;
@@ -1254,16 +1265,22 @@ export class Glass {
     _rebuild() {
         for (const layer of this._layers)
             layer.place(null);
-        for (const picture of this._pictures)
+        for (const picture of [...this._pictures, ...this._floats])
             picture.destroy();
         this._pictures = [];
+        this._floats = [];
         if (this._wanted) {
             try {
-                this._pictures = Main.layoutManager.monitors.map(m => new Picture(
+                const make = () => Main.layoutManager.monitors.map(m => new Picture(
                     m, global.display.get_monitor_scale(m.index), DIVISOR, m.width * SIGMA));
+                this._pictures = make();
+                this._floats = make();
             } catch (e) {
                 console.warn(`kelpshell: live blur: ${e.message}`);
+                for (const picture of [...this._pictures, ...this._floats])
+                    picture.destroy();
                 this._pictures = [];
+                this._floats = [];
             }
         }
         this._buildRestFilms();
@@ -1281,8 +1298,8 @@ export class Glass {
         this._place();
     }
 
-    _pictureAt(x, y) {
-        return this._pictures.find(p => {
+    _pictureAt(pictures, x, y) {
+        return pictures.find(p => {
             const m = p.area;
             return x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height;
         }) ?? null;
@@ -1291,7 +1308,7 @@ export class Glass {
     /** Give every mapped layer its picture, lined up with the screen. */
     _placeLayers() {
         const used = new Set();
-        for (const picture of [...this._pictures, ...this._fine])
+        for (const picture of this._all)
             picture.under = [];
         for (const layer of this._layers) {
             if (!layer.mapped)
@@ -1317,9 +1334,10 @@ export class Glass {
             const [width, height] = layer.get_transformed_size();
             if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height))
                 continue;
+            const pictures = layer.apart ? this._floats : this._pictures;
             const picture = layer.level > 0
                 ? this._fine[layer.level - 1]
-                : this._pictureAt(x + width / 2, y + height / 2) ?? this._pictures[0];
+                : this._pictureAt(pictures, x + width / 2, y + height / 2) ?? pictures[0];
             // The scale on the stage: the card behind the media card is
             // drawn at 0.92 of its box.
             const boxWidth = layer.get_allocation_box().get_width();
@@ -1393,7 +1411,7 @@ export class Glass {
             // Every window is in every picture: each picture is cut to its
             // monitor, and a window can lie across two.
             const actors = global.get_window_actors();
-            for (const picture of [...this._pictures, ...this._fine])
+            for (const picture of this._all)
                 picture.windows.set(actors);
             for (const actor of actors)
                 this._watch(actor, WINDOW_MOVES, this._onWindowMoved);

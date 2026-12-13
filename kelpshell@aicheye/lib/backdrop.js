@@ -659,12 +659,13 @@ export class Backdrop {
      * on. Every surface with the material gets it through here, by wrap(),
      * under() or fill(): a surface that shows the picture of the wallpaper
      * alone looks like a hole in a window it lies over. over: the actor
-     * that would draw the material itself, or null.
+     * that would draw the material itself, or null. apart: see
+     * Glass.createLayer().
      */
-    _makeLive(bin, over = null) {
+    _makeLive(bin, over = null, apart = false) {
         if (!this._liveAllowed)
             return;
-        bin.setGlass(this.glass, this.glass.createLayer(), this.glass.createFilmLayer());
+        bin.setGlass(this.glass, this.glass.createLayer(null, 0, apart), this.glass.createFilmLayer());
         if (over)
             this._live.add(over);
         this._liveBins.add(bin);
@@ -1085,15 +1086,18 @@ export class Backdrop {
      * wrapper has a flat background, which St shadows correctly.
      *
      * With theme.liveBlur the surface shows the windows under it, blurred,
-     * over the picture of the wallpaper.
+     * over the picture of the wallpaper. apart: the surface floats over
+     * the windows, as a popup or a menu does, and is not a card of the
+     * sidebar (Glass.createLayer). A surface with a shadow of its own
+     * floats.
      */
-    wrap(surface, shadowClass = '', props = {}) {
+    wrap(surface, shadowClass = '', props = {}, apart = shadowClass !== '') {
         const outer = new ShadowBin({
             style_class: `kelp-shadow ${shadowClass}`.trim(),
             child: surface,
             ...props,
         });
-        this._makeLive(outer, surface);
+        this._makeLive(outer, surface, apart);
         this.attach(surface);
         return outer;
     }
@@ -1110,7 +1114,7 @@ export class Backdrop {
             style_class: `kelp-shadow ${shadowClass}`.trim(),
             ...props,
         });
-        this._makeLive(bin, actor);
+        this._makeLive(bin, actor, true);
         this.attach(actor, baseStyle);
         return bin;
     }
@@ -1123,7 +1127,7 @@ export class Backdrop {
     fill(bin) {
         this._filled.add(bin);
         bin.setMaterial(this);
-        this._makeLive(bin);
+        this._makeLive(bin, null, true);
     }
 
     /** Recompute an attached actor's material after it has moved. */
