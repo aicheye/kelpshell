@@ -512,7 +512,7 @@ export class ControlCenter extends SideMenu {
                 sliders.insert_child_at_index(monitors, 0);
         }
         sliders.insert_child_at_index(this._volumeSlider(), Math.min(1, sliders.get_n_children()));
-        // A slider without a › ends where the others end.
+        // A slider without a › ends a little past the ›s of the others.
         const rows = sliders.get_children();
         const hasMore = row => row.get_children().some(c => c.has_style_class_name?.('kelp-tile-more'));
         if (rows.some(hasMore)) {

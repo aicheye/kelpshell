@@ -246,16 +246,13 @@ export function sliderRow({more = false} = {}) {
 }
 
 /**
- * Empty room as wide as a slider row's ›, at the end of a row without one
- * among rows with it, so that every slider of the group ends in one place.
+ * The end of a slider row without a › among rows with it. The row's
+ * spacing before it pulls the slider in, so that at the top of its range
+ * the knob ends a little past the ›s of the other rows, short of the
+ * card's padding.
  */
 export function sliderEnd() {
-    return new St.Bin({
-        style_class: 'kelp-tile-more',
-        child: new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'}),
-        opacity: 0,
-        reactive: false,
-    });
+    return new St.Widget({width: 0});
 }
 
 /** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
