@@ -6,10 +6,17 @@
 //
 // The shell keeps every module it has loaded, by its address, until it
 // stops, and a Wayland session cannot restart the shell. A reload therefore
-// copies lib/ to a new folder under $XDG_RUNTIME_DIR, imports
-// lib/kelpshell.js from there, disables the running Kelpshell, and enables
-// the new one with the same metadata. The stylesheet is loaded again too.
-// What has to outlive the old modules is in lib/kept.js.
+// copies to a new folder under $XDG_RUNTIME_DIR the files of lib/ that
+// changed since they were loaded, and those that import one of them, and
+// imports lib/kelpshell.js from there; it disables the running Kelpshell
+// and enables the new one with the same metadata. The stylesheet is loaded
+// again too. What has to outlive the old modules is in lib/kept.js.
+//
+// The other files are not loaded again: an import of one of them in a
+// copied file names the address it was loaded from. A copy of every file
+// at each reload stayed in memory for the rest of the session, about 1.5
+// MB and 1.25 ms of each full garbage collection per reload, with its
+// pictures; after 90 reloads a collection stopped the shell for 210 ms.
 //
 // GObject classes are registered by name, and a name can be registered
 // once. While the copy is imported, GJS names a class after its folder and
@@ -35,9 +42,14 @@ const IFACE = `<node>
   </interface>
 </node>`;
 
+// An import of another file of lib/, as written: from './name.js' or
+// import('./name.js').
+const LOCAL_IMPORT = /(from\s+|import\(\s*)'\.\/([\w-]+\.js)'/g;
+
 export default class KelpshellLoader extends Extension {
     enable() {
         this._main ??= new Kelpshell(this.metadata);
+        this._loaded ??= this._readLib(this.dir.get_child('lib').get_uri());
         this._main.enable();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
@@ -85,37 +97,87 @@ export default class KelpshellLoader extends Extension {
                 throw e;
             }
             this._main = next;
+            this._loaded = this._next;
         } finally {
             this._reloading = false;
         }
     }
 
-    /** lib/ copied to a new folder, and its Kelpshell class. */
-    async _importCopy() {
-        const stamp = `${GLib.get_real_time()}`;
-        const root = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'kelpshell-reload', `r${stamp}`]);
-        // The folder name goes into the GObject type names (see the top).
-        const lib = GLib.build_filenamev([root, `lib${stamp}`]);
-        GLib.mkdir_with_parents(lib, 0o700);
+    /**
+     * The .js files of lib/ as they are now: name -> {text, url}, url the
+     * address of the folder given (with a slash) and the name.
+     */
+    _readLib(folderUri) {
         const source = this.dir.get_child('lib');
+        const out = new Map();
         const files = source.enumerate_children('standard::name,standard::type',
             Gio.FileQueryInfoFlags.NONE, null);
         for (let info = files.next_file(null); info; info = files.next_file(null)) {
             const name = info.get_name();
             if (info.get_file_type() !== Gio.FileType.REGULAR || !name.endsWith('.js'))
                 continue;
-            source.get_child(name).copy(Gio.File.new_for_path(GLib.build_filenamev([lib, name])),
-                Gio.FileCopyFlags.NONE, null, null);
+            const [, bytes] = source.get_child(name).load_contents(null);
+            out.set(name, {text: new TextDecoder().decode(bytes), url: `${folderUri}/${name}`});
         }
         files.close(null);
-        // Modules find their pictures at ../data from their own address.
-        Gio.File.new_for_path(GLib.build_filenamev([root, 'data']))
-            .make_symbolic_link(this.dir.get_child('data').get_path(), null);
+        return out;
+    }
+
+    /**
+     * The files of lib/ that changed since they were loaded, or are new,
+     * and every file that imports one of them, however far down.
+     */
+    _toLoad(now) {
+        const load = new Set([...now].filter(([name, {text}]) =>
+            this._loaded.get(name)?.text !== text).map(([name]) => name));
+        const imports = new Map([...now].map(([name, {text}]) =>
+            [name, [...text.matchAll(LOCAL_IMPORT)].map(m => m[2])]));
+        for (let grew = true; grew;) {
+            grew = false;
+            for (const [name, used] of imports) {
+                if (!load.has(name) && used.some(u => load.has(u))) {
+                    load.add(name);
+                    grew = true;
+                }
+            }
+        }
+        return load;
+    }
+
+    /**
+     * The files of lib/ to load again copied to a new folder, and the
+     * Kelpshell class of lib/kelpshell.js, from there if it is one of them.
+     * this._next holds what this._loaded becomes once it runs.
+     */
+    async _importCopy() {
+        const stamp = `${GLib.get_real_time()}`;
+        const root = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'kelpshell-reload', `r${stamp}`]);
+        // The folder name goes into the GObject type names (see the top).
+        const lib = GLib.build_filenamev([root, `lib${stamp}`]);
+        const folderUri = `file://${lib}`;
+        const now = this._readLib(folderUri);
+        const load = this._toLoad(now);
+        const next = new Map();
+        for (const [name, file] of now)
+            next.set(name, load.has(name) ? file : {text: file.text, url: this._loaded.get(name).url});
+        if (load.size > 0) {
+            GLib.mkdir_with_parents(lib, 0o700);
+            for (const name of load) {
+                const text = now.get(name).text.replace(LOCAL_IMPORT, (all, head, used) =>
+                    load.has(used) ? all : `${head}'${next.get(used).url}'`);
+                GLib.file_set_contents(GLib.build_filenamev([lib, name]), text);
+            }
+            // Modules find their pictures at ../data from their own address.
+            Gio.File.new_for_path(GLib.build_filenamev([root, 'data']))
+                .make_symbolic_link(this.dir.get_child('data').get_path(), null);
+        }
+        console.log(`kelpshell: reload: ${load.size} of ${now.size} files loaded again`);
+        this._next = next;
 
         const before = GObject.gtypeNameBasedOnJSPath;
         GObject.gtypeNameBasedOnJSPath = true;
         try {
-            const module = await import(`file://${lib}/kelpshell.js`);
+            const module = await import(next.get('kelpshell.js').url);
             return module.default;
         } finally {
             GObject.gtypeNameBasedOnJSPath = before;
