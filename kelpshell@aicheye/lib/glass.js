@@ -60,6 +60,7 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
@@ -377,6 +378,7 @@ class Mirrors {
      * frame, shared by the pictures, which hold clones of the same windows.
      */
     sync(under = null, frameOf = null, readings = new Map()) {
+        let changed = false;
         for (const c of this._clones) {
             const {source, clone} = c;
             const read = this._read(source, readings);
@@ -386,12 +388,16 @@ class Mirrors {
                 shown = !frame || under.some(place => overlap(frame, place));
             }
             if (!shown) {
-                if (clone.visible)
+                if (clone.visible) {
                     clone.hide();
+                    changed = true;
+                }
                 continue;
             }
-            if (!clone.visible)
+            if (!clone.visible) {
                 clone.show();
+                changed = true;
+            }
             // A clone draws its source into its own size.
             const {width, height, matrix, opacity} = read;
             const size = `${width}x${height}`;
@@ -408,6 +414,7 @@ class Mirrors {
                 clone.opacity = opacity;
             }
         }
+        return changed;
     }
 
     /** What a clone of source takes from it, read once in a frame. */
@@ -498,14 +505,30 @@ class Picture {
         this.sliding.set(groups ?? []);
         this.sliding.actor.visible = groups !== null;
         this.windows.actor.visible = groups === null;
+        this._redraw();
     }
 
     /** frameOf: see Mirrors.sync(). */
     sync(frameOf, readings) {
+        let changed = false;
         if (this.windows.actor.visible)
-            this.windows.sync(this.under, frameOf, readings);
+            changed = this.windows.sync(this.under, frameOf, readings);
         if (this.sliding.actor.visible)
-            this.sliding.sync(null, null, readings);
+            changed = this.sliding.sync(null, null, readings) || changed;
+        if (changed)
+            this._redraw();
+    }
+
+    /**
+     * Draw the picture again. The actor is hidden and only drawn through
+     * the clones in the layers, and a window that left the picture, or the
+     * end of a slide, sometimes left the last blurred picture on the
+     * screen: a band of the wallpaper of the slide under the sidebar,
+     * until a window moved there.
+     */
+    _redraw() {
+        this._inner.queue_redraw();
+        this.actor.queue_redraw();
     }
 
     destroy() {
@@ -564,7 +587,8 @@ class KelpGlassLayer extends Clutter.Actor {
     }
 
     /** Show a picture (null for none) so that it lines up with the screen at stage (x, y). */
-    place(picture, x, y) {
+    /** x, y: the layer's place on the stage. scale: its scale there. */
+    place(picture, x, y, scale = 1) {
         if (picture !== this._picture) {
             this._view?.destroy();
             this._view = null;
@@ -582,12 +606,14 @@ class KelpGlassLayer extends Clutter.Actor {
         }
         if (!picture)
             return;
-        const at = `${x},${y}`;
+        const at = `${x},${y},${scale}`;
         if (at === this._at)
             return;
         this._at = at;
+        // In the layer's own units, which are the stage's divided by scale.
         const margin = picture.pad * picture.divisor;
-        this._view.set_position(picture.area.x - margin - x, picture.area.y - margin - y);
+        this._view.set_scale(picture.divisor / scale, picture.divisor / scale);
+        this._view.set_position((picture.area.x - margin - x) / scale, (picture.area.y - margin - y) / scale);
     }
 });
 
@@ -596,6 +622,9 @@ const MOVES = ['notify::allocation', 'notify::translation-x', 'notify::translati
     'notify::scale-x', 'notify::scale-y'];
 // The same for a window's actor, and what else its clone copies.
 const WINDOW_MOVES = [...MOVES, 'notify::pivot-point', 'notify::visible', 'notify::opacity'];
+
+// The file in the runtime directory that has the state logged, see _dump().
+const DUMP_FILE = 'kelpshell-glass-dump';
 
 export class Glass {
     constructor() {
@@ -636,9 +665,49 @@ export class Glass {
         // A window was opened, closed or raised.
         global.display.connectObject('restacked', stale, this);
         global.window_manager.connectObject('map', stale, 'destroy', stale, this);
+        // dev/glass-dump.sh: a file made here has the state logged, without
+        // the reload that would rebuild it (lib/ is reloaded by dev/reload.sh).
+        try {
+            const file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), DUMP_FILE]));
+            this._dumpMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
+            this._dumpMonitor.connect('changed', (_m, _f, _o, event) => {
+                if (event === Gio.FileMonitorEvent.CREATED)
+                    this._dump();
+            });
+        } catch (e) {
+            console.warn(`kelpshell: glass dump: ${e.message}`);
+        }
+    }
+
+    /** Log what each picture shows and where its layers are. */
+    _dump() {
+        const name = actor => actor.meta_window?.get_wm_class() ?? actor.constructor.name;
+        console.log(`kelpshell glass: active ${this.active} slides ${this._slides} stale ${this._stale} ` +
+            `layersDirty ${this._layersDirty} windowsDirty ${this._windowsDirty} used ${this._used.size}`);
+        for (const {group} of this._sliding) {
+            console.log(`kelpshell glass: slide group ${group.constructor.name} visible ${group.visible} mapped ${group.mapped} ` +
+                `parent ${group.get_parent()?.constructor.name} switchData ${!!Main.wm._workspaceAnimation?._switchData}`);
+        }
+        for (const picture of [...this._pictures, ...this._fine]) {
+            const shown = mirrors => [...mirrors._clones]
+                .filter(c => c.clone.visible)
+                .map(c => `${name(c.source)}(src vis ${c.source.visible} ws ${c.source.meta_window?.get_workspace()?.index()})`);
+            console.log(`kelpshell glass: picture ${picture.area.x},${picture.area.y} ${picture.area.width}x${picture.area.height} ` +
+                `used ${this._used.has(picture)} windows shown [${shown(picture.windows).join(', ')}] ` +
+                `sliding ${picture.sliding.actor.visible} [${shown(picture.sliding).join(', ')}] ` +
+                `under ${picture.under.map(u => `${Math.round(u.x1)},${Math.round(u.y1)}..${Math.round(u.x2)},${Math.round(u.y2)}`).join(' ')}`);
+        }
+        for (const actor of global.get_window_actors()) {
+            if (!actor.visible)
+                continue;
+            const frame = drawnFrame(actor);
+            console.log(`kelpshell glass: window ${name(actor)} frame ${frame ? `${Math.round(frame.x1)},${Math.round(frame.y1)}..${Math.round(frame.x2)},${Math.round(frame.y2)}` : 'none'}`);
+        }
     }
 
     disable() {
+        this._dumpMonitor?.cancel();
+        this._dumpMonitor = null;
         Main.layoutManager.disconnectObject(this);
         global.display.disconnectObject(this);
         global.window_manager.disconnectObject(this);
@@ -794,17 +863,29 @@ export class Glass {
      * actors in it that hold the copies of the windows.
      */
     setSliding(group, monitor, groups) {
-        const slide = {monitor, groups};
-        this._sliding.add(slide);
-        this._applySliding();
-        this._slides++;
-        this._follow();
-        group.connect('destroy', () => {
-            this._sliding.delete(slide);
+        const slide = {monitor, groups, group};
+        slide.end = () => {
+            if (!this._sliding.delete(slide))
+                return;
             this._applySliding();
             this._slides = Math.max(0, this._slides - 1);
             this._follow();
             this._onWindowMoved();
+        };
+        this._sliding.add(slide);
+        this._applySliding();
+        this._slides++;
+        this._follow();
+        group.connect('destroy', slide.end);
+        // A slide that is still in the set a moment after its group left
+        // the stage is ended then.
+        group.connect('notify::mapped', () => {
+            if (!group.mapped) {
+                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+                    this._pruneSlides();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
         });
     }
 
@@ -829,6 +910,19 @@ export class Glass {
             const slide = [...this._sliding].find(({monitor: m}) =>
                 x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height);
             picture.setSliding(slide ? slide.groups : null);
+        }
+    }
+
+    /**
+     * End the slides whose group is no longer on the stage: one whose
+     * destroy did not come kept the pictures on its copies.
+     */
+    _pruneSlides() {
+        for (const slide of [...this._sliding]) {
+            if (slide.group.mapped)
+                continue;
+            console.warn('kelpshell: live blur: a workspace slide left the stage without its end');
+            slide.end();
         }
     }
 
@@ -911,7 +1005,11 @@ export class Glass {
             const picture = layer.level > 0
                 ? this._fine[layer.level - 1]
                 : this._pictureAt(x + width / 2, y + height / 2) ?? this._pictures[0];
-            layer.place(picture ?? null, Math.round(x), Math.round(y));
+            // The scale on the stage: the card behind the media card is
+            // drawn at 0.92 of its box.
+            const boxWidth = layer.get_allocation_box().get_width();
+            const scale = boxWidth > 0 ? width / boxWidth : 1;
+            layer.place(picture ?? null, Math.round(x), Math.round(y), scale);
             if (picture) {
                 used.add(picture);
                 picture.under.push({x1: x, y1: y, x2: x + width, y2: y + height});
