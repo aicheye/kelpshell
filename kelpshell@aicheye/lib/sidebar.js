@@ -1245,7 +1245,7 @@ class ClockCard {
             can_focus: true,
         });
         surface.connect('clicked', () => sidebar.toggleToday(this.actor));
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true});
 
         this._settings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._settings.connectObject('changed::clock-format', () => this._update(), this);
@@ -1403,7 +1403,7 @@ class Preview {
             reactive: false,
             visible: false,
             opacity: 0,
-        }, true);
+        });
         Main.layoutManager.addTopChrome(this.actor);
     }
 
@@ -1632,7 +1632,7 @@ class Minimap {
         // itself, and the surface did not get it.
         surface.connect('scroll-event', (_a, event) => this._onScroll(event));
         this._scroll.connect('scroll-event', (_a, event) => this._onScroll(event));
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true});
 
         // A card for every monitor but the primary, under this one, with
         // the icons of the windows on that monitor. Workspaces are on the
@@ -2301,7 +2301,7 @@ class Minimap {
                 });
                 card = {
                     surface,
-                    actor: this._sidebar.backdrop.wrap(surface, '', {x_expand: true}, true),
+                    actor: this._sidebar.backdrop.wrap(surface, '', {x_expand: true}),
                 };
                 this._monitorCards.set(monitor, card);
                 this.monitors.add_child(card.actor);
@@ -3352,7 +3352,7 @@ class MediaDetails {
             track_hover: true,
             visible: false,
             opacity: 0,
-        }, true);
+        });
         Main.layoutManager.addTopChrome(this.actor);
     }
 
@@ -3569,7 +3569,7 @@ class MediaCard {
             child: new FullHeight(inner, true),
             reactive: true,
         });
-        const card = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        const card = sidebar.backdrop.wrap(surface, '', {x_expand: true});
         card.set_pivot_point(0.5, 1);
         this._card = card;
 
@@ -3583,7 +3583,7 @@ class MediaCard {
         this._stackEdge = edge;
         const back = sidebar.backdrop.wrap(edge, 'kelp-media-back-shadow', {
             x_expand: true, y_expand: true, opacity: 0,
-        }, true);
+        });
         back.set_pivot_point(0.5, 1);
         back.set_scale(MEDIA_STACK_SCALE, MEDIA_STACK_SCALE);
         edge.connect('notify::hover', () => back.ease({
@@ -3937,7 +3937,7 @@ class MediaCard {
             x_expand: true,
             y_align: Clutter.ActorAlign.START,
             height: this._card.height,
-        }, true);
+        });
         ghost.set_pivot_point(0.5, 1);
         ghost.image = image;
         // Going back it takes the height of the card in front, which opens
@@ -4678,7 +4678,7 @@ class NotificationsCard {
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(inner, true),
         });
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false});
         this.slot = new CardSlot(this.actor, true);
 
         Main.messageTray.connectObject(
@@ -4852,7 +4852,7 @@ class SystemCard {
             can_focus: true,
         });
         surface.connect('clicked', () => this._openMonitor());
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true});
 
         this._lastCpu = null;
         this._lastNet = null;
@@ -5371,7 +5371,7 @@ class PrivacyCard {
             style_class: 'kelp-card kelp-card-cut',
             child: new FullHeight(this._chips),
         });
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true, visible: false});
         this.slot = new CardSlot(this.actor);
         this._shown = false;
 
@@ -5616,7 +5616,7 @@ class ControlsCard {
         surface.add_child(head);
         surface.add_child(this._volume.actor);
         surface.add_child(this._buttons);
-        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true}, true);
+        this.actor = sidebar.backdrop.wrap(surface, '', {x_expand: true});
     }
 
     /**
@@ -6960,7 +6960,7 @@ class VolumeFlyout {
         surface.add_child(this._bar);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
-        }, true);
+        });
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
         this._unwatchMenus = watchMenus(() => {
@@ -7916,7 +7916,7 @@ class AirPodsPopup {
         surface.add_child(this._button);
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-float', {
             reactive: true, visible: false, opacity: 0,
-        }, true);
+        });
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
         // A card that waits for the sidebar to come in, see _show().

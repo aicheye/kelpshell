@@ -90,7 +90,7 @@ export class StockStyle {
         bin.set_child(null);
         const wrapper = new ShadowBin({style_class: `kelp-shadow ${shadowClass}`, child: box});
         bin.set_child(wrapper);
-        wrapper.setMaterial(this._backdrop);
+        this._backdrop.fill(wrapper);
         box.add_style_class_name('kelp-menu');
         this._remember(box, () => {
             box.remove_style_class_name('kelp-menu');
@@ -110,7 +110,7 @@ export class StockStyle {
             osd.remove_child(box);
             wrapper.set_child(box);
             osd.add_child(wrapper);
-            wrapper.setMaterial(this._backdrop);
+            this._backdrop.fill(wrapper);
             box.add_style_class_name('kelp-osd');
             this._remember(box, () => {
                 box.remove_style_class_name('kelp-osd');
@@ -134,7 +134,7 @@ export class StockStyle {
             source: box, coordinate: Clutter.BindCoordinate.ALL,
         }));
         parent.get_parent().insert_child_below(under, parent);
-        under.setMaterial(this._backdrop);
+        this._backdrop.fill(under);
         parent.bind_property('opacity', under, 'opacity', GObject.BindingFlags.SYNC_CREATE);
         parent.bind_property('visible', under, 'visible', GObject.BindingFlags.SYNC_CREATE);
         box.add_style_class_name('kelp-menu');

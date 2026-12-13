@@ -132,7 +132,7 @@ export class Dialogs {
             wrapper.set_child(box);
             dialog.add_child(wrapper);
         });
-        wrapper.setMaterial(this._backdrop);
+        this._backdrop.fill(wrapper);
         box.add_style_class_name('kelp-dialog');
         dialog._dialog = wrapper;
         this._wrapped.set(dialog, {wrapper, box});

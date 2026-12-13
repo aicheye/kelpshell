@@ -547,7 +547,8 @@ export class Backdrop {
         this._images = [];            // one per monitor: {x, y, width, height, path, url}
         this.glass = new Glass();
         this._live = new WeakSet();   // attached actors with a layer of the glass under them
-        this._liveBins = new Set();   // the ShadowBins those actors are in
+        this._liveBins = new Set();   // the ShadowBins with such a layer
+        this._filled = new WeakSet(); // of those, the ones that draw the material without the glass too
         this._dir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'kelpshell']);
     }
 
@@ -647,10 +648,28 @@ export class Backdrop {
      * surface draws the material itself.
      */
     _syncLiveBin(bin) {
-        if (this.glass.active)
+        if (this.glass.active || this._filled.has(bin))
             bin.setMaterial(this);
         else
             bin.clearMaterial();
+    }
+
+    /**
+     * Make bin show the windows under it, blurred, while theme.liveBlur is
+     * on. Every surface with the material gets it through here, by wrap(),
+     * under() or fill(): a surface that shows the picture of the wallpaper
+     * alone looks like a hole in a window it lies over. over: the actor
+     * that would draw the material itself, or null.
+     */
+    _makeLive(bin, over = null) {
+        if (!this._liveAllowed)
+            return;
+        bin.setGlass(this.glass, this.glass.createLayer(), this.glass.createFilmLayer());
+        if (over)
+            this._live.add(over);
+        this._liveBins.add(bin);
+        bin.connect('destroy', () => this._liveBins.delete(bin));
+        this._syncLiveBin(bin);
     }
 
     async refresh() {
@@ -1065,35 +1084,46 @@ export class Backdrop {
      * hard-edged copy of the image where the blurred shadow belongs. The
      * wrapper has a flat background, which St shadows correctly.
      *
-     * live: with theme.liveBlur the surface shows the windows under it,
-     * blurred, in place of the picture of the wallpaper.
+     * With theme.liveBlur the surface shows the windows under it, blurred,
+     * over the picture of the wallpaper.
      */
-    wrap(surface, shadowClass = '', props = {}, live = false) {
+    wrap(surface, shadowClass = '', props = {}) {
         const outer = new ShadowBin({
             style_class: `kelp-shadow ${shadowClass}`.trim(),
             child: surface,
             ...props,
         });
-        if (live) {
-            outer.setGlass(this.glass, this.glass.createLayer(), this.glass.createFilmLayer());
-            this._live.add(surface);
-            this._liveBins.add(outer);
-            outer.connect('destroy', () => this._liveBins.delete(outer));
-            this._syncLiveBin(outer);
-        }
+        this._makeLive(outer, surface);
         this.attach(surface);
         return outer;
     }
 
     /**
-     * Give actor the material, but draw none while the live blur is on: a
-     * ShadowBin of wrap(..., true) under it draws the blurred windows in
-     * its place. For a surface that cannot be wrapped, the notification
-     * banner, which the message tray owns.
+     * The same for a surface that cannot be wrapped, because the shell
+     * owns it and lays it out: a notification banner, the panel of the
+     * screenshot UI. Returns the actor that draws its shadow and, with
+     * theme.liveBlur, its material. The caller puts it under the surface
+     * and keeps it on the surface's place. baseStyle: as for attach().
      */
-    attachOver(actor, baseStyle = '') {
-        this._live.add(actor);
+    under(actor, shadowClass = '', props = {}, baseStyle = '') {
+        const bin = new ShadowBin({
+            style_class: `kelp-shadow ${shadowClass}`.trim(),
+            ...props,
+        });
+        this._makeLive(bin, actor);
         this.attach(actor, baseStyle);
+        return bin;
+    }
+
+    /**
+     * Make a ShadowBin draw the material under its child, for a child
+     * that has no background of its own (ShadowBin.setMaterial): the
+     * shell's menus, popups and dialogs.
+     */
+    fill(bin) {
+        this._filled.add(bin);
+        bin.setMaterial(this);
+        this._makeLive(bin);
     }
 
     /** Recompute an attached actor's material after it has moved. */
