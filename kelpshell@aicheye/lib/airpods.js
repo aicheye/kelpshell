@@ -129,7 +129,7 @@ const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
 // The state is asked for again when none came this long after the channel opened.
 const ASK_AGAIN_MS = 2000;
 // ms between the step and the level of _sendVolume with force.
-const VOLUME_NUDGE_MS = 300;
+const VOLUME_NUDGE_MS = 50;
 // Still nothing this long, ms, after asking again: the AirPods are connected
 // again (Pods._reconnectSilent).
 const SILENT_MS = 3000;
@@ -2703,7 +2703,8 @@ export class AirPods {
         const now = transport.get_interface('org.bluez.MediaTransport1')
             .get_cached_property('Volume')?.deepUnpack();
         // The level itself VOLUME_NUDGE_MS after the step: sent at once it
-        // was overwritten by WirePlumber passing the step back (2026-12-13).
+        // was overwritten by WirePlumber passing the step back in 2 of 3
+        // tries; 30 ms and 50 ms later it held in 10 of 10 (2026-12-13).
         if (force && now === level) {
             set(level > 0 ? level - 1 : level + 1, () => {
                 GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_NUDGE_MS, () => {
