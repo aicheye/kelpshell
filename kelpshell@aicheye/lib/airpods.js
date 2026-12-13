@@ -422,7 +422,11 @@ const HOST_STATE_IDLE = 0x04;
 // The low bits of the host state; the high ones vary (0x44 seen for idle).
 const HOST_STATE_MASK = 0x0f;
 // Advertisements weaker than this are not of AirPods near this computer.
-const ADVERT_RSSI = -80;
+// It is also the floor of the scan, which BlueZ reports to every client on
+// the system bus: at -80 a crowded place gave 190 reports a second from 156
+// devices, most of them 70 to 80 dB down, and WirePlumber spent 17% of a
+// core reading them. -60 kept 1 in 10, a case within reach of the laptop.
+const ADVERT_RSSI = -60;
 // Without their IRK, AirPods of the same model this close are taken for
 // the user's.
 const ADVERT_RSSI_UNKEYED = -60;
