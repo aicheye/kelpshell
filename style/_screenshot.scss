@@ -139,29 +139,34 @@
 .kelp-shot .screenshot-ui-capture-button:cast:active .screenshot-ui-capture-button-circle {
   background-color: #c01c28;
 }
+/* The close button and the tooltips lie on the screen being taken: chips
+   (style/_theme.scss). */
 .kelp-shot .screenshot-ui-close-button {
-  background-color: pick(rgba(28, 28, 34, 0.92), rgba(250, 250, 252, 0.94));
-  border: 1px solid $line;
+  background-color: $chip;
+  border: $border solid $line;
   color: $icon;
-  box-shadow: pick(0 2px 6px rgba(0, 0, 0, 0.30), 0 2px 6px rgba(0, 0, 0, 0.16));
+  box-shadow: $chip-shadow;
+  transition-duration: $motion-fast;
 }
 .kelp-shot .screenshot-ui-close-button:hover {
-  background-color: pick(rgba(48, 48, 56, 0.96), rgba(238, 238, 242, 0.96));
+  background-color: $chip-hover;
   color: $text-strong;
 }
 .kelp-shot .screenshot-ui-close-button:active {
-  background-color: pick(rgba(62, 62, 72, 0.96), rgba(226, 226, 232, 0.96));
+  background-color: $chip-pressed;
 }
 .kelp-shot .screenshot-ui-close-button StIcon {
   icon-size: $icon-body;
 }
 .kelp-shot .screenshot-ui-tooltip {
-  background-color: pick(rgba(20, 20, 26, 0.94), rgba(250, 250, 252, 0.96));
-  border: 1px solid $line;
-  border-radius: $radius-tooltip;
-  padding: $space-3 $space-5;
+  background-color: $chip;
+  border: $border solid $line;
+  border-radius: $radius-pill;
+  box-shadow: $chip-shadow;
+  padding: $chip-padding;
   color: $text;
   font-size: $text-small;
+  font-weight: $chip-weight;
 }
 /* The selected area and the chosen window have the ring of lib/shot.js,
    and the area has no handles: a corner or a side is taken where the shell

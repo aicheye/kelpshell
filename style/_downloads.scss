@@ -17,18 +17,18 @@
   border: 1px solid rgba(0, 0, 0, 0.26);
 }
 /* The name of the file under the pointer, and the names of the fan: they
-   lie on windows, not on a card. */
+   lie on windows, not on a card, so they are chips (style/_theme.scss). */
 .kelp-tip,
 .kelp-fan-name {
   font-size: $text-small;
-  font-weight: 600;
-  padding: $space-2 $space-4;
-  border-radius: $radius-tooltip;
+  font-weight: $chip-weight;
+  padding: $chip-padding;
+  border-radius: $radius-pill;
   max-width: 320px;
   color: $text;
-  background-color: pick(rgba(22, 24, 29, 0.94), rgba(241, 242, 244, 0.96));
-  border: 1px solid $line;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.30);
+  background-color: $chip;
+  border: $border solid $line;
+  box-shadow: $chip-shadow;
 }
 /* The fan: files with nothing drawn but the file, and their names. */
 .kelp-fan-file {
