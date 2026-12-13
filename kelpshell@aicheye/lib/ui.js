@@ -245,6 +245,19 @@ export function sliderRow({more = false} = {}) {
     return {actor, button, icon, slider, more: moreButton};
 }
 
+/**
+ * Empty room as wide as a slider row's ›, at the end of a row without one
+ * among rows with it, so that every slider of the group ends in one place.
+ */
+export function sliderEnd() {
+    return new St.Bin({
+        style_class: 'kelp-tile-more',
+        child: new St.Icon({icon_name: 'go-next-symbolic', style_class: 'kelp-tile-more-glyph'}),
+        opacity: 0,
+        reactive: false,
+    });
+}
+
 /** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
 export function panelGroup(styleClass = '') {
     return new St.BoxLayout({style_class: `kelp-panel-group ${styleClass}`.trim(), orientation: VERTICAL, x_expand: true});
