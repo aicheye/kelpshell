@@ -19,6 +19,7 @@
 .kelp-launcher-entry,
 .kelp-launcher-entry:hover,
 .kelp-launcher-entry:focus {
+  transition-duration: $motion;
   font-size: $text-title;
   color: $text-strong;
   caret-color: $fg;
@@ -39,7 +40,7 @@
 .kelp-result {
   border-radius: $radius-panel-row;
   padding: $space-4 $space-5 $space-4 $space-5;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-result:selected {
   background-color: $fill-selected;
@@ -91,7 +92,7 @@
   height: $icon-huge;
   border-radius: $radius-pill;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-result-action:hover,
 .kelp-result-action:selected {

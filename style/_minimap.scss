@@ -179,6 +179,7 @@
   background-color: pick(rgba(192, 97, 203, 0.34), rgba(145, 65, 172, 0.30));
 }
 .kelp-win-add {
+  transition-duration: $motion;
   color: $text-tertiary;
 }
 .kelp-win-add:hover {
@@ -244,7 +245,7 @@
   padding: 0 $space-2;
   box-shadow: $chip-shadow;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-ws-more-icon {
   icon-size: 12px; /* own: a chevron in a chip on the card's padding */

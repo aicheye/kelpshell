@@ -37,7 +37,7 @@ import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
-import {MOTION_MS, comeOut, goIn, goUnder, isLeaving} from './motion.js';
+import {HOVER_MS, MOTION_MS, comeOut, goIn, goUnder, isLeaving} from './motion.js';
 import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
@@ -2574,7 +2574,7 @@ class Minimap {
             cells.opacity = REST_OPACITY;
             row.connect('notify::hover', () => cells.ease({
                 opacity: row.hover ? 255 : REST_OPACITY,
-                duration: 120,
+                duration: HOVER_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             }));
         }
@@ -3621,7 +3621,7 @@ class MediaCard {
         back.set_pivot_point(0.5, 1);
         back.set_scale(MEDIA_STACK_SCALE, MEDIA_STACK_SCALE);
         edge.connect('notify::hover', () => back.ease({
-            opacity: edge.hover ? 220 : MEDIA_STACK_OPACITY, duration: BAR_MS,
+            opacity: edge.hover ? 220 : MEDIA_STACK_OPACITY, duration: HOVER_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         }));
         this._back = back;
@@ -5092,7 +5092,6 @@ class SystemCard {
 const CHIP_MS = 200;
 // The icon of the microphone chip changes over this long, as the colours
 // of a chip do (stylesheet).
-const CHIP_HOVER_MS = 120;
 
 // A chip of the privacy card: icons and labels in a row, with a click or
 // without. A chip that stops what it stands for ends in a stop button, a
@@ -5457,7 +5456,7 @@ class PrivacyCard {
         const crossed = muted !== (this._mic.hover && !this._micClicked);
         const ease = (actor, shown) => actor.ease({
             opacity: shown ? 255 : 0,
-            duration: animate ? CHIP_HOVER_MS : 0,
+            duration: animate ? HOVER_MS : 0,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
         ease(this._micOn, !crossed);

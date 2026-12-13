@@ -50,7 +50,7 @@
   height: 26px;
   border-radius: $radius-pill;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-overview-button:hover {
   background-color: $fill-hover;
@@ -60,6 +60,7 @@
   background-color: $fill-pressed;
 }
 .kelp-overview-kill {
+  transition-duration: $motion;
   color: pick(#ff7b72, #c01c28);
 }
 .kelp-overview-kill:hover {

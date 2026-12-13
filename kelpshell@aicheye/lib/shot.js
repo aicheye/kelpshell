@@ -47,6 +47,7 @@ import {visibleRect} from './crop.js';
 import {eventMatches} from './keybindings.js';
 import {cornerPicture, piece} from './privacy.js';
 import {WindowRecorder} from './windowrec.js';
+import {HOVER_MS} from './motion.js';
 
 // How dark the panel has everything around the selected area: the value of
 // .screenshot-ui-area-indicator-shade in the stylesheet.
@@ -56,9 +57,8 @@ const SELECT_SHADE = 0.5;
 // parts do.
 const MOVE_MS = 200;
 // The opacity, of 255, of the ring on the window under the pointer while
-// that is not the chosen one, and how long it takes to come and go.
+// that is not the chosen one. It comes and goes over HOVER_MS.
 const HOVER_OPACITY = 130;
-const HOVER_MS = 80;
 // After a window is chosen the pointer has to move this far, px, before a
 // window under it gets that ring again.
 const HOVER_AWAY = 8;

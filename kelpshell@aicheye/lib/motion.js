@@ -17,6 +17,9 @@ import {easeSettled} from './settle.js';
 // px, logical: how far it moves.
 export const SLIDE = 16;
 export const MOTION_MS = MessageTray.ANIMATION_TIME;
+// ms of every change the pointer makes by coming onto an element or leaving
+// it, as $motion of the stylesheet (style/_theme.scss).
+export const HOVER_MS = 120;
 const MODE = Clutter.AnimationMode.EASE_OUT_CUBIC;
 
 // Actors on their way back in.

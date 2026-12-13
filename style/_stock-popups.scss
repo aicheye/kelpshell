@@ -17,6 +17,7 @@
    the shell's own popup. On the material a state is a fill at a low
    opacity. */
 .kelp-menu .icon-button.flat {
+  transition-duration: $motion;
   background-color: transparent;
 }
 .kelp-menu .icon-button.flat:hover {

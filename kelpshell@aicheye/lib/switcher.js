@@ -47,6 +47,7 @@ import {CornerEffect, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './
 import {easeSettled} from './settle.js';
 import {steadyLine} from './text.js';
 import {isHelper} from './tiling.js';
+import {HOVER_MS} from './motion.js';
 
 const BINDINGS = [
     'switch-applications', 'switch-applications-backward',
@@ -68,7 +69,6 @@ const STEP_DROP = 0.03;
 const DIM = [0, 0.28, 0.44, 0.58];  // the darkening of a card 0, 1, 2, 3 places back
 const SHOWN = DIM.length - 1;  // cards further back than this are not shown
 const FAN_MS = 150;            // a card moves to its new place over this long
-const HOVER_MS = 90;
 const HOVER_LIFT = 14;         // px, a card under the pointer rises this far,
 const HOVER_GROW = 1.04;       // grows this much,
 const HOVER_DIM = 0.25;        // and keeps this share of its darkening

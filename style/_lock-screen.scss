@@ -52,6 +52,7 @@
 }
 .kelp-lock .login-dialog-button.switch-user-button,
 .kelp-lock .login-dialog-button.login-dialog-auth-menu-button {
+  transition-duration: $motion;
   border-radius: $radius-control;
   padding: $space-4 $space-5;
   font-size: $text-body;
@@ -146,6 +147,7 @@
    side of the entry: 38px each, so the entry is 264px of the 340px. It is
    shown from the second step of a login on. */
 .kelp-lock .login-dialog-button.cancel-button {
+  transition-duration: $motion;
   padding: $space-4;
   margin: 0 $space-2;
   border-radius: $radius-control;

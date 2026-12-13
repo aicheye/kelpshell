@@ -51,6 +51,7 @@
 /* Menu rows: the window menu. */
 .kelp-menu .popup-menu-item,
 .kelp-menu .popup-menu-item:insensitive {
+  transition-duration: $motion;
   background-color: transparent;
 }
 .kelp-menu .popup-menu-item:hover,
@@ -72,6 +73,7 @@
 .kelp-menu .item-box,
 .kelp-menu .item-box:selected,
 .kelp-menu .item-box:hover {
+  transition-duration: $motion;
   color: $text;
 }
 .kelp-menu .item-box {

@@ -78,7 +78,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {makeFileDraggable} from './dragout.js';
 import {picture} from './picture.js';
 import {besidePlace} from './apart.js';
-import {comeOut, goIn} from './motion.js';
+import {HOVER_MS, comeOut, goIn} from './motion.js';
 import {easeSettled} from './settle.js';
 
 const ATTRIBUTES = 'standard::name,standard::display-name,standard::is-hidden,' +
@@ -130,7 +130,6 @@ const FAN_OUT_MS = 260;     // a file on its way out
 const FAN_IN_MS = 190;      // and back in
 const FAN_OUT_STAGGER = 26; // ms each file leaves after the one before
 const FAN_IN_STAGGER = 18;
-const FAN_HOVER_MS = 120;
 const DRAG_ICON = 56;       // px, the picture that follows the pointer
 const PILE_STEP = 8;        // px between two files of the pile
 const PILE_PAD = 6;         // px over and under the pile
@@ -1063,7 +1062,7 @@ class Fan {
             const scale = chosen ? FAN_HOVER : 1;
             item.icon.ease({
                 scale_x: scale, scale_y: scale,
-                duration: FAN_HOVER_MS,
+                duration: HOVER_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         });

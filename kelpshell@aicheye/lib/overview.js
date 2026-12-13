@@ -52,6 +52,7 @@ import {CornerEffect, CornerOverlay, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thum
 import {visibleRect} from './crop.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
+import {HOVER_MS} from './motion.js';
 
 // Sizes, px before the scale factor.
 const OUTER = 24;              // from the edges of the monitor to the rows
@@ -75,7 +76,6 @@ const MOVE_MS = 200;           // windows to new places after a change
 const SHIFT_MS = 150;          // windows making room for one that is dragged
 const HOVER_GROW = 8;          // px a window under the pointer grows by at its widest side, each way
 const WINDOW_GAP = 24;         // px between two windows of a row: a grown one keeps 8 px from the next
-const HOVER_MS = 140;          // to that size and back, and its buttons in and out
 const CONTROLS_OUT = 0.35;     // share of the buttons' height they stand out of the window's corner
 const CONTROLS_FROM = 0.85;    // the scale the buttons come in from
 // After Close, how long a window may stay before it is taken to be asking.
