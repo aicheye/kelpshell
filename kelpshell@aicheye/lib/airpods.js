@@ -2106,7 +2106,16 @@ export class AirPods {
             // level is given here at once.
             const volume = props.Volume?.deepUnpack();
             const at = this._podsAt(proxy.get_object_path());
-            const kept = at ? this._kept(at) : null;
+            // A new level PipeWire sent, from the output's own: a key or
+            // the slider here. It ends the keeping; sent back, the slider
+            // jumped back to the kept level with each key. Not the kept
+            // level itself, which is the output's too.
+            let kept = at ? this._kept(at) : null;
+            if (kept !== null && volume !== undefined && Math.abs(volume - kept) > 1 &&
+                this._isOutputLevel(at, volume)) {
+                this._keep.delete(at);
+                kept = null;
+            }
             if (kept !== null && (state === 'active' || (volume !== undefined && Math.abs(volume - kept) > 1))) {
                 // The level of the other device, or the transport started:
                 // the one kept here.
@@ -2603,6 +2612,15 @@ export class AirPods {
         log(`${pods.name}: playing from here: the volume here (${level}/${TRANSPORT_VOLUME_MAX})`);
         this._sendVolume(pods, level);
         return true;
+    }
+
+    /** Whether level (of TRANSPORT_VOLUME_MAX) is the one of the AirPods' output. */
+    _isOutputLevel(pods, level) {
+        const sink = this._sinkOf(pods);
+        if (!sink || sink.is_muted)
+            return false;
+        const max = Volume.getMixerControl().get_vol_max_norm();
+        return Math.abs(Math.round(Math.min(1, sink.volume / max) * TRANSPORT_VOLUME_MAX) - level) <= 1;
     }
 
     /** The level kept for pods by resendVolume, while it is kept. */
