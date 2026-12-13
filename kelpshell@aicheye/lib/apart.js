@@ -71,9 +71,10 @@ export function apartRect(rect, rects, {xLo, xHi, yLo, yHi, apart = APART}) {
  * behind. The first window starts about 8 px right of the cards, so the
  * 24 px of a banner would put it over 30 px from them; 12 px still keeps
  * the two edges apart. A null anchor stands for the lower end of the
- * monitor, where the controls card is.
+ * monitor, where the controls card is. alignBottom: its lower edge level
+ * with the anchor's, in place of the middles.
  */
-export function besidePlace(sidebar, width, height, anchor) {
+export function besidePlace(sidebar, width, height, anchor, {alignBottom = false} = {}) {
     const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
     const monitor = Main.layoutManager.primaryMonitor;
     const {y: ay, height: ah} = anchor ?? {y: monitor.y + monitor.height, height: 0};
@@ -83,7 +84,7 @@ export function besidePlace(sidebar, width, height, anchor) {
     const bottom = monitor.y + monitor.height - margin;
     const {x, y} = apartRect({
         x: left,
-        y: Math.max(top, Math.min(ay + ah / 2 - height / 2, bottom - height)),
+        y: Math.max(top, Math.min(alignBottom ? ay + ah - height : ay + ah / 2 - height / 2, bottom - height)),
         width,
         height,
     }, windowRects(sidebar.tiling, monitor.index), {
