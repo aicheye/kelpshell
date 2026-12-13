@@ -6891,10 +6891,15 @@ class VolumeRow {
         // GNOME's output slider shows its popup when the output changes
         // between headphones and speakers, as when AirPods connect or go.
         // The row is hidden for a moment then, so the popup came through.
-        // It does the rest of what it did, the icon.
-        this._gnomeOutput = Main.panel.statusArea.quickSettings?._volumeOutput?._output ?? null;
-        if (this._gnomeOutput?._portChanged) {
-            const gnome = this._gnomeOutput;
+        // It does the rest of what it did, the icon. GNOME makes the slider
+        // after kelpshell starts at a login: looked for each second until
+        // it is there.
+        this._gnomeOutput = null;
+        const quiet = () => {
+            const gnome = Main.panel.statusArea.quickSettings?._volumeOutput?._output;
+            if (!gnome?._portChanged)
+                return false;
+            this._gnomeOutput = gnome;
             gnome._portChanged = function () {
                 const hasHeadphones = this._findHeadphones(this._stream);
                 if (hasHeadphones === this._hasHeadphones)
@@ -6902,7 +6907,14 @@ class VolumeRow {
                 this._hasHeadphones = hasHeadphones;
                 this._updateIcon();
             };
-        }
+            return true;
+        };
+        this._quietId = quiet() ? 0 : GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            if (!quiet())
+                return GLib.SOURCE_CONTINUE;
+            this._quietId = 0;
+            return GLib.SOURCE_REMOVE;
+        });
         // Told each level the slider shows, also the ones AirPods send
         // before PipeWire has them: fn(level, fromUser).
         this._levelWatchers = new Set();
@@ -7285,6 +7297,9 @@ class VolumeRow {
         Main.osdWindowManager.show = this._osdShow;
         Main.osdWindowManager.showAll = this._osdShowAll;
         // Its own method again, from its prototype.
+        if (this._quietId)
+            GLib.source_remove(this._quietId);
+        this._quietId = 0;
         if (this._gnomeOutput)
             delete this._gnomeOutput._portChanged;
         this._endMiss();
