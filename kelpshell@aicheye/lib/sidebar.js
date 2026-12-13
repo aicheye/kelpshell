@@ -1051,11 +1051,15 @@ class KelpMarkedList extends St.Viewport {
 // the next reading, and then jump to its value.
 const FillBar = GObject.registerClass(
 class KelpFillBar extends St.Widget {
-    _init(fillClass, props) {
+    /** knobClass: a knob at the end of the fill, kept inside the bar's ends. */
+    _init(fillClass, props, knobClass = null) {
         super._init(props);
         this._fraction = 0;
         this._fill = new St.Widget({style_class: fillClass});
         this.add_child(this._fill);
+        this._knob = knobClass ? new St.Widget({style_class: knobClass}) : null;
+        if (this._knob)
+            this.add_child(this._knob);
     }
 
     get fill() {
@@ -1082,6 +1086,17 @@ class KelpFillBar extends St.Widget {
             Math.round((content.x2 - content.x1) * this._fraction),
             content.y2 - content.y1);
         this._fill.allocate(fill);
+        if (!this._knob)
+            return;
+        const [, knobW] = this._knob.get_preferred_width(-1);
+        const [, knobH] = this._knob.get_preferred_height(knobW);
+        const width = content.x2 - content.x1;
+        const middle = content.x1 + Math.max(knobW / 2, Math.min(width - knobW / 2, width * this._fraction));
+        const knob = new Clutter.ActorBox();
+        knob.set_origin(Math.round(middle - knobW / 2),
+            Math.round((content.y1 + content.y2 - knobH) / 2));
+        knob.set_size(knobW, knobH);
+        this._knob.allocate(knob);
     }
 });
 
@@ -6985,7 +7000,7 @@ class VolumeFlyout {
         this._bar = new FillBar('kelp-volume-flyout-fill', {
             style_class: 'kelp-volume-flyout-bar',
             y_align: Clutter.ActorAlign.CENTER,
-        });
+        }, 'kelp-volume-flyout-knob');
         // A press anywhere on the card sets the level under the pointer,
         // and a drag from there moves it: the bar alone is 6 px high.
         const surface = new St.BoxLayout({
