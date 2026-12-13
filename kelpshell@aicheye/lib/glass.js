@@ -896,12 +896,18 @@ export class Glass {
             // for one frame, not 164, so the first column would count as
             // under it and its light would show at the edge of the cards
             // in that frame.
-            const box = layer.get_allocation_box();
+            //
+            // The size on the stage, with the scale of the layer and its
+            // parents: the card behind the media card is drawn at 0.92, and
+            // with the size of its box it reached 7 px further right than it
+            // is drawn, over a window with focus 6 px right of the cards.
+            // That window was then in the picture, and its light darkened
+            // the right edge of every card.
+            layer.get_allocation_box();
             const [x, y] = layer.get_transformed_position();
-            if (!Number.isFinite(x) || !Number.isFinite(y))
+            const [width, height] = layer.get_transformed_size();
+            if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height))
                 continue;
-            const width = box.get_width();
-            const height = box.get_height();
             const picture = layer.level > 0
                 ? this._fine[layer.level - 1]
                 : this._pictureAt(x + width / 2, y + height / 2) ?? this._pictures[0];
