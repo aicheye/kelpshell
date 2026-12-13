@@ -37,7 +37,7 @@ import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
 import {EDGE} from './edgefade.js';
-import {MOTION_MS, SLIDE, comeOut, goIn, isLeaving} from './motion.js';
+import {MOTION_MS, SLIDE, comeOut, goIn, goUnder, isLeaving} from './motion.js';
 import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {picture} from './picture.js';
@@ -1331,11 +1331,29 @@ function showBeside(actor) {
     comeOut(actor);
 }
 
-/** Hide a card placed with placeBeside(): it goes back into the sidebar. */
-function hideBeside(actor, onHidden = null) {
+/**
+ * Hide a card placed with placeBeside(): it slides back under the cards
+ * of the sidebar until its right edge is at theirs.
+ */
+function hideBeside(actor, onHidden = null, sidebar = null) {
     if (!actor.visible || isLeaving(actor))
         return;
-    goIn(actor, {
+    const edge = sidebar?.actor?.visible ? sidebar.rightEdge : null;
+    const [x] = actor.get_transformed_position();
+    const distance = edge === null ? 0 : x + actor.width - edge;
+    if (distance <= 0) {
+        goIn(actor, {
+            onStopped: finished => {
+                if (!finished)
+                    return;
+                actor.hide();
+                actor.translation_x = 0;
+                onHidden?.();
+            },
+        });
+        return;
+    }
+    goUnder(actor, distance, {
         onStopped: finished => {
             if (!finished)
                 return;
@@ -1397,7 +1415,7 @@ class Preview {
     }
 
     hide() {
-        hideBeside(this.actor, () => this._clear());
+        hideBeside(this.actor, () => this._clear(), this._sidebar);
     }
 
     _clear() {
@@ -1425,9 +1443,9 @@ const ARRIVE_STAGGER_MS = 25;
 const ARRIVE_SCALE = 0.6;
 
 // Units of a smooth scroll over a card that make one step: the next
-// workspace, the next player. A touchpad gives about 0.4 a frame, 3 to 6
+// workspace, the next player. A touchpad gives about 0.4 a frame, 1 to 6
 // for a swipe.
-const CARD_SCROLL = 2.5;
+const CARD_SCROLL = 1.5;
 // ms with no scroll after a step before a scroll counts again, see
 // ScrollSteps.
 const CARD_SCROLL_QUIET_MS = 300;
@@ -1435,11 +1453,10 @@ const CARD_SCROLL_QUIET_MS = 300;
 /**
  * The steps of a scroll over a card that goes through things one at a
  * time: the workspaces, the players. A notch of a mouse wheel is a step,
- * and so is one swipe of a touchpad. The smooth scroll of a wheel, and
- * the steps of a touchpad, count for nothing. After a step, the scroll moves
- * nothing until none has come for CARD_SCROLL_QUIET_MS: the scroll goes
- * on after the fingers lift, and with the count started again there it
- * went a second step.
+ * and so is one swipe of a touchpad: after a step the swipe moves nothing
+ * more until the fingers lift, or no scroll has come for
+ * CARD_SCROLL_QUIET_MS. The smooth scroll of a wheel, and the steps
+ * of a touchpad, count for nothing.
  */
 class ScrollSteps {
     constructor() {
@@ -1466,6 +1483,13 @@ class ScrollSteps {
         case Clutter.ScrollDirection.SMOOTH: {
             if (wheel)
                 return 0;
+            // The fingers lifted: the next swipe starts its own count.
+            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE) {
+                this._sum = 0;
+                this._held = false;
+                this._at = 0;
+                return 0;
+            }
             const now = GLib.get_monotonic_time();
             const quiet = now - this._at >= CARD_SCROLL_QUIET_MS * 1000;
             this._at = now;
@@ -1474,8 +1498,6 @@ class ScrollSteps {
             this._held = false;
             if (quiet)
                 this._sum = 0;
-            if (event.get_scroll_finish_flags() !== Clutter.ScrollFinishFlags.NONE)
-                return 0;
             // Up and down only: the sideways part of a swipe moves nothing,
             // and a slanting one counts only when it is twice as much up or
             // down as sideways.
@@ -3259,7 +3281,7 @@ class MediaDetails {
     }
 
     hide() {
-        hideBeside(this.actor);
+        hideBeside(this.actor, null, this._sidebar);
     }
 
     /** cover: the media card's cover box, whose picture or icon is shown larger. */
@@ -6762,9 +6784,12 @@ class VolumeFlyout {
             this._icon.gicon = gicon;
         if (top) {
             this._showTop();
-        } else if (!this.actor.visible || isLeaving(this.actor)) {
-            placeBeside(this._sidebar, this.actor, anchor);
-            showBeside(this.actor);
+        } else {
+            if (!this.actor.visible || isLeaving(this.actor)) {
+                placeBeside(this._sidebar, this.actor, anchor);
+                showBeside(this.actor);
+            }
+            this._follow(anchor);
         }
         if (this._hideId)
             GLib.source_remove(this._hideId);
@@ -6772,6 +6797,30 @@ class VolumeFlyout {
             this._hideId = 0;
             this._leave();
             return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /**
+     * Beside the sidebar, the card stays level with anchor while it is
+     * shown: a key pressed as the sidebar collapses showed it beside the
+     * icon where it was in that animation, and it stayed there.
+     */
+    _follow(anchor) {
+        this._anchor = anchor;
+        if (this._followLater)
+            return;
+        this._followLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            const actor = this.actor;
+            if (this._top || !actor.visible || isLeaving(actor) || !this._anchor.mapped) {
+                this._followLater = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            const [, natW] = actor.get_preferred_width(-1);
+            const [, natH] = actor.get_preferred_height(natW);
+            const {x, y} = besidePlace(this._sidebar, natW, natH, anchorRect(this._anchor));
+            if (actor.x !== x || actor.y !== y)
+                actor.set_position(x, y);
+            return GLib.SOURCE_CONTINUE;
         });
     }
 
@@ -6846,7 +6895,7 @@ class VolumeFlyout {
 
     _leave() {
         if (!this._top) {
-            hideBeside(this.actor);
+            hideBeside(this.actor, null, this._sidebar);
             return;
         }
         const actor = this.actor;
@@ -6896,6 +6945,9 @@ class VolumeFlyout {
             GLib.source_remove(this._hideId);
         this._hideId = 0;
         this._hold(false);
+        if (this._followLater)
+            global.compositor.get_laters().remove(this._followLater);
+        this._followLater = 0;
         Main.layoutManager.removeChrome(this.actor);
         this.actor.destroy();
     }
@@ -7965,7 +8017,7 @@ class AirPodsPopup {
     hide() {
         this._stopWaiting();
         this._hideAfter(0);
-        hideBeside(this.actor);
+        hideBeside(this.actor, null, this._sidebar);
     }
 
     _stopWaiting() {
