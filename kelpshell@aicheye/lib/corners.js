@@ -24,10 +24,36 @@
 // The same shader darkens the part of a window that is under the sidebar
 // (theme.shade, see setShade below).
 //
-// The cut is a fragment shader on an offscreen effect. The effect sits on the
+// A Wayland window with one surface is cut by a mask on its texture
+// (MetaShapedTexture.set_mask_texture): an 8-bit picture of the shape at the
+// size of the buffer, drawn by a shader on the GPU whenever that size or the
+// shape changes. The outline and the shade are drawn over the window by an
+// actor in the window actor (CornerOverlay), with the same shader code and
+// the same result for every opaque pixel. Mutter draws the window and the
+// mask in one pass.
+//
+// Mutter draws the part of a window that its client calls opaque without
+// the mask, so a corner the client draws square would stay square. It does
+// that only at an opacity of 255, so the surface has 254: no pixel changes
+// by more than one level of 255. Clutter would draw an actor with an
+// opacity under 255 into a buffer of its own (offscreen-redirect), which is
+// turned off for the surface: it has one child, so there is nothing that
+// could overlap.
+//
+// Every other window, an X11 one (Mutter gives a shaped X11 window a mask of
+// its own), one with a subsurface (a video drawn by the GPU, which the mask
+// of the main surface does not reach) and one with a drawn title bar, is cut
+// by a fragment shader on an offscreen effect. The effect sits on the
 // window's surface actor and not on the window actor, so that anything else
 // in the window actor is left alone: the shadow Mutter draws for an X11
 // window with a server-side frame, and the strip clip from tiling.js.
+//
+// The offscreen effect keeps a copy of the window and a depth and stencil
+// buffer of the same size: seven windows of 1210 x 1453 pixels held 164 MB
+// of graphics memory in their effects (measured), where each mask is 1.7
+// MB. A window with the mask also takes a fifth less graphics time for each
+// frame it draws. Either way the window is no longer opaque to Mutter,
+// which then draws what is under it too.
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
@@ -217,6 +243,259 @@ class KelpThumbnail extends Clutter.Clone {
     }
 });
 
+// Coverage of the shape at a pixel of the mask: the texture coordinates of
+// layer 0 are pixels of the mask.
+const MASK_CODE = `{
+    float kelp_d = kelp_distance(cogl_tex_coord_in[0].xy);
+    cogl_color_out = vec4(clamp(0.5 - kelp_d, 0.0, 1.0));
+}`;
+// The outline and the shade as a colour to draw over the window,
+// premultiplied: the texture coordinates of layer 0 are pixels of the
+// window. For a pixel the window covers fully this is what SHADE_CODE and
+// SHAPE_CODE make of it.
+const OVERLAY_CODE = `{
+    vec2 kelp_p = cogl_tex_coord_in[0].xy;
+    float kelp_d = kelp_distance(kelp_p);
+    float kelp_cover = clamp(0.5 - kelp_d, 0.0, 1.0);
+    float kelp_band = kelp_cover * clamp(0.5 + kelp_d + kelp_width, 0.0, 1.0);
+    float kelp_k = kelp_shade_color.a
+        * (1.0 - smoothstep(kelp_shade_ramp, kelp_shade.y, kelp_p.x))
+        * step(kelp_shade.x, kelp_p.x) * step(kelp_shade.z, kelp_p.y) * step(kelp_p.y, kelp_shade.w);
+    vec4 kelp_out = vec4(kelp_shade_color.rgb, 1.0) * kelp_k * kelp_cover;
+    cogl_color_out = kelp_out * (1.0 - kelp_band * kelp_line.a) + kelp_line * kelp_band;
+}`;
+
+let maskSnippet = null;
+let overlaySnippet = null;
+// A white pixel: layer 0 of the mask and overlay pipelines, which only use
+// its texture coordinates.
+let whitePixel = null;
+// A mask that cuts nothing, for a window that goes back to the effect:
+// set_mask_texture takes no null from JavaScript.
+let fullMask = null;
+
+function coglContext() {
+    return global.stage.context.get_backend().get_cogl_context();
+}
+
+function white() {
+    whitePixel ??= Cogl.Texture2D.new_from_data(coglContext(), 1, 1,
+        Cogl.PixelFormat.RGBA_8888_PRE, 4, new Uint8Array([255, 255, 255, 255]));
+    return whitePixel;
+}
+
+export const HAVE_MASKS = HAVE_SNIPPETS &&
+    typeof Meta.ShapedTexture?.prototype.set_mask_texture === 'function' &&
+    typeof Cogl.Offscreen?.new_with_texture === 'function' &&
+    typeof Cogl.Texture2D?.new_with_format === 'function' &&
+    typeof Clutter.PipelineNode?.new === 'function';
+
+/**
+ * The mask of a window: width x height pixels, opaque inside the rounded
+ * rectangle bounds [x1, y1, x2, y2] with corner radii [top, bottom], all in
+ * pixels of the mask.
+ */
+function drawMask(width, height, bounds, radii) {
+    const context = coglContext();
+    const texture = Cogl.Texture2D.new_with_format(context, width, height, Cogl.PixelFormat.A_8);
+    const target = Cogl.Offscreen.new_with_texture(texture);
+    target.orthographic(0, 0, width, height, -1, 1);
+    maskSnippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, SHAPE_DECLARATIONS, MASK_CODE);
+    const pipeline = Cogl.Pipeline.new(context);
+    pipeline.set_layer_texture(0, white());
+    pipeline.add_snippet(maskSnippet);
+    pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_bounds'), 4, 1, bounds);
+    pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_radius'), 2, 1, radii);
+    target.draw_textured_rectangle(pipeline, 0, 0, width, height, 0, 0, width, height);
+    target.flush();
+    return texture;
+}
+
+/**
+ * Draws the outline of a window and the shade over it, as a child of its
+ * window actor above the surface. The shape is in the actor's units, and
+ * the shader works in pixels of the monitor (the resource scale), as the
+ * offscreen buffer of CornerEffect does.
+ */
+const CornerOverlay = GObject.registerClass(
+class KelpCornerOverlay extends Clutter.Actor {
+    _init() {
+        super._init({reactive: false});
+        this._shape = null;
+    }
+
+    /** As CornerEffect.setShape. */
+    setShape(frame, radius, line, outlineWidth, topRadius) {
+        this._shape = {frame, radius, topRadius, line: line ?? [0, 0, 0, 0], outlineWidth};
+        this._uniformKey = null;
+        this.queue_redraw();
+    }
+
+    vfunc_paint_node(root, _paintContext) {
+        const shape = this._shape;
+        if (!shape)
+            return;
+        if (!this._pipeline) {
+            overlaySnippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
+                SHAPE_DECLARATIONS + SHADE_DECLARATIONS, OVERLAY_CODE);
+            this._pipeline = Cogl.Pipeline.new(coglContext());
+            this._pipeline.set_layer_texture(0, white());
+            this._pipeline.add_snippet(overlaySnippet);
+        }
+        const pipeline = this._pipeline;
+        const f = shape.frame;
+        const scale = Math.max(1, Math.round(this.get_resource_scale()));
+        const key = `${f.join(',')},${shape.radius},${shape.topRadius},${shape.line.join(',')},${shape.outlineWidth},${scale}`;
+        if (key !== this._uniformKey) {
+            this._uniformKey = key;
+            const limit = r => Math.max(0, Math.min(r, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_bounds'), 4, 1,
+                f.map(v => v * scale));
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_radius'), 2, 1,
+                [limit(shape.topRadius) * scale, limit(shape.radius) * scale]);
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_line'), 4, 1, shape.line);
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_width'), 1, 1,
+                [shape.outlineWidth * scale]);
+        }
+        const shaded = this._setShade(pipeline, scale);
+        const node = Clutter.PipelineNode.new(pipeline);
+        root.add_child(node);
+        // Only where there is something to draw: the band along the edge
+        // that holds the corners and the outline, and the shaded part.
+        const edge = Math.max(shape.radius, shape.topRadius, shape.outlineWidth) + 2;
+        const add = (x1, y1, x2, y2) => {
+            x1 = Math.max(x1, f[0]);
+            y1 = Math.max(y1, f[1]);
+            x2 = Math.min(x2, f[2]);
+            y2 = Math.min(y2, f[3]);
+            if (x2 <= x1 || y2 <= y1)
+                return;
+            node.add_texture_rectangle(new Clutter.ActorBox({x1, y1, x2, y2}),
+                x1 * scale, y1 * scale, x2 * scale, y2 * scale);
+        };
+        if (shaded) {
+            const [x1, x2] = shaded;
+            add(x1, f[1], x2, f[3]);
+            add(f[0], f[1], x1, f[1] + edge);
+            add(f[0], f[3] - edge, x1, f[3]);
+            add(x2, f[1], f[2], f[1] + edge);
+            add(x2, f[3] - edge, f[2], f[3]);
+            add(f[0], f[1] + edge, Math.min(x1, f[0] + edge), f[3] - edge);
+            add(Math.max(x2, f[2] - edge), f[1] + edge, f[2], f[3] - edge);
+        } else {
+            add(f[0], f[1], f[2], f[1] + edge);
+            add(f[0], f[3] - edge, f[2], f[3]);
+            add(f[0], f[1] + edge, f[0] + edge, f[3] - edge);
+            add(f[2] - edge, f[1] + edge, f[2], f[3] - edge);
+        }
+    }
+
+    /**
+     * The shade for this paint, as in CornerEffect._setShade. Returns the
+     * part of the actor it covers, [x1, x2], or null for none.
+     */
+    _setShade(pipeline, scale) {
+        let range = [0, 1, 0, 0];
+        let ramp = 0;
+        let color = [0, 0, 0, 0];
+        let covered = null;
+        if (shade && alonePaints === 0) {
+            const [ax, ay] = this.get_transformed_position();
+            const [aw, ah] = this.get_transformed_size();
+            const kx = aw > 0 ? this.width / aw : 1;
+            const ky = ah > 0 ? this.height / ah : 1;
+            const lx = x => (x - ax) * kx;
+            const ly = y => (y - ay) * ky;
+            const none = lx(shade.x1);
+            if (none > 0 && Number.isFinite(none)) {
+                range = [lx(shade.x0) * scale, none * scale, ly(shade.y0) * scale, ly(shade.y1) * scale];
+                ramp = lx(shade.ramp) * scale;
+                color = [...shade.color, shade.strength];
+                if (shade.strength > 0)
+                    covered = [Math.max(0, lx(shade.x0)), none];
+            }
+        }
+        const key = `${range.join(',')},${ramp},${color.join(',')}`;
+        if (key !== this._shadeKey) {
+            this._shadeKey = key;
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_shade'), 4, 1, range);
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_shade_ramp'), 1, 1, [ramp]);
+            pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_shade_color'), 4, 1, color);
+        }
+        return covered;
+    }
+});
+
+/**
+ * The cut of a Wayland window with one surface: the mask on its texture
+ * and the overlay over it.
+ */
+class MaskedWindow {
+    constructor(actor, surface) {
+        this._actor = actor;
+        this._texture = actor.get_texture();
+        this._overlay = new CornerOverlay();
+        this._overlay.add_constraint(new Clutter.BindConstraint({
+            source: actor, coordinate: Clutter.BindCoordinate.SIZE,
+        }));
+        actor.insert_child_above(this._overlay, surface);
+        this._surface = surface;
+        this._redirect = surface.offscreen_redirect;
+        surface.offscreen_redirect = 0;
+        surface.opacity = 254;
+        this._shape = null;
+        this._maskKey = null;
+        this._texture.connectObject('size-changed', () => this._syncMask(), this);
+        actor.connectObject('notify::width', () => this._syncMask(), this);
+    }
+
+    /** As CornerEffect.setShape. */
+    setShape(frame, radius, line, outlineWidth, topRadius) {
+        const key = `${frame.join(',')},${radius},${line?.join('/')},${outlineWidth},${topRadius}`;
+        if (key === this._shapeKey)
+            return;
+        this._shapeKey = key;
+        this._shape = {frame, radius, topRadius};
+        this._overlay.setShape(frame, radius, line, outlineWidth, topRadius);
+        this._syncMask();
+    }
+
+    /** The mask at the size of the buffer the window has now. */
+    _syncMask() {
+        const shape = this._shape;
+        const content = this._texture.get_texture();
+        if (!shape || !content || this._actor.width <= 0)
+            return;
+        const width = content.get_width();
+        const height = content.get_height();
+        // Pixels of the buffer for each unit of the actor.
+        const scale = width / this._actor.width;
+        const f = shape.frame.map(v => v * scale);
+        const limit = r => Math.max(0, Math.min(r * scale, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
+        const radii = [limit(shape.topRadius), limit(shape.radius)];
+        const key = `${width},${height},${f.join(',')},${radii.join(',')}`;
+        if (key === this._maskKey)
+            return;
+        this._maskKey = key;
+        this._texture.set_mask_texture(drawMask(width, height, f, radii));
+    }
+
+    queueRepaint() {
+        this._overlay.queue_redraw();
+    }
+
+    destroy() {
+        this._texture.disconnectObject(this);
+        this._actor.disconnectObject(this);
+        this._surface.opacity = 255;
+        this._surface.offscreen_redirect = this._redirect;
+        fullMask ??= Cogl.Texture2D.new_from_data(coglContext(), 1, 1, Cogl.PixelFormat.A_8, 1,
+            new Uint8Array([255]));
+        this._texture.set_mask_texture(fullMask);
+        this._overlay.destroy();
+    }
+}
+
 export const CornerEffect = GObject.registerClass(
 class KelpCornerEffect extends Clutter.OffscreenEffect {
     /** The shader. A subclass that draws more than the shape gives its own. */
@@ -376,8 +655,10 @@ export class Corners {
     }
 
     enable() {
-        this._surfaces = new Map();   // window -> surface actor that has the effect
+        this._surfaces = new Map();   // window -> surface actor of a window that is cut
+        this._masked = new Map();     // window -> MaskedWindow, for those cut by a mask
         this._actors = new WeakSet(); // window actors whose children are watched
+        this._containers = new WeakSet(); // surface actors whose children are watched
         global.display.connectObject(
             'window-created', (_d, win) => this._watch(win), this);
         for (const win of global.display.list_all_windows())
@@ -393,7 +674,9 @@ export class Corners {
         for (const win of [...this._surfaces.keys()])
             this._clear(win);
         this._surfaces = null;
+        this._masked = null;
         this._actors = null;
+        this._containers = null;
     }
 
     /** Whether the window is cut to its frame, so nothing it draws past that shows. */
@@ -413,6 +696,8 @@ export class Corners {
             this._sync(win);
         for (const surface of this._surfaces?.values() ?? [])
             surface.get_effect(EFFECT)?.queue_repaint();
+        for (const masked of this._masked?.values() ?? [])
+            masked.queueRepaint();
     }
 
     _watch(win) {
@@ -434,6 +719,7 @@ export class Corners {
         // square for the length of the close animation. It goes with the
         // actor.
         this._surfaces.delete(win);
+        this._masked.delete(win);
         win.disconnectObject(this);
         win.get_compositor_private()?.disconnectObject(this);
     }
@@ -459,8 +745,14 @@ export class Corners {
         if (!this._actors.has(actor)) {
             this._actors.add(actor);
             actor.connectObject(
-                'child-added', () => this._sync(win),
-                'destroy', () => this._surfaces?.delete(win),
+                'child-added', (_a, child) => {
+                    if (!(child instanceof CornerOverlay))
+                        this._sync(win);
+                },
+                'destroy', () => {
+                    this._surfaces?.delete(win);
+                    this._masked?.delete(win);
+                },
                 this);
         }
         const crop = cropOf(this._config, win);
@@ -470,12 +762,34 @@ export class Corners {
             this._clear(win);
         if (!surface)
             return;
+        // A subsurface that comes or goes changes how the window is cut.
+        if (!this._containers.has(surface)) {
+            this._containers.add(surface);
+            surface.connectObject(
+                'child-added', () => this._sync(win),
+                'child-removed', () => this._sync(win),
+                this);
+        }
+        this._surfaces.set(win, surface);
+        const masks = HAVE_MASKS && crop.bar === 0 && surface.get_n_children() === 1 &&
+            win.get_client_type() === Meta.WindowClientType.WAYLAND && !!actor.get_texture();
 
         let effect = surface.get_effect(EFFECT);
-        if (!effect) {
+        let masked = this._masked.get(win) ?? null;
+        if (masks && effect) {
+            surface.remove_effect(effect);
+            effect = null;
+        } else if (!masks && masked) {
+            masked.destroy();
+            this._masked.delete(win);
+            masked = null;
+        }
+        if (masks && !masked) {
+            masked = new MaskedWindow(actor, surface);
+            this._masked.set(win, masked);
+        } else if (!masks && !effect) {
             effect = new CornerEffect();
             surface.add_effect_with_name(EFFECT, effect);
-            this._surfaces.set(win, surface);
         }
         const frame = drawnFrame(win);
         const buffer = win.get_buffer_rect();
@@ -495,15 +809,22 @@ export class Corners {
             line = BAR_LINE;
         else if (outlined)
             line = isLight() ? OUTLINE_LIGHT : OUTLINE;
-        effect.setShape(
-            [x + crop.left, y + crop.top - (bar ? crop.bar : 0),
-                x + frame.width - crop.right, y + frame.height - crop.bottom],
-            radius, line, scale, radius, bar ? y + crop.top : null);
+        const shape = [x + crop.left, y + crop.top - (bar ? crop.bar : 0),
+            x + frame.width - crop.right, y + frame.height - crop.bottom];
+        if (masked)
+            masked.setShape(shape, radius, line, scale, radius);
+        else
+            effect.setShape(shape, radius, line, scale, radius, bar ? y + crop.top : null);
     }
 
     _clear(win) {
         const surface = this._surfaces.get(win);
         this._surfaces.delete(win);
+        this._masked.get(win)?.destroy();
+        this._masked.delete(win);
+        surface?.disconnectObject(this);
+        if (surface)
+            this._containers.delete(surface);
         if (surface?.get_effect(EFFECT))
             surface.remove_effect_by_name(EFFECT);
     }
