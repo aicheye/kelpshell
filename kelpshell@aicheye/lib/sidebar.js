@@ -4557,10 +4557,11 @@ class MediaCard {
      * player is shown (see _fetchCovers), so a switch between players
      * shows the cover at once.
      *
-     * A web address is fetched with Soup. GIO's http backend goes through
-     * gvfsd-http, and after that daemon exits and starts again the shell
-     * keeps a mount that no longer exists ("Object does not exist at path
-     * /org/gtk/vfs/mount/1"), so every later cover failed.
+     * A web address is fetched with Soup. GIO's http backend makes one
+     * gvfsd-http mount per address, and the shell keeps its lookup of an
+     * address to a mount after gvfsd-http drops that mount: on 2026-12-13
+     * every Spotify cover failed with "Object does not exist at path
+     * /org/gtk/vfs/mount/1" while gvfsd-http ran and held mounts 2 to 10.
      */
     _fetchCover(url, done) {
         const kept = this._covers.get(url);
