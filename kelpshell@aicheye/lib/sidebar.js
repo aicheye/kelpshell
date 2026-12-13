@@ -8481,12 +8481,6 @@ export class Sidebar {
                     }
                     a.cards(cs);
                 }
-                if (!a.windowsOn) {
-                    if (a.elapsed < a.windowsAt)
-                        return true;
-                    a.windowsOn = true;
-                    a.windows();
-                }
                 if (a.waiting)
                     return true;
                 if (!a.windowsDone) {
@@ -8902,8 +8896,8 @@ export class Sidebar {
         this.actor.height = monitor.height;
         this.actor.remove_all_transitions();
         // The strut is the room the windows leave for the cards. It takes
-        // its new width in one step: at the start of the windows' part of
-        // an animation when it gets narrower, at the end when it gets wider.
+        // its new width in one step: at the start of an animation when it
+        // gets narrower, at the end when it gets wider.
         // The cards' shadows end EDGE px before the windows start, where
         // the room between the two leaves the shadows faint by then. The
         // cut goes with the cards, as the windows do.
@@ -8937,7 +8931,7 @@ export class Sidebar {
                 most: COLLAPSE_STEP_FRAMES * 1000 / rate,
                 cardsAt: grow ? WINDOWS_MS / 2 : 0,
                 windowsAt: grow ? 0 : COLLAPSE_MS / 2,
-                cardsOn: false, windowsOn: grow, windowsDone: false,
+                cardsOn: false, windowsDone: false,
                 waiting: false,
                 cards: share => {
                     this.actor.width = a.from + (a.to - a.from) * share;
@@ -8965,7 +8959,9 @@ export class Sidebar {
                         if (this._widening !== a)
                             return;
                         a.waiting = false;
-                        a.windowsAt = a.elapsed;
+                        // Not before windowsAt: windows that get wider
+                        // wait for the cards to have narrowed.
+                        a.windowsAt = Math.max(a.elapsed, a.windowsAt);
                         animator.add(this._widthItem);
                     });
                 },
@@ -8987,9 +8983,15 @@ export class Sidebar {
                 fade?.follow(this.actor.width, [
                     Math.min(this._strutWidth, width), Math.max(this._strutWidth, width),
                 ]);
-                if (grow)
-                    a.windows();
-                else
+                // The windows are asked for their new frames now in both
+                // directions. Asked at windowsAt when they get wider, the
+                // time their clients took to draw the new size came in the
+                // middle of a collapse, a pause with the cards at their
+                // place and the windows not yet moving, and a collapse
+                // took that much longer than an expansion. The cards move
+                // meanwhile when they go first.
+                a.windows();
+                if (!grow)
                     animator.add(this._widthItem);
             });
         } else {
