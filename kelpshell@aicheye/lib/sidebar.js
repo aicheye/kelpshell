@@ -179,9 +179,21 @@ const Reveal = GObject.registerClass({
         });
     }
 
+    /**
+     * How the height is rounded to a pixel: Math.floor while the line
+     * closes and Math.ceil while it opens, set with the easing. A line
+     * that closes while another as tall opens then takes, with it, the
+     * same height in every frame (floor(h * s) + ceil(h * (1 - s)) is h),
+     * and what is under the two does not move by a pixel and back.
+     */
+    set rounding(fn) {
+        this._rounding = fn;
+    }
+
     vfunc_get_preferred_height(forWidth) {
         const [min, nat] = super.vfunc_get_preferred_height(forWidth);
-        return [Math.round(min * this.share), Math.round(nat * this.share)];
+        const round = this._rounding ?? Math.round;
+        return [round(min * this.share), round(nat * this.share)];
     }
 
     vfunc_allocate(box) {
@@ -2146,6 +2158,7 @@ class Minimap {
             return;
         if (!open)
             row._caption.text = before.text;
+        row._reveal.rounding = open ? Math.ceil : Math.floor;
         row._reveal.ease_property('share', open, {
             duration: CAPTION_MS,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
