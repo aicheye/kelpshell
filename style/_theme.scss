@@ -106,9 +106,9 @@ $icon-medium: 20px;        // an icon that leads a launcher result or a media co
 $icon-large: 24px;
 $icon-huge: 32px;
 
-// Motion of a state change (hover, press), ms. What comes and goes, moves
-// or changes size uses lib/motion.js and lib/settle.js.
-$motion-fast: 80ms;
+// Motion of a state change (hover, press), ms: one speed for every
+// element. What comes and goes, moves or changes size uses lib/motion.js
+// and lib/settle.js.
 $motion: 120ms;
 
 // Rows of a menu or a popup (lib/ui.js menuRow()). As libadwaita's: 32px

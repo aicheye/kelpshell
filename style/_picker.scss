@@ -21,7 +21,7 @@
   padding: $space-3 0;
   border-radius: inset($radius-card-row, $space-1);
   color: $text-secondary;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-picker-tab:hover {
   color: $text;
@@ -84,7 +84,7 @@
   padding: $space-3 0;
   border-radius: inset($radius-card-row, $space-1);
   color: $text-tertiary;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-picker-section:hover {
   color: $text;
@@ -96,7 +96,7 @@
 }
 .kelp-glyph {
   border-radius: 8px; /* own: a glyph tile */
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-glyph:selected {
   background-color: $fill-selected;

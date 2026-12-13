@@ -440,6 +440,7 @@
 }
 
 .kelp-win-add {
+  transition-duration: 120ms;
   color: rgba(0, 0, 0, 0.42);
 }
 
@@ -514,7 +515,7 @@
   padding: 0 4px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-ws-more-icon {
@@ -1255,7 +1256,7 @@
 .kelp-row {
   border-radius: 9px;
   padding: 6px 12px;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-row:hover,
@@ -1332,7 +1333,7 @@
 .kelp-tile-main,
 .kelp-tile-more {
   border-radius: 9px;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-tile-main {
@@ -1427,7 +1428,7 @@
   padding: 6px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-slider-icon:hover {
@@ -1457,7 +1458,7 @@
   border-radius: 99px;
   background-color: rgba(0, 0, 0, 0.05);
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-panel-button:hover,
@@ -1535,7 +1536,7 @@
   padding: 6px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-month-step:hover,
@@ -1558,7 +1559,7 @@
 .kelp-day {
   height: 36px;
   border-radius: 9px;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-day:hover,
@@ -1620,7 +1621,7 @@
   font-size: 12px;
   font-weight: 700;
   color: rgba(0, 0, 0, 0.62);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-heading-button:hover,
@@ -1652,7 +1653,7 @@
   padding: 4px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.62);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-row-disclosure:hover {
@@ -1697,6 +1698,7 @@
 }
 
 .kelp-win-menu-kill {
+  transition-duration: 120ms;
   color: #c01c28;
 }
 
@@ -1817,6 +1819,7 @@
 .kelp-launcher-entry,
 .kelp-launcher-entry:hover,
 .kelp-launcher-entry:focus {
+  transition-duration: 120ms;
   font-size: 15px;
   color: #101114;
   caret-color: #101114;
@@ -1840,7 +1843,7 @@
 .kelp-result {
   border-radius: 9px;
   padding: 8px 12px 8px 12px;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-result:selected {
@@ -1903,7 +1906,7 @@
   height: 32px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-result-action:hover,
@@ -1964,7 +1967,7 @@
 }
 
 .kelp-fan-name {
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-fan-name:selected {
@@ -2031,7 +2034,7 @@
   padding: 6px 0;
   border-radius: 7px;
   color: rgba(0, 0, 0, 0.62);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-picker-tab:hover {
@@ -2108,7 +2111,7 @@
   padding: 6px 0;
   border-radius: 7px;
   color: rgba(0, 0, 0, 0.42);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-picker-section:hover {
@@ -2123,7 +2126,7 @@
 
 .kelp-glyph {
   border-radius: 8px; /* own: a glyph tile */
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-glyph:selected {
@@ -2300,7 +2303,7 @@
 .kelp-switcher-icon {
   border-radius: 9px;
   padding: 6px;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-switcher-icon:hover {
@@ -2379,7 +2382,7 @@
   height: 26px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.8);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-overview-button:hover {
@@ -2392,6 +2395,7 @@
 }
 
 .kelp-overview-kill {
+  transition-duration: 120ms;
   color: #c01c28;
 }
 
@@ -2424,6 +2428,7 @@
    the shell's own popup. On the material a state is a fill at a low
    opacity. */
 .kelp-menu .icon-button.flat {
+  transition-duration: 120ms;
   background-color: transparent;
 }
 
@@ -2494,6 +2499,7 @@
 /* Menu rows: the window menu. */
 .kelp-menu .popup-menu-item,
 .kelp-menu .popup-menu-item:insensitive {
+  transition-duration: 120ms;
   background-color: transparent;
 }
 
@@ -2518,6 +2524,7 @@
 .kelp-menu .item-box,
 .kelp-menu .item-box:selected,
 .kelp-menu .item-box:hover {
+  transition-duration: 120ms;
   color: #1c1e22;
 }
 
@@ -2631,7 +2638,7 @@
   border-radius: 7px;
   color: rgba(0, 0, 0, 0.62);
   background-color: transparent;
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-shot .screenshot-ui-shot-cast-button:hover,
@@ -2714,7 +2721,7 @@
   border: 1px solid rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-shot .screenshot-ui-close-button:hover {
@@ -2794,7 +2801,7 @@
   padding: 12px;
   border-radius: 9px;
   background-color: rgba(0, 0, 0, 0.05);
-  transition-duration: 80ms;
+  transition-duration: 120ms;
 }
 
 .kelp-note:hover,
@@ -2881,6 +2888,7 @@
 .kelp-banner .message-header .message-close-button,
 .kelp-banner .message-header .message-expand-button,
 .kelp-note-close {
+  transition-duration: 120ms;
   margin: 0;
   padding: 2px;
   border-radius: 99px;
@@ -3284,6 +3292,7 @@
 
 .kelp-lock .login-dialog-button.switch-user-button,
 .kelp-lock .login-dialog-button.login-dialog-auth-menu-button {
+  transition-duration: 120ms;
   border-radius: 10px;
   padding: 8px 12px;
   font-size: 13px;
@@ -3388,6 +3397,7 @@
    side of the entry: 38px each, so the entry is 264px of the 340px. It is
    shown from the second step of a login on. */
 .kelp-lock .login-dialog-button.cancel-button {
+  transition-duration: 120ms;
   padding: 8px;
   margin: 0 4px;
   border-radius: 10px;

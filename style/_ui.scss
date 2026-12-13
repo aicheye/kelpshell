@@ -5,7 +5,7 @@
 .kelp-row {
   border-radius: $radius-popup-row;
   padding: $row-padding-y $row-padding-x;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-row:hover,
 .kelp-row:selected {
@@ -70,7 +70,7 @@
 .kelp-tile-main,
 .kelp-tile-more {
   border-radius: $tile-radius;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-tile-main {
   padding: $tile-padding;
@@ -147,7 +147,7 @@
   padding: $space-3;
   border-radius: $radius-pill;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-slider-icon:hover {
   background-color: $fill-hover;
@@ -172,7 +172,7 @@
   border-radius: $radius-pill;
   background-color: $fill-subtle;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-panel-button:hover,
 .kelp-panel-button:selected {
@@ -239,7 +239,7 @@
   padding: $space-3;
   border-radius: $radius-pill;
   color: $icon;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-month-step:hover,
 .kelp-month-step:selected {
@@ -258,7 +258,7 @@
 .kelp-day {
   height: $row-height + $space-2;
   border-radius: $tile-radius;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-day:hover,
 .kelp-day:selected {
@@ -309,7 +309,7 @@
   font-size: $text-small;
   font-weight: $weight-bold;
   color: $text-secondary;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-heading-button:hover,
 .kelp-heading-button:selected {
@@ -337,7 +337,7 @@
   padding: $space-2;
   border-radius: $radius-pill;
   color: $text-secondary;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-row-disclosure:hover {
   background-color: $fill-hover;

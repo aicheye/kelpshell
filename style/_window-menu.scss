@@ -11,6 +11,7 @@
   padding: $space-3 $space-5;
 }
 .kelp-win-menu-kill {
+  transition-duration: $motion;
   color: pick(#ff7b72, #c01c28);
 }
 .kelp-win-menu-kill:hover,

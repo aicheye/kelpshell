@@ -76,7 +76,7 @@
   border-radius: inset($radius-panel, $space-4 + $space-2, $border);
   color: $text-secondary;
   background-color: transparent;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-shot .screenshot-ui-shot-cast-button:hover,
 .kelp-shot .screenshot-ui-shot-cast-button:focus,
@@ -146,7 +146,7 @@
   border: $border solid $line;
   color: $icon;
   box-shadow: $chip-shadow;
-  transition-duration: $motion-fast;
+  transition-duration: $motion;
 }
 .kelp-shot .screenshot-ui-close-button:hover {
   background-color: $chip-hover;
