@@ -1,3 +1,4 @@
+@charset "UTF-8";
 /* Kelpshell
  *
  * Text:        #f4f4f6, secondary 62% white, tertiary 40% white
@@ -1419,6 +1420,13 @@
 
 .kelp-slider-icon:hover {
   background-color: rgba(0, 0, 0, 0.07);
+}
+
+/* The knob at the top of its range is centred under the › of a row with
+   one: the ›'s padding plus half its glyph, less the row's spacing and the
+   knob's radius (-slider-handle-radius in _controls.scss). */
+.kelp-slider-end {
+  width: 3px;
 }
 
 .kelp-slider-row .kelp-tile-more {

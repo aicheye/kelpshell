@@ -246,13 +246,11 @@ export function sliderRow({more = false} = {}) {
 }
 
 /**
- * The end of a slider row without a › among rows with it. The row's
- * spacing before it pulls the slider in, so that at the top of its range
- * the knob ends a little past the ›s of the other rows, short of the
- * card's padding.
+ * The end of a slider row without a ›: room that puts the knob, at the top
+ * of its range, in line with the › of the rows that have one.
  */
 export function sliderEnd() {
-    return new St.Widget({width: 0});
+    return new St.Widget({style_class: 'kelp-slider-end'});
 }
 
 /** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
