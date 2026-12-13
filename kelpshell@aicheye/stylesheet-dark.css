@@ -1076,7 +1076,8 @@
   padding: 0 8px 0 0;
 }
 
-.kelp-volume-mute {
+.kelp-volume-mute,
+.kelp-volume-flyout-icon {
   padding: 6px 8px;
 }
 
@@ -1137,7 +1138,8 @@
 /* The red of a volume key pressed again and again while muted or at full
    volume (VolumeRow._miss), as the fingerprint's for a finger that does
    not match. */
-.kelp-volume-mute {
+.kelp-volume-mute,
+.kelp-volume-flyout-icon {
   -kelp-fail-color: #ff7b72;
 }
 

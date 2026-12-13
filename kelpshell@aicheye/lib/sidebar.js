@@ -6715,6 +6715,7 @@ class VolumeFlyout {
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
         this._top = false;   // shown at the top of a fullscreen window, see _showTop
+        this._held = false;  // direct scanout held off, see _hold
         this._unwatchMenus = watchMenus(() => {
             if (anyMenuOpen())
                 this.hide();
@@ -6736,6 +6737,9 @@ class VolumeFlyout {
             // and shown again the other way.
             this.actor.remove_all_transitions();
             this.actor.hide();
+            this.actor.translation_y = 0;
+            this._leaving = false;
+            this._hold(false);
         }
         this._top = top;
         this._icon.visible = top;
@@ -6769,6 +6773,7 @@ class VolumeFlyout {
         const monitor = Main.layoutManager.primaryMonitor;
         const coming = !actor.visible || actor.opacity === 0 || this._leaving;
         this._leaving = false;
+        this._hold(true);
         actor.x = this._topX();
         actor.y = monitor.y + this._sidebar.config.values.sidebar.margin * s;
         if (!coming && !actor.get_transition('translation-y'))
@@ -6784,6 +6789,21 @@ class VolumeFlyout {
             opacity: 255, translation_y: 0,
             duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
+    }
+
+    /**
+     * Over a fullscreen window the compositor can give the display that
+     * window alone and skip everything else, this card too. While the
+     * card is there, it is told not to, as GNOME's own volume popup does.
+     */
+    _hold(on) {
+        if (on === this._held)
+            return;
+        this._held = on;
+        if (on)
+            global.compositor.disable_unredirect();
+        else
+            global.compositor.enable_unredirect();
     }
 
     /** x of the card at the top: the middle of the monitor right of the peeked cards. */
@@ -6827,6 +6847,7 @@ class VolumeFlyout {
                 this._leaving = false;
                 actor.hide();
                 actor.translation_y = 0;
+                this._hold(false);
             },
         });
     }
@@ -6857,6 +6878,7 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
+        this._hold(false);
         Main.layoutManager.removeChrome(this.actor);
         this.actor.destroy();
     }
@@ -6988,7 +7010,13 @@ class VolumeRow {
         const kind = level > 0
             ? outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream)) : null;
         const icon = kind ?? `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
-        this._showIcon(typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon, kind !== null);
+        // To muted at once, and back from it on the same output: that is a
+        // key or the slider, not AirPods that connect.
+        const muted = level <= 0;
+        const now = muted || (this._iconMuted && this._iconStream === stream);
+        this._iconMuted = muted;
+        this._iconStream = stream;
+        this._showIcon(typeof icon === 'string' ? Gio.ThemedIcon.new(icon) : icon, kind !== null, now);
     }
 
     /**
@@ -6997,16 +7025,16 @@ class VolumeRow {
      * ICON_SETTLE_MS: as AirPods connect, the output, its volume and the
      * AirPods' state change a few times within a second, and the icon went
      * from one to the other with each. A change of the level alone is
-     * shown at once.
+     * shown at once, and so is any change when now is true.
      */
-    _showIcon(gicon, isKind) {
+    _showIcon(gicon, isKind, now = false) {
         const shown = this._icon.gicon;
         if (shown?.equal(gicon)) {
             this._cancelIcon();
             return;
         }
         const sameKind = !isKind && !this._iconIsKind;
-        if (!shown || sameKind) {
+        if (!shown || sameKind || now) {
             this._cancelIcon();
             this._icon.gicon = gicon;
             this._iconIsKind = isKind;
@@ -7097,7 +7125,9 @@ class VolumeRow {
             this._miss();
             return;
         }
-        const icon = this._icon;
+        // Over a fullscreen window the icon of the card at the top; the
+        // one of the sidebar is out of sight.
+        const icon = this._flyout.icon.mapped ? this._flyout.icon : this._icon;
         if (!icon.mapped)
             return;
         icon.set_pivot_point(0.5, 0.5);
@@ -7122,7 +7152,13 @@ class VolumeRow {
      */
     _miss() {
         this._endMiss(false);
-        const icon = this._icon;
+        // The speaker icons in sight: the sidebar's, and over a fullscreen
+        // window the one of the card at the top. The first one in sight
+        // gives the red and drives the timeline, which an actor out of
+        // sight would not.
+        const icons = [this._icon, this._flyout.icon].filter(a => a.mapped);
+        if (!icons.length)
+            return;
         const bar = this._flyout.bar;
         const fill = this._flyout.fill;
         const rgba = c => `rgba(${c.red}, ${c.green}, ${c.blue}, ${c.alpha / 255})`;
@@ -7132,24 +7168,21 @@ class VolumeRow {
             blue: Math.round(from.blue + (to.blue - from.blue) * k),
             alpha: Math.round(from.alpha + (to.alpha - from.alpha) * k),
         });
-        const node = this._mute.get_theme_node();
-        const [found, fail] = node.lookup_color('-kelp-fail-color', false);
+        const [found, fail] = icons[0].get_theme_node().lookup_color('-kelp-fail-color', true);
         if (!found)
             return;
-        const top = this._flyout.icon.mapped ? this._flyout.icon : null;
-        const iconColor = icon.get_theme_node().get_foreground_color();
-        const topColor = top?.get_theme_node().get_foreground_color();
+        const iconColors = icons.map(a => a.get_theme_node().get_foreground_color());
         const barColor = bar.mapped ? bar.get_theme_node().get_background_color() : null;
         const fillColor = fill.mapped ? fill.get_theme_node().get_background_color() : null;
         const failTrack = {red: fail.red, green: fail.green, blue: fail.blue, alpha: Math.round(fail.alpha * MISS_TRACK_ALPHA)};
-        const shaken = [icon, bar, ...top ? [top] : []];
-        const timeline = new Clutter.Timeline({actor: this._mute, duration: MISS_FADE_MS});
+        const shaken = [...icons, bar];
+        const timeline = new Clutter.Timeline({actor: icons[0], duration: MISS_FADE_MS});
         timeline.connect('new-frame', () => {
             const ms = timeline.get_elapsed_time();
             const k = 1 - Math.min(1, ms / MISS_FADE_MS);
-            icon.style = `color: ${rgba(mix(iconColor, fail, k))};`;
-            if (top)
-                top.style = `color: ${rgba(mix(topColor, fail, k))};`;
+            icons.forEach((a, i) => {
+                a.style = `color: ${rgba(mix(iconColors[i], fail, k))};`;
+            });
             if (barColor)
                 bar.style = `background-color: ${rgba(mix(barColor, failTrack, k))};`;
             if (fillColor)
@@ -7163,7 +7196,8 @@ class VolumeRow {
         timeline.connect('completed', () => this._endMiss(false));
         this._missTimeline = timeline;
         this._missShaken = shaken;
-        icon.style = `color: ${rgba(fail)};`;
+        for (const a of icons)
+            a.style = `color: ${rgba(fail)};`;
         timeline.start();
     }
 
