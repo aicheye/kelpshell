@@ -3212,6 +3212,10 @@ class Minimap {
 const BAR_MS = 200;
 // With no position to show, the bar closes after this time without one.
 const BAR_CLOSE_MS = 900;
+// After a seek, positions the player gives more than SEEK_SLACK_US (us) from
+// the new one are passed over for SEEK_HOLD_MS, see MediaCard._beforeSeek().
+const SEEK_HOLD_MS = 2000;
+const SEEK_SLACK_US = 2000000;
 
 /** m:ss, or h:mm:ss from an hour on, for a time in microseconds. */
 function clockTime(us) {
@@ -3227,6 +3231,24 @@ function clockTime(us) {
  * pointer is on it: a large cover, the title and artist, and how
  * far the track has played. It is placed and shown as the window preview is.
  */
+/**
+ * The bar of a track's position: the slider of the volume and the
+ * brightness, with its bar and handle. A scroll over it is the card's,
+ * which goes to another player, not a move of the handle.
+ */
+const MediaSlider = GObject.registerClass(
+class KelpMediaSlider extends Slider {
+    _init() {
+        super._init(0);
+        this.add_style_class_name('kelp-slider');
+        this.x_expand = true;
+    }
+
+    vfunc_scroll_event() {
+        return Clutter.EVENT_PROPAGATE;
+    }
+});
+
 class MediaDetails {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -3234,10 +3256,9 @@ class MediaDetails {
         this._title = label('', 'kelp-media-details-title');
         this._artist = label('', 'kelp-media-details-artist');
         this._album = label('', 'kelp-media-details-album');
-        this._progress = new FillBar('kelp-media-progress-fill', {
-            style_class: 'kelp-media-details-progress',
-            x_expand: true,
-        });
+        this._progress = new MediaSlider();
+        this._progress.add_style_class_name('kelp-media-details-progress');
+        this._progress.reactive = false;
         this._elapsed = label('', 'kelp-media-details-time');
         this._length = label('', 'kelp-media-details-time', {
             x_expand: true,
@@ -3316,7 +3337,7 @@ class MediaDetails {
         }
         if (!known)
             return;
-        this._progress.fraction = Math.max(0, Math.min(1, position / length));
+        this._progress.value = Math.max(0, Math.min(1, position / length));
         this._elapsed.text = clockTime(Math.min(position, length));
         this._length.text = clockTime(length);
     }
@@ -3416,10 +3437,8 @@ class MediaCard {
         // a bar that closed at once would change the height of the card
         // each time. So the bar waits BAR_CLOSE_MS before it closes, and
         // does not close when a position is back by then.
-        this._progress = new FillBar('kelp-media-progress-fill', {
-            style_class: 'kelp-media-progress',
-            x_expand: true,
-        });
+        this._progress = new MediaSlider();
+        this._progress.add_style_class_name('kelp-media-progress');
         // Expanded, the time played and the length of the track are under
         // the bar, as in the details beside the collapsed card.
         this._elapsed = label('', 'kelp-media-time');
@@ -3427,6 +3446,15 @@ class MediaCard {
         this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
         this._times.add_child(this._elapsed);
         this._times.add_child(this._length);
+        // A press or a drag on the bar moves the track there, on release,
+        // see _scrubEnd(). The time follows the handle while it moves.
+        this._scrubbing = null;   // {player, length} while the bar is held
+        this._progress.connect('drag-begin', () => this._scrubStart());
+        this._progress.connect('drag-end', () => this._scrubEnd());
+        this._progress.connect('notify::value', () => {
+            if (this._scrubbing)
+                this._elapsed.text = clockTime(this._progress.value * this._scrubbing.length);
+        });
         const barBox = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
         barBox.add_child(this._progress);
         barBox.add_child(this._times);
@@ -4137,8 +4165,11 @@ class MediaCard {
     }
 
     _showPosition(position, length) {
+        // While the bar is dragged it shows where the drag is.
+        if (this._scrubbing)
+            return;
         if (Number.isFinite(position) && length > 0) {
-            this._progress.fraction = Math.max(0, Math.min(1, position / length));
+            this._progress.value = Math.max(0, Math.min(1, position / length));
             this._elapsed.text = clockTime(Math.min(position, length));
             this._length.text = clockTime(length);
         }
@@ -4176,12 +4207,86 @@ class MediaCard {
                 }
                 if (!this._source)
                     return;
+                if (Number.isFinite(position) && this._beforeSeek(p, position))
+                    return;
                 if (Number.isFinite(position))
                     this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
                 else
                     this._positions.delete(p);
                 done(position);
             });
+    }
+
+    _scrubStart() {
+        const p = this._player;
+        const length = p ? this._trackLength(p) : 0;
+        this._scrubbing = length > 0 ? {player: p, length} : null;
+    }
+
+    _scrubEnd() {
+        const scrub = this._scrubbing;
+        this._scrubbing = null;
+        if (scrub && scrub.player === this._player && this._trackLength(scrub.player) === scrub.length)
+            this._seek(scrub.player, Math.round(this._progress.value * scrub.length), scrub.length);
+    }
+
+    _scrubDone() {
+        this._scrubbing = null;
+    }
+
+    /**
+     * Move p's track to position, in microseconds: SetPosition with the
+     * track's id, or Seek by the distance from where it is when the player
+     * gives no id. The bar shows the new position at once.
+     */
+    _seek(p, position, length) {
+        let trackId = null;
+        try {
+            trackId = p._playerProxy?.Metadata?.['mpris:trackid']?.deepUnpack() ?? null;
+        } catch {}
+        const call = (method, params) => Gio.DBus.session.call(p._busName, '/org/mpris/MediaPlayer2',
+            'org.mpris.MediaPlayer2.Player', method, params, null, Gio.DBusCallFlags.NONE, 1000,
+            null, (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch (e) {
+                    console.warn(`kelpshell: seeking ${p._busName}: ${e.message}`);
+                }
+                if (this._source && this._player === p)
+                    this._readPosition();
+            });
+        if (trackId && GLib.Variant.is_object_path(trackId)) {
+            call('SetPosition', new GLib.Variant('(ox)', [trackId, position]));
+        } else {
+            const from = this._knownPosition(p, length);
+            call('Seek', new GLib.Variant('(x)', [Math.round(position - (Number.isFinite(from) ? from : 0))]));
+        }
+        this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
+        this._seekHold = {player: p, position, at: GLib.get_monotonic_time()};
+        this._showPosition(position, length);
+    }
+
+    /**
+     * Whether a position p gives is one from before a seek: the player
+     * takes a moment to move, and gave the old position for the next
+     * reading or two, so the bar went back and forth. One more than
+     * SEEK_SLACK_US from where the seek put the track is passed over for
+     * SEEK_HOLD_MS after it, or until one near it comes.
+     */
+    _beforeSeek(p, position) {
+        const hold = this._seekHold;
+        if (!hold || hold.player !== p)
+            return false;
+        const since = GLib.get_monotonic_time() - hold.at;
+        if (since > SEEK_HOLD_MS * 1000) {
+            this._seekHold = null;
+            return false;
+        }
+        const expected = hold.position + (p.status === 'Playing' ? since : 0);
+        if (Math.abs(position - expected) > SEEK_SLACK_US)
+            return true;
+        this._seekHold = null;
+        return false;
     }
 
     /**
@@ -4366,6 +4471,7 @@ class MediaCard {
     }
 
     destroy() {
+        this._scrubDone();
         if (this._detailsId)
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;
