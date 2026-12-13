@@ -41,6 +41,7 @@ import {AirPods} from './airpods.js';
 import {Shot} from './shot.js';
 import {X11Size} from './x11size.js';
 import {PowerSaver} from './saver.js';
+import {PaintDebug} from './paintdebug.js';
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
@@ -367,6 +368,7 @@ export default class Kelpshell extends Extension {
         this.privacy.enable();
         this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
+        this.paintDebug = new PaintDebug();
 
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
@@ -508,6 +510,7 @@ export default class Kelpshell extends Extension {
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
             () => this.shot?.disable(),
+            () => this.paintDebug?.destroy(),
             () => this.privacy?.disable(),
             () => this.cheatsheet?.disable(),
             () => this.overview?.disable(),
@@ -550,7 +553,7 @@ export default class Kelpshell extends Extension {
         this.overview = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.paintDebug = null;
     }
 
     _reportConfigError() {
