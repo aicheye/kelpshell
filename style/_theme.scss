@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The style a stylesheet is made for: dark.scss and light.scss set it.
 
+@use "sass:color";
+@use "sass:math";
+
 $theme: dark !default;
 
 /// $dark in the dark style, $light in the light one.
@@ -71,7 +74,6 @@ $radius-card: 16px;         // a card of the sidebar, a banner
 $radius-popup: 16px;        // a menu, a preview, a popup beside the sidebar
 $radius-panel: 20px;        // the launcher, a dialog, the screenshot panel
 $radius-control: 10px;      // a button or a field that stands alone
-$radius-tooltip: 8px;
 $radius-tiny: 2px;          // bars, meters, the knob of a scroll bar
 $radius-pill: 99px;
 $border: 1px;               // the border of a card, a popup or a panel
@@ -144,9 +146,46 @@ $tile-padding: $space-4;
 // The workspace overview (lib/overview.js): how much it darkens the
 // wallpaper, which stays in view behind its rows.
 $overview-dim: pick(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.10));
-// The close and minimize buttons on a window of the overview: a small
-// opaque surface, as a tooltip is, as they lie over what the window shows.
-$overview-chip: pick(rgba(22, 24, 29, 0.94), rgba(241, 242, 244, 0.96));
+// ---------------------------------------------------------------------------
+// The two surfaces. Everything the shell draws on its own background is one
+// of them.
+//
+// The material (lib/backdrop.js): the blurred wallpaper and windows, tinted
+// with theme.tint. It is for a surface that holds a group of rows or
+// controls and stays in one place while it is open: a card of the sidebar,
+// a menu, a panel, the launcher, the cards of the switcher. Its sizes are
+// $radius-card, $radius-popup and $radius-panel above, and its rows take
+// the $fill-* states.
+//
+// The chip: the same tint without the blur, nearly opaque. It is for a
+// single label or a small group of buttons that lies right on a window, a
+// window's picture or a file: the buttons on a window of the overview, the
+// names of the downloads, the workspace of a card of the switcher, the
+// picture of a dragged workspace, a tooltip. There the blur would be wrong
+// or unreadable: under the overview it shows the real windows, not the
+// pictures the chip lies on; a chip that follows the pointer would blur a
+// different place each frame; and a few words of text over a detailed
+// window need a flat background behind them to be read. A chip is a
+// capsule, has the line and the small shadow below, and its text is
+// $text-small at $chip-weight.
+$chip: pick(rgba(22, 24, 29, 0.94), rgba(241, 242, 244, 0.96));   // theme.tint and theme.tintLight
+$chip-weight: 600;
+$chip-padding: $space-2 $space-4;       // around the text of a label chip
+$chip-shadow: 0 2px 6px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
+
+/// The chip when it is a button itself: the libadwaita state fills of the
+/// rows ($fill-hover, $fill-pressed), laid over the chip's tint into one
+/// colour, as St draws a single background.
+@function chip-state($percent) {
+    $c: pick(color.mix(#ffffff, rgb(22, 24, 29), $percent),
+             color.mix(#000000, rgb(241, 242, 244), $percent));
+    // Whole channels: St reads rgba() only with integers.
+    @return rgba(math.round(color.channel($c, "red", $space: rgb)),
+                 math.round(color.channel($c, "green", $space: rgb)),
+                 math.round(color.channel($c, "blue", $space: rgb)), 0.96);
+}
+$chip-hover: chip-state(7%);
+$chip-pressed: chip-state(16%);
 
 // A notification, in a banner and in Today (style/_notification-banners.scss):
 // the room inside its card and the size of its picture.

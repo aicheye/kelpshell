@@ -493,26 +493,27 @@
 }
 
 /* A workspace row while it is dragged (_rowPicture in lib/sidebar.js): its
-   number and icons on a small opaque tile, as the overview's buttons are. */
+   number and icons on a chip, as it follows the pointer over windows. It
+   keeps the radius of the row it stands for. */
 .kelp-ws-drag {
   background-color: rgba(22, 24, 29, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 9px;
   padding: 4px 6px;
   spacing: 6px;
-  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 /* Over the top or bottom edge of a list of workspaces that scrolls, while
-   more of it is that way: a small opaque chip with a chevron. */
+   more of it is that way: a chip with a chevron. */
 .kelp-ws-more {
   background-color: rgba(22, 24, 29, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 99px;
   padding: 0 4px;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   color: rgba(255, 255, 255, 0.8);
-  transition-duration: 120ms;
+  transition-duration: 80ms;
 }
 
 .kelp-ws-more-icon {
@@ -1918,18 +1919,18 @@
 }
 
 /* The name of the file under the pointer, and the names of the fan: they
-   lie on windows, not on a card. */
+   lie on windows, not on a card, so they are chips (style/_theme.scss). */
 .kelp-tip,
 .kelp-fan-name {
   font-size: 12px;
   font-weight: 600;
   padding: 4px 8px;
-  border-radius: 8px;
+  border-radius: 99px;
   max-width: 320px;
   color: #f4f4f6;
   background-color: rgba(22, 24, 29, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 /* The fan: files with nothing drawn but the file, and their names. */
@@ -2244,39 +2245,49 @@
   background-color: #000000;
 }
 
-/* Shown only on a window that is on another workspace. */
+/* Shown only on a window that is on another workspace: a chip on the
+   window's picture (style/_theme.scss). */
 .kelp-switcher-ws {
   margin: 8px;
-  padding: 2px 8px;
+  padding: 4px 8px;
   border-radius: 99px;
-  font-size: 11px;
-  font-weight: 700;
-  background-color: rgba(0, 0, 0, 0.6);
-  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: rgba(22, 24, 29, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  color: #f4f4f6;
 }
 
 /* Under the fan: a card with the icons of the windows, and under it a card
-   with the title of the selected window. */
+   with the title of the selected window. Both have the material and the
+   shape of a popup. */
 .kelp-switcher-icons {
-  border-radius: 18px; /* own: the icons card of the switcher */
+  border-radius: 16px;
   padding: 6px;
   spacing: 2px;
 }
 
 .kelp-switcher-title-card {
-  border-radius: 14px; /* own: the title card of the switcher */
+  border-radius: 16px;
   padding: 6px 16px;
 }
 
-/* Icon size is ICON_SIZE in lib/switcher.js. */
+/* Icon size is ICON_SIZE in lib/switcher.js. The states are those of a
+   row on the material; the selected one has the accent, as the one that
+   is let go to. */
 .kelp-switcher-icon {
-  border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
+  border-radius: 9px;
   padding: 6px;
   transition-duration: 80ms;
 }
 
 .kelp-switcher-icon:hover {
   background-color: rgba(255, 255, 255, 0.07);
+}
+
+.kelp-switcher-icon:active {
+  background-color: rgba(255, 255, 255, 0.16);
 }
 
 .kelp-switcher-icon:selected {
@@ -2332,14 +2343,14 @@
 }
 
 /* Close and minimize, in the top right corner of the window under the
-   pointer: one small surface with the two buttons on it. */
+   pointer: one chip with the two buttons on it. */
 .kelp-overview-controls {
   spacing: 2px;
   padding: 2px;
   border-radius: 99px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background-color: rgba(22, 24, 29, 0.94);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .kelp-overview-button {
@@ -2351,7 +2362,7 @@
 }
 
 .kelp-overview-button:hover {
-  background-color: rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.07);
   color: #ffffff;
 }
 
@@ -2675,20 +2686,23 @@
   background-color: #c01c28;
 }
 
+/* The close button and the tooltips lie on the screen being taken: chips
+   (style/_theme.scss). */
 .kelp-shot .screenshot-ui-close-button {
-  background-color: rgba(28, 28, 34, 0.92);
+  background-color: rgba(22, 24, 29, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.8);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  transition-duration: 80ms;
 }
 
 .kelp-shot .screenshot-ui-close-button:hover {
-  background-color: rgba(48, 48, 56, 0.96);
+  background-color: rgba(38, 40, 45, 0.96);
   color: #ffffff;
 }
 
 .kelp-shot .screenshot-ui-close-button:active {
-  background-color: rgba(62, 62, 72, 0.96);
+  background-color: rgba(59, 61, 65, 0.96);
 }
 
 .kelp-shot .screenshot-ui-close-button StIcon {
@@ -2696,12 +2710,14 @@
 }
 
 .kelp-shot .screenshot-ui-tooltip {
-  background-color: rgba(20, 20, 26, 0.94);
+  background-color: rgba(22, 24, 29, 0.94);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  padding: 6px 12px;
+  border-radius: 99px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  padding: 4px 8px;
   color: #f4f4f6;
   font-size: 12px;
+  font-weight: 600;
 }
 
 /* The selected area and the chosen window have the ring of lib/shot.js,

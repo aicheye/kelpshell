@@ -16,35 +16,44 @@
   border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
   background-color: #000000;
 }
-/* Shown only on a window that is on another workspace. */
+/* Shown only on a window that is on another workspace: a chip on the
+   window's picture (style/_theme.scss). */
 .kelp-switcher-ws {
   margin: $space-4;
-  padding: $space-1 $space-4;
+  padding: $chip-padding;
   border-radius: $radius-pill;
-  font-size: $text-caption;
-  font-weight: $weight-bold;
-  background-color: rgba(0, 0, 0, 0.60);
-  color: #ffffff;
+  font-size: $text-small;
+  font-weight: $chip-weight;
+  background-color: $chip;
+  border: $border solid $line;
+  box-shadow: $chip-shadow;
+  color: $text;
 }
 /* Under the fan: a card with the icons of the windows, and under it a card
-   with the title of the selected window. */
+   with the title of the selected window. Both have the material and the
+   shape of a popup. */
 .kelp-switcher-icons {
-  border-radius: 18px; /* own: the icons card of the switcher */
-  padding: $space-3;
+  border-radius: $radius-popup;
+  padding: $popup-padding;
   spacing: $space-1;
 }
 .kelp-switcher-title-card {
-  border-radius: 14px; /* own: the title card of the switcher */
-  padding: $space-3 $space-6;
+  border-radius: $radius-popup;
+  padding: $popup-padding $space-6;
 }
-/* Icon size is ICON_SIZE in lib/switcher.js. */
+/* Icon size is ICON_SIZE in lib/switcher.js. The states are those of a
+   row on the material; the selected one has the accent, as the one that
+   is let go to. */
 .kelp-switcher-icon {
-  border-radius: 12px; /* own: the switcher cards, RADIUS in lib/switcher.js */
+  border-radius: $radius-popup-row;
   padding: $space-3;
   transition-duration: $motion-fast;
 }
 .kelp-switcher-icon:hover {
   background-color: $fill-hover;
+}
+.kelp-switcher-icon:active {
+  background-color: $fill-pressed;
 }
 .kelp-switcher-icon:selected {
   background-color: st-transparentize(-st-accent-color, 0.55);
