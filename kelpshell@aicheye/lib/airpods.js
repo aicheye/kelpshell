@@ -367,6 +367,10 @@ const VOLUME_KEEP_MS = 3000;
 // AirPods that are not worn give the sound back this long after their
 // channel opened (AirPods._defaultSinkChanged).
 const OUTPUT_GIVE_BACK_MS = 15000;
+// AirPods worn as they connect wait this long at most for their output, and
+// look for it this often (Manager._outputWhenThere).
+const OUTPUT_WAIT_MS = 5000;
+const OUTPUT_WAIT_STEP_MS = 250;
 // BlueZ connects again the devices connected before a suspend 2 s after the
 // wake; AirPods answered in 4.4 s.
 const WAKE_RECONNECT_MS = 15000;
@@ -426,6 +430,11 @@ const ADVERT_RSSI_UNKEYED = -60;
 const ADVERT_FRESH_MS = 10000;
 // A connection from an advertisement at most this often.
 const ADVERT_CONNECT_MS = 15000;
+// A connection in progress that is not ours and has not ended after
+// STUCK_MS is cancelled and made again, at most once in STUCK_AGAIN_MS
+// (Pods._busyLater).
+const STUCK_MS = 8000;
+const STUCK_AGAIN_MS = 60000;
 
 // Starts the sound to the AirPods again, so that it comes from this
 // computer (EarPort's audio_route.c). $1: the address as in PipeWire's sink
@@ -1092,14 +1101,50 @@ class Pods {
     /** Connect the audio, and with it the control channel. */
     connect() {
         this._connectedAt = GLib.get_monotonic_time();
+        const ours = this._connecting;
+        this._connecting = true;
         this._proxy.call('Connect', null, Gio.DBusCallFlags.NONE, 30000, null, (proxy, result) => {
+            this._connecting = ours;
             try {
                 proxy.call_finish(result);
             } catch (e) {
-                if (!/AlreadyConnected|InProgress/.test(e.message))
+                if (/InProgress/.test(e.message) && !ours)
+                    this._busyLater();
+                else if (!/AlreadyConnected|InProgress/.test(e.message))
                     console.warn(`kelpshell: connecting ${this.name}: ${e.message}`);
                 this._manager.connectFailed(this);
             }
+        });
+    }
+
+    /**
+     * BlueZ says a connection is in progress that is not one of ours. One
+     * that has not ended STUCK_MS later is cancelled with Disconnect and
+     * made again, at most once in STUCK_AGAIN_MS: on 2026-12-12 one stayed
+     * in progress for minutes, BlueZ refused every Connect with
+     * br-connection-busy, and a Disconnect then a Connect worked at once.
+     */
+    _busyLater() {
+        if (this._busyId)
+            return;
+        this._busyId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, STUCK_MS, () => {
+            this._busyId = 0;
+            const now = GLib.get_monotonic_time();
+            if (this.connected || this._connecting ||
+                (this._unstuckAt && now - this._unstuckAt < STUCK_AGAIN_MS * 1000))
+                return GLib.SOURCE_REMOVE;
+            this._unstuckAt = now;
+            log(`${this.name}: a connection stayed in progress for ${STUCK_MS} ms, cancelling it`);
+            this._proxy.call('Disconnect', null, Gio.DBusCallFlags.NONE, 10000, null, (proxy, result) => {
+                try {
+                    proxy.call_finish(result);
+                } catch (e) {
+                    console.warn(`kelpshell: cancelling the connection of ${this.name}: ${e.message}`);
+                }
+                if (!this.connected)
+                    this.connect();
+            });
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -1686,6 +1731,9 @@ class Pods {
         if (this._returnId)
             GLib.source_remove(this._returnId);
         this._returnId = 0;
+        if (this._busyId)
+            GLib.source_remove(this._busyId);
+        this._busyId = 0;
         this.close(false);
         for (const sent of this._sent.values())
             GLib.source_remove(sent.timer);
@@ -2272,9 +2320,15 @@ export class AirPods {
             Volume.getMixerControl().get_default_sink() === this._sinkOf(pods))
             this._giveBack(pods, pods.outputBefore, 'not worn');
         pods.outputBefore = null;
+        const c = this.values;
+        // Just connected and worn: the output, whatever output WirePlumber
+        // chose. It kept the one chosen last, also over AirPods that had
+        // just connected. Not AirPods connected after a wake that are kept
+        // off for another device (_defaultSinkChanged).
+        if (before === null && now > 0 && c.switchOutput && !pods.keptOff)
+            this._outputWhenThere(pods);
         if (now === null || before === null || now === before)
             return;
-        const c = this.values;
         if (now > before && c.switchOutput)
             this._makeOutput(pods);
         if (!c.earDetection)
@@ -2474,6 +2528,23 @@ export class AirPods {
         pods.keptOff = false;
         log(`${pods.name}: wanted here: the sound goes to them`);
         this._makeOutput(pods);
+    }
+
+    /**
+     * _makeOutput once their output is there: it can come after their
+     * channel, so it is looked for every OUTPUT_WAIT_STEP_MS, for
+     * OUTPUT_WAIT_MS at most.
+     */
+    _outputWhenThere(pods, waited = 0) {
+        if (this._sinkOf(pods) || waited >= OUTPUT_WAIT_MS) {
+            this._makeOutput(pods);
+            return;
+        }
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, OUTPUT_WAIT_STEP_MS, () => {
+            if (pods.connected && !pods.keptOff)
+                this._outputWhenThere(pods, waited + OUTPUT_WAIT_STEP_MS);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _makeOutput(pods) {
