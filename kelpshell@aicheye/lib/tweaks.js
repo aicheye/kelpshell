@@ -166,18 +166,21 @@ export class Tweaks {
         // Notification banners get the card material as they appear. The
         // banner slides in, so its position is read again once it has settled.
         // The banner cannot be wrapped (the message tray owns it), so its
-        // shadow is a flat sibling under it. See .kelp-shadow in the stylesheet.
+        // shadow is a sibling under it. That sibling is a card of its own
+        // with the live blur, as the sidebar's cards and the menus have: the
+        // banner shows the windows under it, blurred, and not the picture
+        // of the wallpaper over a window. See .kelp-shadow in the stylesheet.
         const bannerBin = Main.messageTray._bannerBin;
         bannerBin?.connectObject(
             'child-added', (_bin, banner) => {
                 if (banner === this._bannerShadow)
                     return;
                 this._bannerShadow?.destroy();
-                const shadow = new St.Widget({
-                    style_class: 'kelp-shadow kelp-shadow-banner',
-                    x_expand: true,
-                    y_expand: true,
-                });
+                const shadow = this._backdrop.wrap(
+                    new St.Widget({x_expand: true, y_expand: true}),
+                    'kelp-shadow-banner',
+                    {x_expand: true, y_expand: true},
+                    true);
                 this._bannerShadow = shadow;
                 this._banner = banner;
                 bannerBin.insert_child_below(shadow, banner);
@@ -188,7 +191,7 @@ export class Tweaks {
                 const margin =
                     `margin: ${this._config.values.layout.gap + BANNER_INSET}px;`;
                 shadow.style = margin;
-                this._backdrop.attach(banner, `${margin} `);
+                this._backdrop.attachOver(banner, `${margin} `);
                 banner.connectObject('destroy', () => {
                     if (this._banner === banner)
                         this._banner = null;
