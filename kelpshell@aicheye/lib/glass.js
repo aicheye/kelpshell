@@ -46,6 +46,28 @@
 // While the shell slides the workspaces it is read before every frame: the
 // copies it slides are moved by actors that are not watched.
 //
+// The material of such a card is drawn here too, by a second layer under
+// the first (Film): the picture of lib/backdrop.js at the place of the
+// monitor. The wallpaper slides with the workspaces (lib/wsslide.js), and
+// for the time of a slide that layer shows the same picture moved as the
+// wallpaper is: one copy for every workspace, and a join between two of
+// them. The same layer draws the same picture before, during and after a
+// slide, so a card is the same, pixel for pixel, in the last frame at rest
+// and the first of a swipe. The windows of the slide are blurred over it
+// as they are at rest.
+//
+// With the material at rest drawn by St (the pieces of ShadowBin) and only
+// the sliding one drawn here, the corners of every card changed in those
+// two frames, by up to 14 levels of 255: St and the shader of this file
+// round an edge differently.
+//
+// The picture of the windows did hold the sliding wallpapers too, for that
+// time. A card then showed the wallpaper blurred and tinted by this file,
+// opaque, and not the material, which is blurred by lib/backdrop.js and has
+// theme.opacity: every card got darker in the first frame of a swipe, from
+// (31, 60, 71) to (30, 55, 64) on one wallpaper, and the card behind the
+// media card, which is drawn at 59%, from (105, 75, 78) to (78, 56, 57).
+//
 // Three more reasons for how the picture is made:
 //
 //   - The tint of the blur has a strength of its own (theme.liveBlurTint)
@@ -60,11 +82,13 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -310,10 +334,12 @@ function overlap(a, b) {
 /**
  * Where the frame of a window is drawn on the stage, {x1, y1, x2, y2}, from
  * its actor. The actor is larger than the frame by the shadow the client
- * draws, which lib/corners.js cuts off. null for an actor that is no window.
+ * draws, which lib/corners.js cuts off. Also from a copy of a window's
+ * actor, as the shell slides them between workspaces: where the copy is
+ * drawn. null for an actor that is neither.
  */
 function drawnFrame(actor) {
-    const win = actor.meta_window;
+    const win = actor.meta_window ?? actor.source?.meta_window;
     if (!win)
         return null;
     const frame = win.get_frame_rect();
@@ -357,10 +383,22 @@ class Mirrors {
             }
             const clone = new Clutter.Clone({source, reactive: false, visible: false});
             this.actor.add_child(clone);
-            return {source, clone, matrix: null, opacity: -1, size: ''};
+            const entry = {source, clone, matrix: null, opacity: -1, size: '', destroyId: 0};
+            // Nothing is read of a source after it was destroyed: the
+            // copies of a slide go one by one, a window that closes
+            // during it first.
+            entry.destroyId = source.connect('destroy', () => {
+                entry.destroyId = 0;
+                this._clones = this._clones.filter(c => c !== entry);
+                clone.destroy();
+            });
+            return entry;
         });
-        for (const gone of have.values())
+        for (const gone of have.values()) {
+            if (gone.destroyId)
+                gone.source.disconnect(gone.destroyId);
             gone.clone.destroy();
+        }
         // Clutter takes a child out and puts it back at every call, and
         // lays the picture out again: only the clones out of their place.
         this._clones.forEach(({clone}, i) => {
@@ -498,23 +536,28 @@ class Picture {
     }
 
     /**
-     * The shell slides the workspaces of this monitor. groups: the actors
-     * that hold the copies of the windows it slides, null when it is over.
+     * The shell slides the workspaces of this monitor. copies: the copies
+     * of the windows it slides, the lowest first, null when it is over.
      */
-    setSliding(groups) {
-        this.sliding.set(groups ?? []);
-        this.sliding.actor.visible = groups !== null;
-        this.windows.actor.visible = groups === null;
+    setSliding(copies) {
+        this.sliding.set(copies ?? []);
+        this.sliding.actor.visible = copies !== null;
+        this.windows.actor.visible = copies === null;
         this._redraw();
     }
 
-    /** frameOf: see Mirrors.sync(). */
+    /**
+     * frameOf: see Mirrors.sync(). A copy is in the picture while its
+     * frame is under a layer, as a window is: the copy of a window in the
+     * first column, next to the cards, would spread its light into them
+     * from the first frame of a slide.
+     */
     sync(frameOf, readings) {
         let changed = false;
         if (this.windows.actor.visible)
             changed = this.windows.sync(this.under, frameOf, readings);
         if (this.sliding.actor.visible)
-            changed = this.sliding.sync(null, null, readings) || changed;
+            changed = this.sliding.sync(this.under, frameOf, readings) || changed;
         if (changed)
             this._redraw();
     }
@@ -529,6 +572,159 @@ class Picture {
     _redraw() {
         this._inner.queue_redraw();
         this.actor.queue_redraw();
+    }
+
+    destroy() {
+        // The handlers on the sources go with the clones.
+        this.windows.set([]);
+        this.sliding.set([]);
+        this.actor.destroy();
+        this.actor = null;
+    }
+}
+
+/**
+ * The copies of the windows in the groups of a slide, the lowest first. A
+ * group of the shell (WorkspaceGroup) keeps a record for each window, with
+ * the copy it slides. An actor that is no such group is taken whole: what
+ * lib/edgefade.js gives for the overview.
+ */
+function copiesIn(groups) {
+    return groups.flatMap(group => {
+        if (!Array.isArray(group._windowRecords))
+            return [group];
+        const copies = new Set(group._windowRecords.map(record => record.clone));
+        return group.get_children().filter(child => copies.has(child));
+    });
+}
+
+/**
+ * Stage position of an actor from allocations only. Scale and translation
+ * are left out, so the result is where the actor rests, also while it is in
+ * the middle of an open or close animation.
+ */
+export function restingPosition(actor) {
+    let x = 0, y = 0;
+    for (let a = actor; a && a !== global.stage; a = a.get_parent()) {
+        const box = a.get_allocation_box();
+        x += box.x1;
+        y += box.y1;
+    }
+    return [x, y];
+}
+
+/**
+ * The join between the material of two workspaces, as a texture: `rows`
+ * lines of pixels across the picture (vertical: the workspaces are one
+ * under the other) or `rows` columns. The picture past its end, mirrored
+ * there, goes over into the picture before its start, mirrored too, as the
+ * join of the wallpapers does (seam in lib/wsslide.js).
+ *
+ * pixels: the picture, RGBA, `stride` bytes to a line.
+ */
+function joinContent(pixels, width, height, stride, rows, vertical) {
+    const w = vertical ? width : rows;
+    const h = vertical ? rows : height;
+    const data = new Uint8Array(w * h * 4);
+    const length = vertical ? height : width;
+    for (let j = 0; j < rows; j++) {
+        const t = (j + 0.5) / rows;
+        const share = t * t * (3 - 2 * t);
+        // The line this far past the end, and the one as far before the
+        // start as the join still has to go.
+        const before = Math.max(0, length - 1 - j);
+        const after = Math.min(length - 1, rows - 1 - j);
+        const across = vertical ? width : height;
+        for (let i = 0; i < across; i++) {
+            const a = vertical ? before * stride + i * 4 : i * stride + before * 4;
+            const b = vertical ? after * stride + i * 4 : i * stride + after * 4;
+            const to = vertical ? (j * w + i) * 4 : (i * w + j) * 4;
+            for (let c = 0; c < 4; c++)
+                data[to + c] = Math.round(pixels[a + c] * (1 - share) + pixels[b + c] * share);
+        }
+    }
+    const content = St.ImageContent.new_with_preferred_size(w, h);
+    content.set_bytes(global.stage.context.get_backend().get_cogl_context(),
+        new GLib.Bytes(data), Cogl.PixelFormat.RGBA_8888, w, h, w * 4);
+    return content;
+}
+
+/**
+ * The material of the cards of one monitor: the picture of lib/backdrop.js
+ * at the place of the monitor. A card shows it as it shows a Picture: the
+ * actor is hidden and drawn through the clones in the layers.
+ *
+ * While the shell slides the workspaces of the monitor it is the picture
+ * once for every workspace, at the places of the wallpapers that slide,
+ * with a join between two of them and the picture mirrored before the
+ * first and after the last (a swipe past an end goes on by a rubber band).
+ */
+class Film {
+    /**
+     * monitor: {x, y, width, height}. material: of that monitor, see
+     * Glass.setMaterial(). slide: {container, places, vertical}, the actor
+     * the shell moves, the places of the workspaces in it as [{x, y}] in
+     * their order, and whether they are one under the other. null for the
+     * picture at rest.
+     */
+    constructor(monitor, material, slide = null) {
+        const {x, y, width, height} = monitor;
+        this.area = {x, y, width, height};
+        // What a GlassLayer reads of a picture: the whole size, no margin.
+        this.width = width;
+        this.height = height;
+        this.divisor = 1;
+        this.pad = 0;
+        this.actor = new Clutter.Actor({
+            x, y, width, height, reactive: false, visible: false, clip_to_allocation: true,
+        });
+        this._strip = new Clutter.Actor({reactive: false});
+        this.actor.add_child(this._strip);
+        this._container = slide?.container ?? null;
+        const {places, vertical} = slide ?? {places: [{x: 0, y: 0}], vertical: true};
+        const length = vertical ? height : width;
+        const piece = (content, at, size, flip = false) => {
+            const actor = new Clutter.Actor({
+                reactive: false, content,
+                x: at.x, y: at.y,
+                width: vertical ? width : size, height: vertical ? size : height,
+            });
+            if (flip) {
+                actor.set_pivot_point(0.5, 0.5);
+                actor.set_scale(vertical ? 1 : -1, vertical ? -1 : 1);
+            }
+            this._strip.add_child(actor);
+        };
+        const along = (place, by) => vertical
+            ? {x: place.x, y: place.y + by} : {x: place.x + by, y: place.y};
+        places.forEach((place, i) => {
+            piece(material.content, place, length);
+            const next = places[i + 1];
+            const gap = next
+                ? Math.round((vertical ? next.y - place.y : next.x - place.x) - length) : 0;
+            if (gap > 0)
+                piece(material.join(gap, length, vertical), along(place, length), gap);
+        });
+        if (slide) {
+            piece(material.content, along(places[0], -length), length, true);
+            piece(material.content, along(places.at(-1), length), length, true);
+        }
+        Main.uiGroup.add_child(this.actor);
+        this.follow();
+    }
+
+    /** Put the pictures where the wallpapers of the slide are now. */
+    follow() {
+        const c = this._container;
+        if (!c)
+            return;
+        const x = c.x + c.translation_x;
+        const y = c.y + c.translation_y;
+        if (x === this._x && y === this._y)
+            return;
+        this._x = x;
+        this._y = y;
+        this._strip.set_position(x, y);
     }
 
     destroy() {
@@ -641,8 +837,15 @@ export class Glass {
         this._windowsDirty = true;   // a window may have moved, or a layer has
         this._used = new Set();      // the pictures a mapped layer shows
         this._slides = 0;            // workspace slides of the shell that are running
-        this._sliding = new Set();   // those slides: {monitor, groups}, see setSliding
+        this._sliding = new Set();   // those slides: {monitor, groups, film}, see setSliding
+        this._filmLayers = new Set();   // the layers that show a Film: the material of a card
+        this._restFilms = [];        // the Film of each monitor that has a picture, at rest
+        this._materials = [];        // see setMaterial
+        this._textures = new Map();  // file of a material picture -> its texture
         this._watched = new Map();   // actor -> ids of the handlers on it
+        // Called after the layers were placed again: something above a
+        // card has moved it on the stage.
+        this.onPlaced = null;
         this._onLayerMoved = () => this.moved();
         this._onWindowMoved = () => {
             this._windowsDirty = true;
@@ -715,8 +918,11 @@ export class Glass {
             global.compositor.get_laters().remove(this._laterId);
         this._laterId = 0;
         this._slides = 0;
+        for (const slide of this._sliding)
+            slide.film?.destroy();
         this._sliding.clear();
         this.setActive(false);
+        this._textures.clear();
         this._follow();
         for (const [actor, ids] of this._watched) {
             for (const id of ids)
@@ -749,6 +955,96 @@ export class Glass {
             layer.setLook(...look ?? this._look);
         layer.visible = this.active;
         return layer;
+    }
+
+    /**
+     * A layer for the same card, under the one of createLayer(): it shows
+     * the material of the card (Film). It is hidden while there is none
+     * to show: the glass is not active, or the monitor has no picture.
+     * Its 'notify::visible' tells the card when to draw the material
+     * itself.
+     */
+    createFilmLayer() {
+        // No tint and the colours as they are: the picture is the material.
+        const layer = new GlassLayer();
+        layer.setLook([0, 0, 0], 0, 1);
+        this._filmLayers.add(layer);
+        layer.connect('destroy', () => this._filmLayers.delete(layer));
+        return layer;
+    }
+
+    /**
+     * The material of the cards: [{x, y, width, height, path}], one for
+     * each monitor, path the picture of lib/backdrop.js or null for a
+     * monitor whose cards have a flat colour.
+     */
+    setMaterial(images) {
+        this._materials = images.map(image => ({...image}));
+        const paths = new Set(images.map(image => image.path).filter(path => path));
+        for (const path of [...this._textures.keys()]) {
+            if (!paths.has(path))
+                this._textures.delete(path);
+        }
+        this._buildRestFilms();
+    }
+
+    /** One Film at rest for each monitor that has a picture, while the glass is wanted. */
+    _buildRestFilms() {
+        for (const layer of this._filmLayers)
+            layer.place(null);
+        for (const film of this._restFilms)
+            film.destroy();
+        this._restFilms = [];
+        if (this._wanted) {
+            for (const image of this._materials) {
+                const texture = image.path ? this._texture(image.path) : null;
+                if (!texture)
+                    continue;
+                try {
+                    this._restFilms.push(new Film(image, texture));
+                } catch (e) {
+                    console.warn(`kelpshell: live blur: ${e.message}`);
+                }
+            }
+        }
+        this._placeFilms();
+    }
+
+    /** The picture in a file as {content, join()}, null for one that cannot be read. */
+    _texture(path) {
+        if (this._textures.has(path))
+            return this._textures.get(path);
+        let texture = null;
+        try {
+            let pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+            if (!pixbuf.get_has_alpha())
+                pixbuf = pixbuf.add_alpha(false, 0, 0, 0);
+            const width = pixbuf.get_width();
+            const height = pixbuf.get_height();
+            const stride = pixbuf.get_rowstride();
+            const pixels = pixbuf.get_pixels();
+            const content = St.ImageContent.new_with_preferred_size(width, height);
+            content.set_bytes(global.stage.context.get_backend().get_cogl_context(),
+                new GLib.Bytes(pixels), Cogl.PixelFormat.RGBA_8888, width, height, stride);
+            const joins = new Map();
+            texture = {
+                content,
+                // gap: of the join, in the units of length, the length
+                // of the monitor along the slide.
+                join(gap, length, vertical) {
+                    const pixelsAlong = vertical ? height : width;
+                    const rows = Math.max(1, Math.min(pixelsAlong, Math.round(gap * pixelsAlong / length)));
+                    const key = `${rows},${vertical}`;
+                    if (!joins.has(key))
+                        joins.set(key, joinContent(pixels, width, height, stride, rows, vertical));
+                    return joins.get(key);
+                },
+            };
+        } catch (e) {
+            console.warn(`kelpshell: live blur: material ${path}: ${e.message}`);
+        }
+        this._textures.set(path, texture);
+        return texture;
     }
 
     /** tint: 0xrrggbb. */
@@ -860,19 +1156,37 @@ export class Glass {
     /**
      * The shell is sliding the workspaces of a monitor. group: the actor it
      * does that in, which ends the slide when it is destroyed. groups: the
-     * actors in it that hold the copies of the windows.
+     * actors in it that hold the copies of the windows. wallpapers: where
+     * the wallpapers of the slide are, see Film, null when none slides.
      */
-    setSliding(group, monitor, groups) {
-        const slide = {monitor, groups, group};
+    setSliding(group, monitor, groups, wallpapers = null) {
+        const slide = {monitor, groups, group, film: null};
         slide.end = () => {
             if (!this._sliding.delete(slide))
                 return;
+            // The cards have their own material again in the frame in
+            // which the shell's group is gone.
+            slide.film?.destroy();
+            slide.film = null;
+            this._placeFilms();
             this._applySliding();
             this._slides = Math.max(0, this._slides - 1);
             this._follow();
             this._onWindowMoved();
         };
+        if (wallpapers && this.active) {
+            try {
+                const image = this._materials.find(m => m.path && m.x === monitor.x &&
+                    m.y === monitor.y && m.width === monitor.width && m.height === monitor.height);
+                const texture = image ? this._texture(image.path) : null;
+                if (texture && wallpapers.places.length > 0)
+                    slide.film = new Film(monitor, texture, wallpapers);
+            } catch (e) {
+                console.warn(`kelpshell: live blur: ${e.message}`);
+            }
+        }
         this._sliding.add(slide);
+        this._layersDirty = true;
         this._applySliding();
         this._slides++;
         this._follow();
@@ -909,7 +1223,7 @@ export class Glass {
             const {x, y} = picture.area;
             const slide = [...this._sliding].find(({monitor: m}) =>
                 x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height);
-            picture.setSliding(slide ? slide.groups : null);
+            picture.setSliding(slide ? copiesIn(slide.groups) : null);
         }
     }
 
@@ -952,6 +1266,7 @@ export class Glass {
                 this._pictures = [];
             }
         }
+        this._buildRestFilms();
         this._buildFine();
         this._applySliding();
         this._stale = true;
@@ -1018,12 +1333,55 @@ export class Glass {
         this._used = used;
     }
 
+    /**
+     * Give every card the Film of its monitor: the one of a slide that
+     * runs there, else the one at rest. It is at the place the card's
+     * material has in lib/backdrop.js: where the card rests, without its
+     * scale. So the card behind the media card, drawn at 0.92, shows what
+     * it shows with the material drawn by St.
+     *
+     * The layer of a card that is not on the screen is left as it is, and
+     * placed when the card is shown: where it rests is not known before.
+     */
+    _placeFilms() {
+        const active = this.active;
+        const slides = active ? [...this._sliding].map(slide => slide.film).filter(f => f?.actor) : [];
+        const rest = active ? this._restFilms : [];
+        const at = (films, x, y) => films.find(({area: m}) =>
+            x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height) ?? null;
+        for (const layer of this._filmLayers) {
+            if (slides.length + rest.length === 0) {
+                layer.place(null);
+                layer.visible = false;
+                continue;
+            }
+            const bin = layer.get_parent();
+            if (!bin?.mapped)
+                continue;
+            const [x, y] = restingPosition(bin);
+            const [width, height] = bin.get_allocation_box().get_size();
+            const cx = x + width / 2, cy = y + height / 2;
+            if (!Number.isFinite(cx) || !Number.isFinite(cy))
+                continue;
+            const film = at(slides, cx, cy) ?? at(rest, cx, cy);
+            if (film)
+                layer.place(film, Math.round(x), Math.round(y));
+            else
+                layer.place(null);
+            layer.visible = film !== null;
+        }
+    }
+
     _place() {
         if (!this.active)
             return;
+        for (const slide of this._sliding)
+            slide.film?.follow();
         if (this._layersDirty) {
             this._layersDirty = false;
+            this._placeFilms();
             this._placeLayers();
+            this.onPlaced?.();
             // Which windows are under a layer has changed with it.
             this._windowsDirty = true;
         }

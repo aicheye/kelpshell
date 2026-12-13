@@ -1465,6 +1465,11 @@ const CAPTION_MS = 180;
 // 28 px when it was built again, and the cards under the workspace card
 // moved by that pixel after every swipe.
 const NUMBER_DROP = 4;
+// The colour of the number of a row at rest is the colour of the active
+// one at this opacity, that of $text-tertiary (.kelp-ws-number).
+// At 0.36 the number of the row a swipe goes to was 13 levels of 255 darker
+// in the first frame of the swipe than at rest.
+const NUMBER_REST = 0.42;
 // The icons of a workspace grow in when it becomes the active one.
 const ARRIVE_MS = 200;
 const ARRIVE_STAGGER_MS = 25;
@@ -2804,7 +2809,19 @@ class Minimap {
             return;
         row._amount = amount;
         const k = scaleFactor();
-        const size = (24 + 6 * amount) * k;
+        // A whole pixel. An actor is laid out on whole pixels, rounded
+        // down: under icons of 29.994 px, in the first frame of a swipe,
+        // the title line was 1 px higher than under icons of 30 px, and
+        // went back down by that pixel when the row was built again.
+        //
+        // A half goes to the even pixel. The row a swipe leaves and the
+        // row it goes to have amounts that add up to 1, and their cells
+        // then add up to 54 px at every amount. With halves rounded up
+        // they were 26 and 29 px at 0.25 and 0.75, and the card was 1 px
+        // higher for that frame.
+        const grown = 6 * amount;
+        const whole = Math.round(grown);
+        const size = (24 + (whole - grown === 0.5 && whole % 2 !== 0 ? whole - 1 : whole)) * k;
         for (const cell of row._cellBox.get_children()) {
             cell.set_size(size, size);
             const icon = cell._icon;
@@ -2821,9 +2838,9 @@ class Minimap {
         if (!row.hover)
             row._cellBox.opacity = Math.round(REST_OPACITY + (255 - REST_OPACITY) * amount);
         // The number of a row at rest has the colour of the active one at
-        // 36% (.kelp-ws-number), and lies NUMBER_DROP higher.
+        // NUMBER_REST (.kelp-ws-number), and lies NUMBER_DROP higher.
         row.add_style_pseudo_class('checked');
-        row._number.opacity = Math.round(255 * (0.36 + 0.64 * amount));
+        row._number.opacity = Math.round(255 * (NUMBER_REST + (1 - NUMBER_REST) * amount));
         row._number.translation_y = NUMBER_DROP * amount * k;
         const reveal = row._reveal ?? row._restReveal;
         if (!reveal)

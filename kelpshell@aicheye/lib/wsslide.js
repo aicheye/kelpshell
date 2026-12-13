@@ -59,8 +59,7 @@ class KelpMaskEffect extends Clutter.OffscreenEffect {
 
     // Drawn by a clone, the live blur's picture (lib/glass.js), the windows
     // are not faded: under the sidebar they would be gone from the picture,
-    // and the cards kept the colours of the workspace the slide left until
-    // its end.
+    // and the cards showed no window under them until the end of the slide.
     vfunc_paint(node, paintContext, flags) {
         const actor = this.get_actor();
         if (actor?.is_in_clone_paint()) {
@@ -250,11 +249,17 @@ export function decorateSwitch(group, monitor, fade, glass = null) {
     // they do under the edge fade at rest.
     const others = group.get_children().filter(c =>
         c instanceof WorkspaceAnimation.WorkspaceGroup);
-    // The cards are shown the whole container, the copies of the wallpaper
-    // with the windows: the wallpaper slides with the workspaces, and with
-    // the windows alone the cards kept the still picture of it, half a
-    // workspace off from what was behind them halfway through a swipe.
-    glass?.setSliding(group, monitor, [container, ...others]);
+    // The cards blur the copies of the windows, as they blur the windows
+    // at rest, and their material, a picture of the wallpaper, slides as
+    // the wallpapers here do. With the still picture the cards were half a
+    // workspace off from what was behind them halfway through a swipe. With
+    // the wallpapers blurred in the cards by the live blur, every card
+    // changed colour in the first frame of a swipe, see lib/glass.js.
+    glass?.setSliding(group, monitor, [...groups, ...others], {
+        container,
+        places: sorted.map(g => ({x: g.x, y: g.y})),
+        vertical,
+    });
 
     const band = monitor.index === Main.layoutManager.primaryIndex ? fade?.band : null;
     if (!band || !HAVE_SNIPPETS)

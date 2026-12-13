@@ -347,7 +347,12 @@
   font-size: 10px;
   font-weight: 700;
   text-align: center;
-  color: rgba(0, 0, 0, 0.42);
+  /* The colour of the active number at the opacity of $text-tertiary. A
+     swipe draws the number of a row between its two forms as the active
+     number at an opacity (NUMBER_REST in lib/sidebar.js). $text-tertiary
+     itself is black in the light style, 6 levels of 255 darker on a card
+     than the active colour at that opacity. */
+  color: rgba(16, 17, 20, 0.42);
 }
 
 /* In the tile of a dragged row, in the middle of the tile's height and
