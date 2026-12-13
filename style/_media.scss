@@ -3,9 +3,11 @@
 /* ---------- media ---------- */
 
 /* The card padding and the padding of .kelp-media-jump leave room for the
-   hover fill around the cover. */
+   hover fill around the cover. Less padding at the bottom, where the
+   buttons' own padding is: the cover and the button icons are then the
+   same distance from the card's edge. */
 .kelp-media {
-  padding: $space-4;
+  padding: $space-4 $space-4 $space-2 $space-4;
   spacing: $space-2;
 }
 .kelp-media-head {
@@ -40,47 +42,31 @@
   font-size: $text-small;
   color: $text-secondary;
 }
-/* Under the bar, its ends level with the bar's. */
+/* The bar is the slider of the volume (.kelp-slider). Its bar runs the
+   whole width, so the margin puts its ends level with the cover's left edge
+   and the text's right edge, both inside .kelp-media-jump's padding. */
+.kelp-media-progress {
+  margin: $space-1 $space-2 0 $space-2;
+}
+.collapsed .kelp-media-progress {
+  margin: $space-1 $space-1 0 $space-1;
+}
+/* Under the bar, its ends level with the bar's. The padding below keeps the
+   text inside the clip of the bar's reveal. */
 .kelp-media-times {
-  padding: 0 $space-2;
+  padding: $space-1 $space-2;
 }
 .kelp-media-time {
   font-size: $text-micro;
   font-feature-settings: "tnum";
   color: $text-secondary;
 }
-/* The bar starts at the left edge of the cover and ends at the right edge
-   of the text: both are 3px inside .kelp-media-jump. */
-/* The press area of the bar: the space around it, as padding, takes a
-   press to scrub too. */
-.kelp-media-scrub {
-  padding: $space-3 $space-2 $space-2 $space-2;
-}
-.kelp-media-progress {
-  height: 3px;
-  border-radius: $radius-tiny;
-  background-color: $fill-selected;
-}
-.kelp-media-progress-fill {
-  height: 3px;
-  border-radius: $radius-tiny;
-  background-color: $track-fill;
-}
-.kelp-media-progress-handle {
-  width: 10px;
-  height: 10px;
-  border-radius: $radius-pill;
-  background-color: $track-fill;
-}
-.collapsed .kelp-media-scrub {
-  padding: $space-1 $space-1 0 $space-1;
-}
 .kelp-media-controls {
   spacing: $space-1;
 }
 .kelp-media-button {
   border-radius: 8px; /* own: around the cover, which has square corners */
-  padding: $space-4;
+  padding: $space-3 $space-4;
 }
 .collapsed .kelp-media-button {
   padding: $space-3;

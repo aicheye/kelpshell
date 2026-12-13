@@ -1033,21 +1033,11 @@ class KelpMarkedList extends St.Viewport {
 // the next reading, and then jump to its value.
 const FillBar = GObject.registerClass(
 class KelpFillBar extends St.Widget {
-    /** handleClass: a knob at the end of the fill, as on the media card's bar. */
-    _init(fillClass, props, handleClass = null) {
+    _init(fillClass, props) {
         super._init(props);
         this._fraction = 0;
         this._fill = new St.Widget({style_class: fillClass});
         this.add_child(this._fill);
-        this._handle = handleClass ? new St.Widget({style_class: handleClass}) : null;
-        if (this._handle) {
-            this._handle.set_pivot_point(0.5, 0.5);
-            this.add_child(this._handle);
-        }
-    }
-
-    get handle() {
-        return this._handle;
     }
 
     get fill() {
@@ -1074,17 +1064,6 @@ class KelpFillBar extends St.Widget {
             Math.round((content.x2 - content.x1) * this._fraction),
             content.y2 - content.y1);
         this._fill.allocate(fill);
-        if (this._handle) {
-            // Centred on the end of the fill, past the bar's height.
-            const [, w] = this._handle.get_preferred_width(-1);
-            const [, h] = this._handle.get_preferred_height(w);
-            const at = new Clutter.ActorBox();
-            at.set_origin(
-                Math.round(fill.x2 - w / 2),
-                Math.round((content.y1 + content.y2) / 2 - h / 2));
-            at.set_size(w, h);
-            this._handle.allocate(at);
-        }
     }
 });
 
@@ -3233,10 +3212,6 @@ class Minimap {
 const BAR_MS = 200;
 // With no position to show, the bar closes after this time without one.
 const BAR_CLOSE_MS = 900;
-// The handle of the media card's bar this much larger while it is dragged,
-// over SCRUB_HANDLE_MS.
-const SCRUB_HANDLE_GROW = 1.4;
-const SCRUB_HANDLE_MS = 120;
 // After a seek, positions the player gives more than SEEK_SLACK_US (us) from
 // the new one are passed over for SEEK_HOLD_MS, see MediaCard._beforeSeek().
 const SEEK_HOLD_MS = 2000;
@@ -3256,6 +3231,24 @@ function clockTime(us) {
  * pointer is on it: a large cover, the title and artist, and how
  * far the track has played. It is placed and shown as the window preview is.
  */
+/**
+ * The bar of a track's position: the slider of the volume and the
+ * brightness, with its bar and handle. A scroll over it is the card's,
+ * which goes to another player, not a move of the handle.
+ */
+const MediaSlider = GObject.registerClass(
+class KelpMediaSlider extends Slider {
+    _init() {
+        super._init(0);
+        this.add_style_class_name('kelp-slider');
+        this.x_expand = true;
+    }
+
+    vfunc_scroll_event() {
+        return Clutter.EVENT_PROPAGATE;
+    }
+});
+
 class MediaDetails {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -3263,10 +3256,9 @@ class MediaDetails {
         this._title = label('', 'kelp-media-details-title');
         this._artist = label('', 'kelp-media-details-artist');
         this._album = label('', 'kelp-media-details-album');
-        this._progress = new FillBar('kelp-media-progress-fill', {
-            style_class: 'kelp-media-details-progress',
-            x_expand: true,
-        });
+        this._progress = new MediaSlider();
+        this._progress.add_style_class_name('kelp-media-details-progress');
+        this._progress.reactive = false;
         this._elapsed = label('', 'kelp-media-details-time');
         this._length = label('', 'kelp-media-details-time', {
             x_expand: true,
@@ -3345,7 +3337,7 @@ class MediaDetails {
         }
         if (!known)
             return;
-        this._progress.fraction = Math.max(0, Math.min(1, position / length));
+        this._progress.value = Math.max(0, Math.min(1, position / length));
         this._elapsed.text = clockTime(Math.min(position, length));
         this._length.text = clockTime(length);
     }
@@ -3445,10 +3437,8 @@ class MediaCard {
         // a bar that closed at once would change the height of the card
         // each time. So the bar waits BAR_CLOSE_MS before it closes, and
         // does not close when a position is back by then.
-        this._progress = new FillBar('kelp-media-progress-fill', {
-            style_class: 'kelp-media-progress',
-            x_expand: true,
-        }, 'kelp-media-progress-handle');
+        this._progress = new MediaSlider();
+        this._progress.add_style_class_name('kelp-media-progress');
         // Expanded, the time played and the length of the track are under
         // the bar, as in the details beside the collapsed card.
         this._elapsed = label('', 'kelp-media-time');
@@ -3456,20 +3446,17 @@ class MediaCard {
         this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
         this._times.add_child(this._elapsed);
         this._times.add_child(this._length);
-        // A press or a drag on the bar moves the track there, see _scrub().
-        // The space around the thin bar takes the press too.
-        this._scrubArea = new St.Bin({
-            style_class: 'kelp-media-scrub',
-            reactive: true,
-            x_expand: true,
-            child: this._progress,
+        // A press or a drag on the bar moves the track there, on release,
+        // see _scrubEnd(). The time follows the handle while it moves.
+        this._scrubbing = null;   // {player, length} while the bar is held
+        this._progress.connect('drag-begin', () => this._scrubStart());
+        this._progress.connect('drag-end', () => this._scrubEnd());
+        this._progress.connect('notify::value', () => {
+            if (this._scrubbing)
+                this._elapsed.text = clockTime(this._progress.value * this._scrubbing.length);
         });
-        this._scrubArea.connect('button-press-event', (_a, event) => this._scrubStart(event));
-        this._scrubArea.connect('motion-event', (_a, event) => this._scrubMove(event));
-        this._scrubArea.connect('button-release-event', (_a, event) => this._scrubEnd(event));
-        this._scrubbing = null;   // {player, length, grab, fraction} while the bar is dragged
         const barBox = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
-        barBox.add_child(this._scrubArea);
+        barBox.add_child(this._progress);
         barBox.add_child(this._times);
         this._bar = new Reveal(barBox);
         this._bar.share = 0;
@@ -4182,7 +4169,7 @@ class MediaCard {
         if (this._scrubbing)
             return;
         if (Number.isFinite(position) && length > 0) {
-            this._progress.fraction = Math.max(0, Math.min(1, position / length));
+            this._progress.value = Math.max(0, Math.min(1, position / length));
             this._elapsed.text = clockTime(Math.min(position, length));
             this._length.text = clockTime(length);
         }
@@ -4230,68 +4217,21 @@ class MediaCard {
             });
     }
 
-    /** The fraction of the bar under the pointer of event. */
-    _scrubFraction(event) {
-        const [x] = event.get_coords();
-        const [bx] = this._progress.get_transformed_position();
-        const width = this._progress.width;
-        return width > 0 ? Math.max(0, Math.min(1, (x - bx) / width)) : 0;
-    }
-
-    _scrubStart(event) {
+    _scrubStart() {
         const p = this._player;
         const length = p ? this._trackLength(p) : 0;
-        if (event.get_button() !== Clutter.BUTTON_PRIMARY || length <= 0 || !this._barOpen)
-            return Clutter.EVENT_PROPAGATE;
-        this._scrubbing = {player: p, length, grab: global.stage.grab(this._scrubArea), fraction: 0};
-        this._growHandle(true);
-        this._scrubShow(this._scrubFraction(event));
-        return Clutter.EVENT_STOP;
+        this._scrubbing = length > 0 ? {player: p, length} : null;
     }
 
-    _scrubMove(event) {
-        if (!this._scrubbing)
-            return Clutter.EVENT_PROPAGATE;
-        this._scrubShow(this._scrubFraction(event));
-        return Clutter.EVENT_STOP;
-    }
-
-    _scrubShow(fraction) {
-        const {length} = this._scrubbing;
-        this._scrubbing.fraction = fraction;
-        this._progress.fraction = fraction;
-        this._elapsed.text = clockTime(fraction * length);
-    }
-
-    _scrubEnd(event) {
+    _scrubEnd() {
         const scrub = this._scrubbing;
-        if (!scrub)
-            return Clutter.EVENT_PROPAGATE;
-        scrub.fraction = this._scrubFraction(event);
-        this._scrubDone();
-        if (scrub.player === this._player && this._trackLength(scrub.player) === scrub.length)
-            this._seek(scrub.player, Math.round(scrub.fraction * scrub.length), scrub.length);
-        return Clutter.EVENT_STOP;
+        this._scrubbing = null;
+        if (scrub && scrub.player === this._player && this._trackLength(scrub.player) === scrub.length)
+            this._seek(scrub.player, Math.round(this._progress.value * scrub.length), scrub.length);
     }
 
     _scrubDone() {
-        if (!this._scrubbing)
-            return;
-        this._scrubbing.grab.dismiss();
         this._scrubbing = null;
-        this._growHandle(false);
-    }
-
-    /** The handle a little larger while the bar is dragged. */
-    _growHandle(grow) {
-        const handle = this._progress.handle;
-        handle.remove_all_transitions();
-        handle.ease({
-            scale_x: grow ? SCRUB_HANDLE_GROW : 1,
-            scale_y: grow ? SCRUB_HANDLE_GROW : 1,
-            duration: SCRUB_HANDLE_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
     }
 
     /**
