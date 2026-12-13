@@ -7119,7 +7119,9 @@ class VolumeRow {
             this._miss();
             return;
         }
-        const icon = this._icon;
+        // Over a fullscreen window the icon of the card at the top; the
+        // one of the sidebar is out of sight.
+        const icon = this._flyout.icon.mapped ? this._flyout.icon : this._icon;
         if (!icon.mapped)
             return;
         icon.set_pivot_point(0.5, 0.5);
@@ -7144,7 +7146,13 @@ class VolumeRow {
      */
     _miss() {
         this._endMiss(false);
-        const icon = this._icon;
+        // The speaker icons in sight: the sidebar's, and over a fullscreen
+        // window the one of the card at the top. The first one in sight
+        // gives the red and drives the timeline, which an actor out of
+        // sight would not.
+        const icons = [this._icon, this._flyout.icon].filter(a => a.mapped);
+        if (!icons.length)
+            return;
         const bar = this._flyout.bar;
         const fill = this._flyout.fill;
         const rgba = c => `rgba(${c.red}, ${c.green}, ${c.blue}, ${c.alpha / 255})`;
@@ -7154,24 +7162,21 @@ class VolumeRow {
             blue: Math.round(from.blue + (to.blue - from.blue) * k),
             alpha: Math.round(from.alpha + (to.alpha - from.alpha) * k),
         });
-        const node = this._mute.get_theme_node();
-        const [found, fail] = node.lookup_color('-kelp-fail-color', false);
+        const [found, fail] = icons[0].get_theme_node().lookup_color('-kelp-fail-color', true);
         if (!found)
             return;
-        const top = this._flyout.icon.mapped ? this._flyout.icon : null;
-        const iconColor = icon.get_theme_node().get_foreground_color();
-        const topColor = top?.get_theme_node().get_foreground_color();
+        const iconColors = icons.map(a => a.get_theme_node().get_foreground_color());
         const barColor = bar.mapped ? bar.get_theme_node().get_background_color() : null;
         const fillColor = fill.mapped ? fill.get_theme_node().get_background_color() : null;
         const failTrack = {red: fail.red, green: fail.green, blue: fail.blue, alpha: Math.round(fail.alpha * MISS_TRACK_ALPHA)};
-        const shaken = [icon, bar, ...top ? [top] : []];
-        const timeline = new Clutter.Timeline({actor: this._mute, duration: MISS_FADE_MS});
+        const shaken = [...icons, bar];
+        const timeline = new Clutter.Timeline({actor: icons[0], duration: MISS_FADE_MS});
         timeline.connect('new-frame', () => {
             const ms = timeline.get_elapsed_time();
             const k = 1 - Math.min(1, ms / MISS_FADE_MS);
-            icon.style = `color: ${rgba(mix(iconColor, fail, k))};`;
-            if (top)
-                top.style = `color: ${rgba(mix(topColor, fail, k))};`;
+            icons.forEach((a, i) => {
+                a.style = `color: ${rgba(mix(iconColors[i], fail, k))};`;
+            });
             if (barColor)
                 bar.style = `background-color: ${rgba(mix(barColor, failTrack, k))};`;
             if (fillColor)
@@ -7185,7 +7190,8 @@ class VolumeRow {
         timeline.connect('completed', () => this._endMiss(false));
         this._missTimeline = timeline;
         this._missShaken = shaken;
-        icon.style = `color: ${rgba(fail)};`;
+        for (const a of icons)
+            a.style = `color: ${rgba(fail)};`;
         timeline.start();
     }
 
