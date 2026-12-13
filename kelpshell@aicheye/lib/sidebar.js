@@ -30,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus, brightnessShown} from './control.js';
 import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
-import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
+import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
@@ -6284,6 +6284,10 @@ class OutputMenu extends SideMenu {
      * one stays, with the check mark on the device chosen.
      */
     fillInto(menu) {
+        if (menu === this && this._sidebar.collapsed && this.levelRow) {
+            menu._list.add_child(this.levelRow());
+            menu._list.add_child(menuSeparator());
+        }
         menu._list.add_child(menuHeading('Output'));
         const control = this._control;
         const sink = control.get_state() === Gvc.MixerControlState.READY
@@ -6974,43 +6978,183 @@ class TrayRow {
  * is open, which has a volume slider of its own.
  */
 class VolumeFlyout {
-    constructor(sidebar) {
+    /** write(level): set the volume, 0 to 1, from a drag on the card. */
+    constructor(sidebar, write) {
         this._sidebar = sidebar;
+        this._write = write;
         this._bar = new FillBar('kelp-volume-flyout-fill', {
             style_class: 'kelp-volume-flyout-bar',
             y_align: Clutter.ActorAlign.CENTER,
         });
-        const surface = new St.BoxLayout({style_class: 'kelp-card kelp-volume-flyout'});
+        // A press anywhere on the card sets the level under the pointer,
+        // and a drag from there moves it: the bar alone is 6 px high.
+        const surface = new St.BoxLayout({
+            style_class: 'kelp-card kelp-volume-flyout', reactive: true, track_hover: true,
+        });
         surface.add_child(this._bar);
+        this._surface = surface;
+        surface.connect('notify::hover', () => this._leaveSoon());
+        surface.connect('button-press-event', (_a, event) => this._press(event));
+        surface.connect('touch-event', (_a, event) => this._touch(event));
+        surface.connect('motion-event', (_a, event) => this._drag(event));
+        surface.connect('button-release-event', () => this._release());
+        surface.connect('scroll-event', (_a, event) => this._scroll(event));
         this.actor = sidebar.backdrop.wrap(surface, 'kelp-shadow-small', {
             reactive: false, visible: false, opacity: 0,
         });
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
+        this._iconHover = false;
+        this._grab = null;
+        this._writeId = 0;
+        this._pending = null;
         this._unwatchMenus = watchMenus(() => {
             if (anyMenuOpen())
                 this.hide();
         });
     }
 
-    /** Show level (0 to 1) next to anchor, and go after a while. */
+    /**
+     * Show level (0 to 1) next to anchor, and go after a while, unless the
+     * pointer is on the speaker icon or on the card, or drags its level.
+     */
     show(level, anchor) {
         if (anyMenuOpen())
             return;
-        this._bar.fraction = level;
+        if (!this._grab)
+            this._bar.fraction = level;
         this._fading = false;
         if (!this.actor.visible || isLeaving(this.actor)) {
             placeBeside(this._sidebar, this.actor, anchor);
             showBeside(this.actor);
         }
         this._follow(anchor);
+        this._hideIn(VOLUME_FLYOUT_MS);
+    }
+
+    /** The pointer came onto the speaker icon (on) or left it. */
+    iconHover(on, level = 0, anchor = null) {
+        this._iconHover = on;
+        if (on)
+            this.show(level, anchor);
+        else
+            this._leaveSoon();
+    }
+
+    get _held() {
+        return this._iconHover || this._surface.hover || !!this._grab;
+    }
+
+    /** Hidden in ms, if it is not held by then. */
+    _hideIn(ms) {
         if (this._hideId)
             GLib.source_remove(this._hideId);
-        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
+        this._hideId = 0;
+        if (this._held)
+            return;
+        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._hideId = 0;
-            hideBeside(this.actor, null, this._sidebar);
+            if (!this._held)
+                hideBeside(this.actor, null, this._sidebar);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    /** The pointer left the icon or the card: on its way to the other it crosses the gap. */
+    _leaveSoon() {
+        if (this.actor.visible && !isLeaving(this.actor))
+            this._hideIn(VOLUME_FLYOUT_LEAVE_MS);
+    }
+
+    _levelAt(event) {
+        const [x, y] = event.get_coords();
+        const [ok, bx] = this._bar.transform_stage_point(x, y);
+        const width = this._bar.width;
+        if (!ok || width <= 0)
+            return null;
+        return Math.max(0, Math.min(1, bx / width));
+    }
+
+    _set(level) {
+        if (level === null)
+            return;
+        this._bar.fraction = level;
+        // At most every VOLUME_WRITE_MS, as the sidebar's slider, and the
+        // last level always.
+        this._pending = level;
+        if (this._writeId)
+            return;
+        this._flush();
+        this._writeId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_WRITE_MS, () => {
+            this._writeId = 0;
+            this._flush();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _flush() {
+        if (this._pending === null)
+            return;
+        this._write(this._pending);
+        this._pending = null;
+    }
+
+    _press(event) {
+        if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+            return Clutter.EVENT_PROPAGATE;
+        this._grab?.dismiss();
+        this._grab = global.stage.grab(this._surface);
+        this._set(this._levelAt(event));
+        return Clutter.EVENT_STOP;
+    }
+
+    _touch(event) {
+        const type = event.type();
+        if (type === Clutter.EventType.TOUCH_BEGIN) {
+            this._grab?.dismiss();
+            this._grab = global.stage.grab(this._surface);
+            this._set(this._levelAt(event));
+        } else if (type === Clutter.EventType.TOUCH_UPDATE && this._grab) {
+            this._set(this._levelAt(event));
+        } else if (type === Clutter.EventType.TOUCH_END || type === Clutter.EventType.TOUCH_CANCEL) {
+            this._release();
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _drag(event) {
+        if (!this._grab)
+            return Clutter.EVENT_PROPAGATE;
+        this._set(this._levelAt(event));
+        return Clutter.EVENT_STOP;
+    }
+
+    _release() {
+        if (!this._grab)
+            return Clutter.EVENT_PROPAGATE;
+        this._grab.dismiss();
+        this._grab = null;
+        if (this._writeId)
+            GLib.source_remove(this._writeId);
+        this._writeId = 0;
+        this._flush();
+        this._leaveSoon();
+        return Clutter.EVENT_STOP;
+    }
+
+    /** The wheel moves the level by VOLUME_SCROLL_STEP, as the volume keys do. */
+    _scroll(event) {
+        const direction = event.get_scroll_direction();
+        let step = 0;
+        if (direction === Clutter.ScrollDirection.UP || direction === Clutter.ScrollDirection.RIGHT)
+            step = 1;
+        else if (direction === Clutter.ScrollDirection.DOWN || direction === Clutter.ScrollDirection.LEFT)
+            step = -1;
+        else if (direction === Clutter.ScrollDirection.SMOOTH)
+            step = -event.get_scroll_delta()[1];
+        if (step)
+            this._set(Math.max(0, Math.min(1, this._bar.fraction + step * VOLUME_SCROLL_STEP)));
+        return Clutter.EVENT_STOP;
     }
 
     /**
@@ -7054,6 +7198,9 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
+        this._iconHover = false;
+        if (this._grab)
+            this._release();
         if (inPlace && this.actor.visible) {
             const actor = this.actor;
             this._fading = true;
@@ -7079,6 +7226,11 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
+        if (this._writeId)
+            GLib.source_remove(this._writeId);
+        this._writeId = 0;
+        this._grab?.dismiss();
+        this._grab = null;
         if (this._followLater)
             global.compositor.get_laters().remove(this._followLater);
         this._followLater = 0;
@@ -7097,7 +7249,7 @@ class VolumeRow {
     constructor(sidebar) {
         this._sidebar = sidebar;
         this._control = Volume.getMixerControl();
-        this._flyout = new VolumeFlyout(sidebar);
+        this._flyout = new VolumeFlyout(sidebar, value => this._write(value));
         this._stream = null;
         this._collapsed = false;
         // GNOME's volume OSD, the large card with the device name, is not
@@ -7190,6 +7342,19 @@ class VolumeRow {
             button_mask: St.ButtonMask.PRIMARY | St.ButtonMask.SECONDARY,
         });
         this._menu = new OutputMenu(sidebar, this._control);
+        // Opened from the collapsed sidebar, the menu has the level at its
+        // top: the sidebar shows no slider then.
+        this._menu.levelRow = () => this._levelRow();
+        // Collapsed, the pointer on the speaker icon brings out the flyout
+        // with the level, which can be dragged.
+        this._mute.track_hover = true;
+        this._mute.connect('notify::hover', () => {
+            const place = this._levelPlace();
+            if (this._mute.hover && this._collapsed && place && place !== true && !anyMenuOpen())
+                this._flyout.iconHover(true, this._level(), place);
+            else
+                this._flyout.iconHover(false);
+        });
         this._airpods = sidebar.airpods;
         // The AirPods are known as such once their channel opens, after
         // their output came: the icon changes then.
@@ -7246,6 +7411,36 @@ class VolumeRow {
                 this);
         }
         this._sync();
+    }
+
+    /** The level of the output, 0 to 1, muted as 0. */
+    _level() {
+        const stream = this._stream;
+        if (!stream)
+            return 0;
+        return stream.is_muted ? 0 : Math.min(1, stream.volume / this._control.get_vol_max_norm());
+    }
+
+    /** A slider of the output's level, for the top of the output menu. */
+    _levelRow() {
+        const row = sliderRow();
+        row.button.connect('clicked', () => this._stream?.change_is_muted(!this._stream.is_muted));
+        const sync = () => {
+            const level = this._level();
+            if (!row.slider.held)
+                row.slider.value = level;
+            row.icon.gicon = level <= 0 ? levelIcon(0) : this._kindIcon() ?? levelIcon(level);
+        };
+        sync();
+        const unwatch = this.watchLevel(sync);
+        row.actor.connect('destroy', unwatch);
+        steadySlider(row.slider, {
+            write: value => this._write(value),
+            resync: sync,
+            every: VOLUME_WRITE_MS,
+            settle: VOLUME_SETTLE_MS,
+        });
+        return row.actor;
     }
 
     /** The icon of the kind of the output, as the AirPods, or null for the machine's own. */
@@ -7606,6 +7801,11 @@ const AIRPODS_NEARBY_MS = 12000;
 const MARK_STRETCH = 3;
 const MARK_STRETCH_MAX = 1;
 const VOLUME_FLYOUT_MS = 1500;
+// ms the flyout stays after the pointer left the speaker icon or the card:
+// time to cross from one to the other.
+const VOLUME_FLYOUT_LEAVE_MS = 300;
+// The share of the range one notch of the wheel moves the flyout's level.
+const VOLUME_SCROLL_STEP = 0.05;
 // A volume key pressed while muted or at full volume makes the speaker
 // icon this much larger and back, over MUTED_BUMP_MS (VolumeRow._keyAtEnd).
 const MUTED_BUMP = 1.25;
