@@ -1,0 +1,74 @@
+--- a/client/gdaemonvfs.c
++++ b/client/gdaemonvfs.c
+@@ -66,6 +66,8 @@
+ 
+   MountableInfo **mountable_info;
+   char **supported_uri_schemes;
++
++  guint unmounted_id;
+ };
+ 
+ struct _GDaemonVfsClass
+@@ -82,6 +84,34 @@
+ 
+ static void fill_mountable_info (GDaemonVfs *vfs);
+ 
++/* A backend can unmount a mount by itself while its process keeps
++ * running, e.g. the autounmount of an idle http mount. The process
++ * does not disconnect, so the cache entry would stay and every later
++ * call for a URI under that mount would go to an object path that no
++ * longer exists. The mount tracker announces each unmount, so drop the
++ * entry here. */
++static void
++mount_tracker_unmounted (GDBusConnection *connection,
++                         const char *sender_name,
++                         const char *object_path,
++                         const char *interface_name,
++                         const char *signal_name,
++                         GVariant *parameters,
++                         gpointer user_data)
++{
++  GVariant *mount;
++  const char *dbus_id, *mount_path;
++
++  if (!g_variant_is_of_type (parameters, G_VARIANT_TYPE ("((sossssssbay(aya{sv})ay))")))
++    return;
++
++  mount = g_variant_get_child_value (parameters, 0);
++  g_variant_get_child (mount, 0, "&s", &dbus_id);
++  g_variant_get_child (mount, 1, "&o", &mount_path);
++  _g_daemon_vfs_invalidate (dbus_id, mount_path);
++  g_variant_unref (mount);
++}
++
+ static void
+ g_daemon_vfs_finalize (GObject *object)
+ {
+@@ -97,6 +127,9 @@
+ 
+   g_strfreev (vfs->supported_uri_schemes);
+ 
++  if (vfs->unmounted_id != 0)
++    g_dbus_connection_signal_unsubscribe (vfs->async_bus, vfs->unmounted_id);
++
+   g_clear_object (&vfs->async_bus);
+   g_clear_object (&vfs->wrapped_vfs);
+   
+@@ -291,6 +324,17 @@
+   g_assert (the_vfs == NULL);
+   the_vfs = vfs;
+ 
++  vfs->unmounted_id =
++    g_dbus_connection_signal_subscribe (vfs->async_bus,
++                                        G_VFS_DBUS_DAEMON_NAME,
++                                        "org.gtk.vfs.MountTracker",
++                                        "Unmounted",
++                                        G_VFS_DBUS_MOUNTTRACKER_PATH,
++                                        NULL,
++                                        G_DBUS_SIGNAL_FLAGS_NONE,
++                                        mount_tracker_unmounted,
++                                        NULL, NULL);
++
+   /* We disable SIGPIPE globally. This is sort of bad
+      for s library to do since its a global resource.
+      However, without this there is no way to be able
