@@ -38,26 +38,11 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {isLight} from './config.js';
-import {Glass, HAVE_GLASS} from './glass.js';
+import {Glass, HAVE_GLASS, restingPosition} from './glass.js';
 import {liveBlurOn} from './saver.js';
 
 const BASE_DIVISOR = 4;   // the stored image is 1/4 of the monitor size
 const CACHE_KEEP = 6;     // pictures kept in the cache that are not shown now
-
-/**
- * Stage position of an actor from allocations only. Scale and translation
- * are left out, so the result is where the actor rests, also while it is in
- * the middle of an open or close animation.
- */
-function restingPosition(actor) {
-    let x = 0, y = 0;
-    for (let a = actor; a && a !== global.stage; a = a.get_parent()) {
-        const box = a.get_allocation_box();
-        x += box.x1;
-        y += box.y1;
-    }
-    return [x, y];
-}
 
 // ---- soft shadow ----
 // St cuts a box-shadow off at its blur radius, where it still has 12% of its
@@ -271,6 +256,10 @@ class KelpSoftShadow extends Clutter.Actor {
 // bin's own box, so it takes no room in the layout. St.Bin cannot hold it:
 // an actor added to an St.Bin becomes its one child.
 //
+// A card of the sidebar has its material from a layer of lib/glass.js
+// (setGlass). Only while that layer has none to show does such a card draw
+// it as described next.
+//
 // setMaterial() makes the bin draw the material itself, for a child that
 // is large and restyled often (the shell's popups). St draws a background
 // image with rounded corners in software, at the size of the whole box:
@@ -293,6 +282,7 @@ class KelpShadowBin extends St.Widget {
         this._backdrop = null;
         this._glass = null;        // the Glass that placed a layer here
         this._glassLayer = null;
+        this._filmLayer = null;    // its layer for the material during a slide
         this.connect('style-changed', () => {
             // A card taken off the stage (the card of a monitor that went
             // away) has no theme node to read. St restyles it when it is
@@ -308,30 +298,44 @@ class KelpShadowBin extends St.Widget {
 
     /** Stop drawing the material under the child. */
     clearMaterial() {
-        if (!this._pieces)
-            return;
-        for (const piece of this._pieces) {
-            this._backdrop.detach(piece);
-            piece.destroy();
-        }
-        this._pieces = null;
-        this.queue_relayout();
+        this._materialWanted = false;
+        this._syncPieces();
     }
 
     /** Draw the material under the child, in pieces. The child has no background. */
     setMaterial(backdrop) {
-        if (this._pieces)
-            return;
         this._backdrop = backdrop;
+        this._materialWanted = true;
+        this._syncPieces();
+    }
+
+    /**
+     * The pieces are there while the material is wanted and the film layer
+     * does not draw it in their place: the picture has theme.opacity, and
+     * two of them, one over the other, are a darker card.
+     */
+    _syncPieces() {
+        const want = this._materialWanted === true && !this._filmLayer?.visible;
+        if (want === (this._pieces !== null))
+            return;
+        if (!want) {
+            for (const piece of this._pieces) {
+                this._backdrop.detach(piece);
+                piece.destroy();
+            }
+            this._pieces = null;
+            this.queue_relayout();
+            return;
+        }
         this._pieces = [];
         for (let i = 0; i < 7; i++) {
             // Clipped: St lets a background image that is not repeated run
             // past the box of a node with no border and no colour.
             const piece = new St.Widget({reactive: false, clip_to_allocation: true});
             this._pieces.push(piece);
-            // Under the child, and under the layer of the glass if there
-            // is one.
-            const over = this._glassLayer ?? this._child;
+            // Under the child, and under the layers of the glass if
+            // there are any.
+            const over = this._filmLayer ?? this._glassLayer ?? this._child;
             if (over)
                 this.insert_child_below(piece, over);
             else
@@ -341,24 +345,45 @@ class KelpShadowBin extends St.Widget {
     }
 
     /**
-     * Draw a layer of lib/glass.js under the child, over the whole box and
-     * cut to the bin's corner radius.
+     * The bin may have moved on the stage: give the pieces the part of the
+     * picture that is behind them now. A piece asks for that itself when
+     * its own box changes, and not when an actor above the bin moves it.
      */
-    setGlass(glass, layer) {
+    followMaterial() {
+        for (const piece of this._pieces ?? [])
+            this._backdrop.place(piece);
+    }
+
+    /**
+     * Draw a layer of lib/glass.js under the child, over the whole box and
+     * cut to the bin's corner radius. film: the layer that draws the
+     * material in place of the pieces (Glass.createFilmLayer), under that
+     * one and cut the same way.
+     */
+    setGlass(glass, layer, film = null) {
         this._glass = glass;
         this._glassLayer = layer;
+        this._filmLayer = film;
         if (this._child)
             this.insert_child_below(layer, this._child);
         else
             this.add_child(layer);
         layer.connect('destroy', () => (this._glassLayer = null));
+        if (film) {
+            this.insert_child_below(film, layer);
+            film.connect('destroy', () => (this._filmLayer = null));
+            film.connect('notify::visible', () => this._syncPieces());
+        }
         this._syncGlass();
     }
 
     _syncGlass() {
         // The theme node of an actor that is not on the stage is not final.
-        if (this._glassLayer && this.get_stage())
-            this._glassLayer.setRadius(this.get_theme_node().get_border_radius(St.Corner.TOPLEFT));
+        if (!this.get_stage())
+            return;
+        const radius = this.get_theme_node().get_border_radius(St.Corner.TOPLEFT);
+        this._glassLayer?.setRadius(radius);
+        this._filmLayer?.setRadius(radius);
     }
 
     /**
@@ -471,9 +496,11 @@ class KelpShadowBin extends St.Widget {
             });
         }
         if (this._glassLayer) {
-            this._glassLayer.allocate(new Clutter.ActorBox({
+            const whole = new Clutter.ActorBox({
                 x1: 0, y1: 0, x2: box.get_width(), y2: box.get_height(),
-            }));
+            });
+            this._glassLayer.allocate(whole);
+            this._filmLayer?.allocate(whole);
             // The bin may have moved on the stage with its size unchanged.
             // A move of an actor above it is followed by the glass itself
             // (Glass._watchAbove).
@@ -541,8 +568,13 @@ export class Backdrop {
                 this.refreshSoon(800);
             },
             this);
-        if (this._liveAllowed)
+        if (this._liveAllowed) {
             this.glass.enable();
+            this.glass.onPlaced = () => {
+                for (const bin of this._liveBins)
+                    bin.followMaterial();
+            };
+        }
         this._syncGlass();
         this.refreshSoon(50);
     }
@@ -565,8 +597,10 @@ export class Backdrop {
             else
                 this.detach(actor);
         }
-        if (this._liveAllowed)
+        if (this._liveAllowed) {
+            this.glass.onPlaced = null;
             this.glass.disable();
+        }
         this._listeners.clear();
         shadowCache.clear();
         // The pictures stay in the cache for the next start.
@@ -607,8 +641,10 @@ export class Backdrop {
 
     /**
      * With the glass, a card's surface has no background: the bin draws
-     * the material, and the layer of the glass lies on it, under the
-     * surface. Without it the surface draws the material itself.
+     * the material, by a layer of the glass where the monitor has a
+     * picture and in pieces where it has none, and the layer of the
+     * blurred windows lies on it, under the surface. Without the glass the
+     * surface draws the material itself.
      */
     _syncLiveBin(bin) {
         if (this.glass.active)
@@ -699,6 +735,9 @@ export class Backdrop {
             x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height,
             path: size.path, url: size.path ? GLib.filename_to_uri(size.path, null) : null,
         }));
+        // The glass draws the pictures in the cards of the sidebar.
+        if (this._liveAllowed)
+            this.glass.setMaterial(this._images);
         for (const actor of this._attached.keys())
             this._apply(actor);
         for (const fn of this._listeners)
@@ -1036,7 +1075,7 @@ export class Backdrop {
             ...props,
         });
         if (live) {
-            outer.setGlass(this.glass, this.glass.createLayer());
+            outer.setGlass(this.glass, this.glass.createLayer(), this.glass.createFilmLayer());
             this._live.add(surface);
             this._liveBins.add(outer);
             outer.connect('destroy', () => this._liveBins.delete(outer));
@@ -1060,6 +1099,11 @@ export class Backdrop {
     /** Recompute an attached actor's material after it has moved. */
     update(actor) {
         this._queue(actor);
+    }
+
+    /** The same now, for a caller that runs before a frame is drawn. */
+    place(actor) {
+        this._apply(actor);
     }
 
     _queue(actor) {

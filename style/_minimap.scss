@@ -1,3 +1,4 @@
+@use 'sass:color';
 @use 'theme' as *;
 
 /* ---------- minimap ---------- */
@@ -100,14 +101,18 @@
   width: 16px;
   height: 15px;
   padding-top: $space-1;
-  margin-top: $space-4;
+  /* Of a row at rest. In the active row it is drawn 4px lower, by a
+     translation (NUMBER_DROP in lib/sidebar.js). */
+  margin-top: $space-2;
   font-size: $text-micro;
   font-weight: $weight-bold;
   text-align: center;
-  color: $text-tertiary;
-}
-.kelp-ws-rest .kelp-ws-number {
-  margin-top: $space-2;
+  /* The colour of the active number at the opacity of $text-tertiary. A
+     swipe draws the number of a row between its two forms as the active
+     number at an opacity (NUMBER_REST in lib/sidebar.js). $text-tertiary
+     itself is black in the light style, 6 levels of 255 darker on a card
+     than the active colour at that opacity. */
+  color: rgba($text-strong, color.alpha($text-tertiary));
 }
 /* In the tile of a dragged row, in the middle of the tile's height and
    not on the first line of icons of a row. */

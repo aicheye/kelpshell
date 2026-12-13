@@ -341,15 +341,18 @@
   width: 16px;
   height: 15px;
   padding-top: 2px;
-  margin-top: 8px;
+  /* Of a row at rest. In the active row it is drawn 4px lower, by a
+     translation (NUMBER_DROP in lib/sidebar.js). */
+  margin-top: 4px;
   font-size: 10px;
   font-weight: 700;
   text-align: center;
+  /* The colour of the active number at the opacity of $text-tertiary. A
+     swipe draws the number of a row between its two forms as the active
+     number at an opacity (NUMBER_REST in lib/sidebar.js). $text-tertiary
+     itself is black in the light style, 6 levels of 255 darker on a card
+     than the active colour at that opacity. */
   color: rgba(255, 255, 255, 0.42);
-}
-
-.kelp-ws-rest .kelp-ws-number {
-  margin-top: 4px;
 }
 
 /* In the tile of a dragged row, in the middle of the tile's height and
