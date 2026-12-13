@@ -57,6 +57,19 @@ class KelpMaskEffect extends Clutter.OffscreenEffect {
         this._code = code;
     }
 
+    // Drawn by a clone, the live blur's picture (lib/glass.js), the windows
+    // are not faded: under the sidebar they would be gone from the picture,
+    // and the cards kept the colours of the workspace the slide left until
+    // its end.
+    vfunc_paint(node, paintContext, flags) {
+        const actor = this.get_actor();
+        if (actor?.is_in_clone_paint()) {
+            actor.continue_paint(paintContext);
+            return;
+        }
+        super.vfunc_paint(node, paintContext, flags);
+    }
+
     vfunc_paint_target(node, paintContext) {
         // Clutter makes a new pipeline whenever the offscreen buffer is
         // resized.
