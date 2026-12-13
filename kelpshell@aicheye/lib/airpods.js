@@ -425,8 +425,10 @@ const HOST_STATE_MASK = 0x0f;
 // It is also the floor of the scan, which BlueZ reports to every client on
 // the system bus: at -80 a crowded place gave 190 reports a second from 156
 // devices, most of them 70 to 80 dB down, and WirePlumber spent 17% of a
-// core reading them. -60 kept 1 in 10, a case within reach of the laptop.
-const ADVERT_RSSI = -60;
+// core reading them. The user's AirPods Pro, worn and in their case opened
+// and closed at and away from the laptop, came in at -68 to -38 dB; -75
+// leaves 7 dB for the signal to swing.
+const ADVERT_RSSI = -75;
 // Without their IRK, AirPods of the same model this close are taken for
 // the user's.
 const ADVERT_RSSI_UNKEYED = -60;
