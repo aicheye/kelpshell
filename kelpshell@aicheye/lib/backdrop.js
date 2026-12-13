@@ -364,6 +364,13 @@ class KelpShadowBin extends St.Widget {
         this._glass = glass;
         this._glassLayer = layer;
         this._filmLayer = film;
+        // While the bin or a parent fades, it is drawn into one picture
+        // first and that is faded. Clutter fades each layer on its own
+        // otherwise, and the material under the blurred windows shows
+        // through them: a popup that opens or closes over a window was
+        // lighter, in the colour of the wallpaper, than both the window
+        // and the popup.
+        this.offscreen_redirect = Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY;
         if (this._child)
             this.insert_child_below(layer, this._child);
         else
