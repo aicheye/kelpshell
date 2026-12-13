@@ -27,7 +27,7 @@ import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, airpodsIcon, airpodsSymbol} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
-import {ControlCenter, Focus} from './control.js';
+import {ControlCenter, Focus, brightnessShown} from './control.js';
 import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, steadySlider} from './ui.js';
@@ -7109,6 +7109,10 @@ class VolumeRow {
         const isVolume = icon => (icon?.names ?? []).some(n => n.startsWith('audio-')) ||
             String(icon?.to_string?.() ?? '').includes('audio-');
         const ownLevel = () => this._levelPlace() !== null;
+        // GNOME's brightness popup is not shown either while a brightness
+        // slider of the Control Center is on screen.
+        const ownBrightness = icon => brightnessShown() &&
+            String(icon?.to_string?.() ?? (icon?.names ?? []).join(' ')).includes('display-brightness');
         this._osdShow = osd.show;
         this._osdShowAll = osd.showAll;
         const show = this._osdShow, showAll = this._osdShowAll;
@@ -7116,6 +7120,8 @@ class VolumeRow {
         // Its popup has the sidebar's speaker icon, as the AirPods, and no
         // device name.
         osd.show = function (icon, text, ...rest) {
+            if (ownBrightness(icon))
+                return;
             if (isVolume(icon)) {
                 if (ownLevel()) {
                     row._keyAtEnd();
@@ -7130,6 +7136,8 @@ class VolumeRow {
             show.call(this, icon, text, ...rest);
         };
         osd.showAll = function (icon, text, ...rest) {
+            if (ownBrightness(icon))
+                return;
             if (isVolume(icon)) {
                 if (ownLevel()) {
                     row._keyAtEnd();

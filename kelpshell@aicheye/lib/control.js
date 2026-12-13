@@ -378,6 +378,22 @@ function sameList(a, b) {
  * The panel. sidebar: the sidebar, output: the OutputMenu of the volume
  * row, whose devices are the page of the volume slider.
  */
+// The brightness sliders of the panel and its brightness page. While one is
+// on screen, GNOME's brightness popup is not shown (see VolumeRow in
+// lib/sidebar.js, which does the same for the volume).
+const brightnessRows = new Set();
+
+function brightnessRow(actor) {
+    brightnessRows.add(actor);
+    actor.connect('destroy', () => brightnessRows.delete(actor));
+    return actor;
+}
+
+/** Whether a brightness slider of the panel is on screen. */
+export function brightnessShown() {
+    return [...brightnessRows].some(actor => actor.mapped);
+}
+
 export class ControlCenter extends SideMenu {
     /** output: the sound menu; volume: the volume row of the sidebar, whose level the slider follows. */
     constructor(sidebar, output, volume) {
@@ -651,10 +667,10 @@ export class ControlCenter extends SideMenu {
             displays.refresh();
         }
         if (!monitors.length)
-            return item ? this._mirrorSlider(item) : null;
+            return item ? brightnessRow(this._mirrorSlider(item)) : null;
         const page = () => this.push(this._brightnessPage());
         if (item)
-            return this._mirrorSlider(item, {page, write: value => displays.setEvery(value)});
+            return brightnessRow(this._mirrorSlider(item, {page, write: value => displays.setEvery(value)}));
 
         // No screen of the shell's: the slider shows the first monitor.
         const row = sliderRow({more: true});
@@ -667,7 +683,7 @@ export class ControlCenter extends SideMenu {
         sync();
         this._steady(row.slider, value => displays.setEvery(value), sync);
         this._rows.push(this._row({actor: row.more, run: page}));
-        return row.actor;
+        return brightnessRow(row.actor);
     }
 
     /**
@@ -697,7 +713,7 @@ export class ControlCenter extends SideMenu {
                     this._steady(row.slider, write, sync);
                     watch?.(row, sync);
                     syncs.push(sync);
-                    menu._list.add_child(row.actor);
+                    menu._list.add_child(brightnessRow(row.actor));
                 };
                 for (const scale of Main.brightnessManager?.scales ?? []) {
                     add(scale.name, 'computer-symbolic', () => scale.value, value => (scale.value = value),
