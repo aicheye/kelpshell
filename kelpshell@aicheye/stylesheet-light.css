@@ -1129,6 +1129,13 @@
   background-color: rgba(0, 0, 0, 0.85);
 }
 
+/* The red of a volume key pressed again and again while muted or at full
+   volume (VolumeRow._miss), as the fingerprint's for a finger that does
+   not match. */
+.kelp-volume-mute {
+  -kelp-fail-color: #d01b24;
+}
+
 /* ---------- AirPods ---------- */
 .kelp-airpods-levels {
   spacing: 16px;

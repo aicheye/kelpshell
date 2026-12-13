@@ -94,3 +94,9 @@
   border-radius: $radius-tiny;
   background-color: $track-fill;
 }
+/* The red of a volume key pressed again and again while muted or at full
+   volume (VolumeRow._miss), as the fingerprint's for a finger that does
+   not match. */
+.kelp-volume-mute {
+  -kelp-fail-color: pick(#ff7b72, #d01b24);
+}
