@@ -3427,8 +3427,20 @@ class MediaCard {
         this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
         this._times.add_child(this._elapsed);
         this._times.add_child(this._length);
+        // A press or a drag on the bar moves the track there, see _scrub().
+        // The space around the thin bar takes the press too.
+        this._scrubArea = new St.Bin({
+            style_class: 'kelp-media-scrub',
+            reactive: true,
+            x_expand: true,
+            child: this._progress,
+        });
+        this._scrubArea.connect('button-press-event', (_a, event) => this._scrubStart(event));
+        this._scrubArea.connect('motion-event', (_a, event) => this._scrubMove(event));
+        this._scrubArea.connect('button-release-event', (_a, event) => this._scrubEnd(event));
+        this._scrubbing = null;   // {player, length, grab, fraction} while the bar is dragged
         const barBox = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
-        barBox.add_child(this._progress);
+        barBox.add_child(this._scrubArea);
         barBox.add_child(this._times);
         this._bar = new Reveal(barBox);
         this._bar.share = 0;
@@ -4137,6 +4149,9 @@ class MediaCard {
     }
 
     _showPosition(position, length) {
+        // While the bar is dragged it shows where the drag is.
+        if (this._scrubbing)
+            return;
         if (Number.isFinite(position) && length > 0) {
             this._progress.fraction = Math.max(0, Math.min(1, position / length));
             this._elapsed.text = clockTime(Math.min(position, length));
@@ -4182,6 +4197,85 @@ class MediaCard {
                     this._positions.delete(p);
                 done(position);
             });
+    }
+
+    /** The fraction of the bar under the pointer of event. */
+    _scrubFraction(event) {
+        const [x] = event.get_coords();
+        const [bx] = this._progress.get_transformed_position();
+        const width = this._progress.width;
+        return width > 0 ? Math.max(0, Math.min(1, (x - bx) / width)) : 0;
+    }
+
+    _scrubStart(event) {
+        const p = this._player;
+        const length = p ? this._trackLength(p) : 0;
+        if (event.get_button() !== Clutter.BUTTON_PRIMARY || length <= 0 || !this._barOpen)
+            return Clutter.EVENT_PROPAGATE;
+        this._scrubbing = {player: p, length, grab: global.stage.grab(this._scrubArea), fraction: 0};
+        this._scrubShow(this._scrubFraction(event));
+        return Clutter.EVENT_STOP;
+    }
+
+    _scrubMove(event) {
+        if (!this._scrubbing)
+            return Clutter.EVENT_PROPAGATE;
+        this._scrubShow(this._scrubFraction(event));
+        return Clutter.EVENT_STOP;
+    }
+
+    _scrubShow(fraction) {
+        const {length} = this._scrubbing;
+        this._scrubbing.fraction = fraction;
+        this._progress.fraction = fraction;
+        this._elapsed.text = clockTime(fraction * length);
+    }
+
+    _scrubEnd(event) {
+        const scrub = this._scrubbing;
+        if (!scrub)
+            return Clutter.EVENT_PROPAGATE;
+        scrub.fraction = this._scrubFraction(event);
+        this._scrubDone();
+        if (scrub.player === this._player && this._trackLength(scrub.player) === scrub.length)
+            this._seek(scrub.player, Math.round(scrub.fraction * scrub.length), scrub.length);
+        return Clutter.EVENT_STOP;
+    }
+
+    _scrubDone() {
+        this._scrubbing?.grab.dismiss();
+        this._scrubbing = null;
+    }
+
+    /**
+     * Move p's track to position, in microseconds: SetPosition with the
+     * track's id, or Seek by the distance from where it is when the player
+     * gives no id. The bar shows the new position at once.
+     */
+    _seek(p, position, length) {
+        let trackId = null;
+        try {
+            trackId = p._playerProxy?.Metadata?.['mpris:trackid']?.deepUnpack() ?? null;
+        } catch {}
+        const call = (method, params) => Gio.DBus.session.call(p._busName, '/org/mpris/MediaPlayer2',
+            'org.mpris.MediaPlayer2.Player', method, params, null, Gio.DBusCallFlags.NONE, 1000,
+            null, (connection, result) => {
+                try {
+                    connection.call_finish(result);
+                } catch (e) {
+                    console.warn(`kelpshell: seeking ${p._busName}: ${e.message}`);
+                }
+                if (this._source && this._player === p)
+                    this._readPosition();
+            });
+        if (trackId && GLib.Variant.is_object_path(trackId)) {
+            call('SetPosition', new GLib.Variant('(ox)', [trackId, position]));
+        } else {
+            const from = this._knownPosition(p, length);
+            call('Seek', new GLib.Variant('(x)', [Math.round(position - (Number.isFinite(from) ? from : 0))]));
+        }
+        this._positions.set(p, {position, length, at: GLib.get_monotonic_time()});
+        this._showPosition(position, length);
     }
 
     /**
@@ -4366,6 +4460,7 @@ class MediaCard {
     }
 
     destroy() {
+        this._scrubDone();
         if (this._detailsId)
             GLib.source_remove(this._detailsId);
         this._detailsId = 0;

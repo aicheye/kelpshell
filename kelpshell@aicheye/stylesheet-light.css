@@ -641,9 +641,14 @@
 
 /* The bar starts at the left edge of the cover and ends at the right edge
    of the text: both are 3px inside .kelp-media-jump. */
+/* The press area of the bar: the space around it, as padding, takes a
+   press to scrub too. */
+.kelp-media-scrub {
+  padding: 6px 4px 4px 4px;
+}
+
 .kelp-media-progress {
   height: 3px;
-  margin: 6px 4px 4px 4px;
   border-radius: 2px;
   background-color: rgba(0, 0, 0, 0.1);
 }
@@ -654,8 +659,8 @@
   background-color: rgba(0, 0, 0, 0.85);
 }
 
-.collapsed .kelp-media-progress {
-  margin: 2px 2px 0 2px;
+.collapsed .kelp-media-scrub {
+  padding: 2px 2px 0 2px;
 }
 
 .kelp-media-controls {
