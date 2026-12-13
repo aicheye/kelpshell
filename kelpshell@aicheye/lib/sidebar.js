@@ -5957,9 +5957,13 @@ class ControlsCard {
         // widest child, the time, each was centred on its own and rounded
         // to a whole px at a scale of 2, and the icons could stand 1 px
         // apart, by how wide the time was.
+        // St.Bin, the button, gives its child the whole width only with
+        // x_expand as well as FILL.
         const across = collapsed ? Clutter.ActorAlign.FILL : Clutter.ActorAlign.CENTER;
         this._statusBox.x_align = across;
+        this._statusBox.x_expand = collapsed;
         this._batteryBox.x_align = across;
+        this._batteryBox.x_expand = collapsed;
         if (this._indicators)
             this._indicators.orientation = orientation;
         this._volume.setCollapsed(collapsed);
