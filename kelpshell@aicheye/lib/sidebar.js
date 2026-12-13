@@ -1855,6 +1855,15 @@ class Minimap {
         this._marked.land();
         for (const stop of [...this._across])
             stop();
+        // A row that is not the active one, with the same number, windows
+        // and form as before, is kept as it is. Building a row takes 0.3 to
+        // 1 ms and destroying one about half that: at a switch between two
+        // workspaces, only their two rows change.
+        const spare = index => Meta.prefs_get_dynamic_workspaces() &&
+            index === n - 1 && model[index].length === 0;
+        const keyOf = index => index === active || model[index].includes(focus) ? null
+            : JSON.stringify([this._collapsed, index, spare(index), ids(model[index])]);
+        const kept = new Map();
         if (ease) {
             // The row of a workspace that is gone closes where it is,
             // before the row of the workspace that came after it (_next).
@@ -1863,7 +1872,10 @@ class Minimap {
             const shown = new Set([...model.flat(), ...others.flatMap(o => o.wins)]);
             old.forEach((row, index) => {
                 if (spaces.includes(row._space)) {
-                    row.destroy();
+                    if (row._key && row._key === keyOf(spaces.indexOf(row._space)) && row._amount === row._built)
+                        kept.set(row._space, row);
+                    else
+                        row.destroy();
                     return;
                 }
                 row._next = old.slice(index + 1).find(r => spaces.includes(r._space))?._space ?? null;
@@ -1876,10 +1888,14 @@ class Minimap {
         } else {
             this._rows.destroy_all_children();
         }
-        const closing = this._rows.get_children();
+        const closing = this._rows.get_children().filter(row => !kept.has(row._space) || row.closing);
         const built = model.map((wins, index) => {
+            const same = kept.get(spaces[index]);
+            if (same)
+                return same;
             const row = this._buildRow(index, wins, index === active, focus);
             row._space = spaces[index];
+            row._key = keyOf(index);
             this._rows.add_child(row);
             return row;
         });
@@ -1895,7 +1911,8 @@ class Minimap {
             let added = 0;
             for (const row of built) {
                 added += heights.has(row._space) ? 0 : 1;
-                row.growFrom(heights.get(row._space) ?? 0);
+                if (!kept.has(row._space))
+                    row.growFrom(heights.get(row._space) ?? 0);
             }
             tail -= added * spacing;
         } else {
