@@ -89,8 +89,26 @@
   border-radius: $radius-tiny;
   background-color: $fill-selected;
 }
+.kelp-volume-flyout-bar {
+  transition-duration: $motion;
+}
 .kelp-volume-flyout-fill {
   height: 6px;
   border-radius: $radius-tiny;
   background-color: $track-fill;
+  transition-duration: $motion;
+}
+/* A volume key pressed again and again while muted or at full volume
+   (VolumeRow._keyAtEnd): the speaker icon and the bar are red. */
+.kelp-volume-mute StIcon {
+  transition-duration: $motion;
+}
+.kelp-volume-mute.kelp-volume-at-end StIcon {
+  color: pick(#ff7b72, #c01c28);
+}
+.kelp-volume-flyout-bar.kelp-volume-at-end {
+  background-color: pick(rgba(#ff7b72, 0.45), rgba(#c01c28, 0.35));
+}
+.kelp-volume-flyout-bar.kelp-volume-at-end .kelp-volume-flyout-fill {
+  background-color: pick(#ff7b72, #c01c28);
 }

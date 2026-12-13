@@ -6696,6 +6696,14 @@ class VolumeFlyout {
         });
     }
 
+    /** Red, for a volume key pressed again and again at an end. */
+    setAtEnd(red) {
+        if (red)
+            this._bar.add_style_class_name('kelp-volume-at-end');
+        else
+            this._bar.remove_style_class_name('kelp-volume-at-end');
+    }
+
     hide() {
         if (this._hideId)
             GLib.source_remove(this._hideId);
@@ -6731,14 +6739,14 @@ class VolumeRow {
         const row = this;
         osd.show = function (monitor, icon, ...rest) {
             if (isVolume(icon) && ownLevel()) {
-                row._keyWhileMuted();
+                row._keyAtEnd();
                 return;
             }
             show.call(this, monitor, icon, ...rest);
         };
         osd.showAll = function (icon, ...rest) {
             if (isVolume(icon) && ownLevel()) {
-                row._keyWhileMuted();
+                row._keyAtEnd();
                 return;
             }
             showAll.call(this, icon, ...rest);
@@ -6909,17 +6917,34 @@ class VolumeRow {
     }
 
     /**
-     * A volume key pressed while the output is muted leaves the level at
-     * 0, so _tell shows nothing. The flyout of the collapsed sidebar
-     * comes out with its empty bar, and the muted speaker icon grows by
-     * MUTED_BUMP and back.
+     * A volume key pressed while the output is muted or at full volume
+     * leaves the level as it is, so _tell shows nothing. The flyout of the
+     * collapsed sidebar comes out with the level, empty or full, and the
+     * speaker icon grows by MUTED_BUMP and back. From the AT_END_PRESSES
+     * press on, each within VOLUME_FLYOUT_MS of the one before, the icon
+     * and the bar are red until VOLUME_FLYOUT_MS after the last press.
      */
-    _keyWhileMuted() {
-        if (!this._stream?.is_muted)
+    _keyAtEnd() {
+        const stream = this._stream;
+        if (!stream)
             return;
+        const max = this._control.get_vol_max_norm();
+        const level = stream.is_muted ? 0 : stream.volume / max;
+        if (level > 0 && level < 1)
+            return;
+        this._atEndPresses = (this._atEndPresses ?? 0) + 1;
+        if (this._atEndId)
+            GLib.source_remove(this._atEndId);
+        this._atEndId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
+            this._atEndId = 0;
+            this._atEndPresses = 0;
+            this._setAtEnd(false);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._setAtEnd(this._atEndPresses >= AT_END_PRESSES);
         const place = this._levelPlace();
         if (place && place !== true)
-            this._flyout.show(0, place);
+            this._flyout.show(Math.min(1, level), place);
         const icon = this._icon;
         if (!icon.mapped)
             return;
@@ -6935,6 +6960,14 @@ class VolumeRow {
                 mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
             }),
         });
+    }
+
+    _setAtEnd(red) {
+        if (red)
+            this._mute.add_style_class_name('kelp-volume-at-end');
+        else
+            this._mute.remove_style_class_name('kelp-volume-at-end');
+        this._flyout.setAtEnd(red);
     }
 
     /**
@@ -6972,6 +7005,9 @@ class VolumeRow {
     destroy() {
         Main.osdWindowManager.show = this._osdShow;
         Main.osdWindowManager.showAll = this._osdShowAll;
+        if (this._atEndId)
+            GLib.source_remove(this._atEndId);
+        this._atEndId = 0;
         this._flyout.destroy();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
@@ -7007,10 +7043,13 @@ const AIRPODS_POPUP_MS = 4000;
 const AIRPODS_NEARBY_MS = 12000;
 // ms: the volume bar beside the collapsed sidebar stays this long after the last change.
 const VOLUME_FLYOUT_MS = 1500;
-// A volume key pressed while muted makes the muted speaker icon this much
-// larger and back, over MUTED_BUMP_MS (VolumeRow._keyWhileMuted).
+// A volume key pressed while muted or at full volume makes the speaker
+// icon this much larger and back, over MUTED_BUMP_MS (VolumeRow._keyAtEnd).
 const MUTED_BUMP = 1.25;
 const MUTED_BUMP_MS = 240;
+// From this press on at an end, each within VOLUME_FLYOUT_MS of the one
+// before, the speaker icon and the flyout bar are red.
+const AT_END_PRESSES = 3;
 // Logical px between the popup and a panel it moves out of the way of.
 const AIRPODS_MENU_GAP = 12;
 // ms: the Connect button of the popup fades out.
