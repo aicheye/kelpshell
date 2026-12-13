@@ -81,8 +81,9 @@
   padding: $space-3;
   spacing: $space-2;
 }
+/* The hover fill's corners have one centre with the cover's. */
 .collapsed .kelp-media-jump {
-  border-radius: $radius-card-row;
+  border-radius: 4px + $space-1; /* own: one centre with .kelp-media-cover */
   padding: $space-1;
 }
 .collapsed .kelp-media-cover {

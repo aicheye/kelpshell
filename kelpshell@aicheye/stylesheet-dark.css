@@ -690,8 +690,9 @@
   spacing: 4px;
 }
 
+/* The hover fill's corners have one centre with the cover's. */
 .collapsed .kelp-media-jump {
-  border-radius: 9px;
+  border-radius: 6px; /* own: one centre with .kelp-media-cover */
   padding: 2px;
 }
 
