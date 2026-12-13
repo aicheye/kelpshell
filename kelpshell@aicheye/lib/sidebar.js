@@ -16,6 +16,7 @@ import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
+import Soup from 'gi://Soup?version=3.0';
 import St from 'gi://St';
 
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
@@ -3482,6 +3483,8 @@ const SNAPSHOT_TRIES = 5;
 const MEDIA_COVER_WAIT_MS = 400;
 // Covers kept on disk: those of the open players, and at least this many.
 const MEDIA_COVERS_KEPT = 4;
+// s after a cover could not be fetched before it is fetched again.
+const MEDIA_COVER_RETRY_S = 10;
 // px, logical: how far the card behind shows under the media card.
 const MEDIA_STACK_PEEK = 8;
 // The card behind: its scale, around its lower edge, and its opacity, 0 to 255.
@@ -3647,6 +3650,8 @@ class MediaCard {
         this._covers = new Map();
         this._coverFetches = new Map();
         this._coverCancel = new Gio.Cancellable();
+        this._coverSession = null;
+        this._coverRetryId = 0;
         this._coverWait = null;
         this._coverWaitId = 0;
 
@@ -4507,10 +4512,12 @@ class MediaCard {
                 this._fetchCover(url, file => {
                     if (this._coverUrl !== url)
                         return;
-                    if (file)
+                    if (file) {
                         this._showCover(file.get_uri());
-                    else
+                    } else {
                         this._showCoverIcon();
+                        this._retryCover();
+                    }
                 });
             } else {
                 this._showCoverIcon();
@@ -4549,6 +4556,12 @@ class MediaCard {
      * The covers of every open player are kept, and fetched before their
      * player is shown (see _fetchCovers), so a switch between players
      * shows the cover at once.
+     *
+     * A web address is fetched with Soup. GIO's http backend makes one
+     * gvfsd-http mount per address, and the shell keeps its lookup of an
+     * address to a mount after gvfsd-http drops that mount: on 2026-12-13
+     * every Spotify cover failed with "Object does not exist at path
+     * /org/gtk/vfs/mount/1" while gvfsd-http ran and held mounts 2 to 10.
      */
     _fetchCover(url, done) {
         const kept = this._covers.get(url);
@@ -4572,10 +4585,10 @@ class MediaCard {
         // first cover for every track.
         const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, url, -1);
         const file = Gio.File.new_for_path(GLib.build_filenamev([dir, `cover-${sum}`]));
-        Gio.File.new_for_uri(url).load_contents_async(cancellable, (source, result) => {
+        const loaded = (load, result) => {
             let saved = file;
             try {
-                const [, bytes] = source.load_contents_finish(result);
+                const bytes = load(result);
                 if (cancellable.is_cancelled())
                     return;
                 GLib.mkdir_with_parents(dir, 0o755);
@@ -4595,6 +4608,37 @@ class MediaCard {
             }
             for (const fn of callbacks)
                 fn(saved);
+        };
+        if (/^https?:/.test(url)) {
+            this._coverSession ??= new Soup.Session({timeout: 15, user_agent: 'kelpshell'});
+            const message = Soup.Message.new('GET', url);
+            this._coverSession.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable,
+                (session, result) => loaded(r => {
+                    const bytes = session.send_and_read_finish(r);
+                    if (message.get_status() !== Soup.Status.OK)
+                        throw new Error(`HTTP ${message.get_status()}`);
+                    return bytes.get_data();
+                }, result));
+        } else {
+            Gio.File.new_for_uri(url).load_contents_async(cancellable,
+                (source, result) => loaded(r => source.load_contents_finish(r)[1], result));
+        }
+    }
+
+    /**
+     * After a cover could not be fetched, fetch it again in
+     * MEDIA_COVER_RETRY_S, while its track is still shown.
+     */
+    _retryCover() {
+        if (this._coverRetryId)
+            return;
+        this._coverRetryId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, MEDIA_COVER_RETRY_S, () => {
+            this._coverRetryId = 0;
+            if (this._player?.trackCoverUrl === this._coverUrl) {
+                this._coverUrl = null;
+                this._update();
+            }
+            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -4638,6 +4682,9 @@ class MediaCard {
         this._details.destroy();
         this._endSwap();
         this._coverCancel.cancel();
+        if (this._coverRetryId)
+            GLib.source_remove(this._coverRetryId);
+        this._coverRetryId = 0;
         for (const file of this._covers.values()) {
             try {
                 file.delete(null);
