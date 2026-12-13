@@ -12,6 +12,8 @@
 #   dev/headless.sh log                 print extension errors from the shell log
 #
 # KELP_TEST_NAME=name runs a test shell of its own beside the default one.
+# KELP_STOCK=1 starts it without Kelpshell installed, as stock GNOME Shell,
+# for comparisons.
 #
 # Example:
 #   dev/headless.sh start && dev/headless.sh run gnome-text-editor
@@ -95,9 +97,14 @@ start)
     [[ -n "${3:-}" ]] && extra="--virtual-monitor $3"
     mkdir -p "$ROOT"/{run,config,data/gnome-shell/extensions,cache,state}
     chmod 700 "$ROOT/run"
-    ln -sfn "$REPO/$UUID" "$ROOT/data/gnome-shell/extensions/$UUID"
+    if [[ -z "${KELP_STOCK:-}" ]]; then
+        ln -sfn "$REPO/$UUID" "$ROOT/data/gnome-shell/extensions/$UUID"
+    fi
     session_env
     export KELPSHELL_DEBUG=1 KELP_ROOT="$ROOT" KELP_UUID="$UUID" KELP_SIZE="$size" KELP_EXTRA="$extra"
+    KELP_ENABLED="['$UUID']"
+    [[ -n "${KELP_STOCK:-}" ]] && KELP_ENABLED="[]"
+    export KELP_ENABLED
     # The test shell leaves the real AirPods alone: the system bus and the
     # Bluetooth adapter are those of the session. KELP_BLUETOOTH=1 keeps them.
     if [[ -z "${KELP_BLUETOOTH:-}" ]]; then export KELP_NO_BLUETOOTH=1; fi
@@ -106,7 +113,7 @@ start)
         echo "$DBUS_SESSION_BUS_ADDRESS" > "$KELP_ROOT/bus"
         gsettings set org.gnome.shell welcome-dialog-last-shown-version 999
         gsettings set org.gnome.shell disable-user-extensions false
-        gsettings set org.gnome.shell enabled-extensions "['"'"'$KELP_UUID'"'"']"
+        gsettings set org.gnome.shell enabled-extensions "$KELP_ENABLED"
         gsettings set org.gnome.desktop.interface color-scheme prefer-dark
         exec gnome-shell --headless --virtual-monitor "$KELP_SIZE" $KELP_EXTRA \
             --wayland-display kelp-test --unsafe-mode
