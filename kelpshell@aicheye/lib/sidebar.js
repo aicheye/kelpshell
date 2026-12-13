@@ -3451,6 +3451,14 @@ class MediaCard {
             x_expand: true, x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
         });
         this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
+        // A change of a time redraws the bar and the times together. With
+        // only the label redrawn, the digits left a pixel of the last time
+        // beside them and lost their top until the next full redraw of the
+        // screen (a screenshot cleared it).
+        for (const time of [this._elapsed, this._length]) {
+            time.clutter_text.connect('notify::text', () =>
+                (this._times.get_parent() ?? this._times).queue_redraw());
+        }
         this._times.add_child(this._elapsed);
         this._times.add_child(this._length);
         // A press or a drag on the bar moves the track there, on release,
