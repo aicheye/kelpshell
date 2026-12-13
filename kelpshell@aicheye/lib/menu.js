@@ -147,7 +147,7 @@ export class SideMenu {
             clip_to_allocation: true,
         });
         this._surface.add_child(this._list);
-        this._box = sidebar.backdrop.wrap(this._surface, 'kelp-shadow-float', {}, true);
+        this._box = sidebar.backdrop.wrap(this._surface, 'kelp-shadow-float', {});
         this._overlay.add_child(this._box);
         // The height is only right once the list has been laid out, and a
         // row that comes or goes changes it.

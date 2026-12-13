@@ -213,14 +213,17 @@ export class Shot {
         // (lib/backdrop.js), so the shadow is on an actor under the panel.
         // It is placed after the panel is: a constraint on an actor that is
         // laid out before the panel reads the panel's place as 0, 0.
-        this._shadow = new St.Widget({style_class: 'kelp-shadow kelp-shadow-shot'});
+        // That actor draws the panel's material too (Backdrop.under).
+        this._shadow = this._backdrop.under(ui._panel, 'kelp-shadow-shot');
         ui.insert_child_below(this._shadow, ui._primaryMonitorBin);
-        ui._panel.connectObject('notify::allocation', () => this._queueShadow(), this);
+        ui._panel.connectObject(
+            'notify::allocation', () => this._queueShadow(),
+            'notify::mapped', () => this._queueShadow(),
+            this);
         this._queueShadow();
         // The panel is faint while an area is dragged.
         this._shadowOpacity = ui._panel.bind_property('opacity', this._shadow, 'opacity',
             GObject.BindingFlags.SYNC_CREATE);
-        this._backdrop.attach(ui._panel);
 
         // Where a window is chosen. Over the whole stage lie two of the
         // shell's own actors for an area with everything around it
@@ -420,6 +423,11 @@ export class Shot {
                 const [x, y] = panel.get_transformed_position();
                 this._shadow.set_position(Math.round(x), Math.round(y));
                 this._shadow.set_size(...panel.get_size());
+            } else if (panel?.mapped) {
+                // The panel is laid out again later in this frame, and to
+                // the same box, which tells of no change: the first time
+                // the UI opened, the shadow kept a size of 0.
+                this._queueShadow();
             }
             return GLib.SOURCE_REMOVE;
         });

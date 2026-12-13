@@ -182,22 +182,17 @@ export class Tweaks {
                 if (banner === this._bannerShadow)
                     return;
                 this._bannerShadow?.destroy();
-                const shadow = this._backdrop.wrap(
-                    new St.Widget({x_expand: true, y_expand: true}),
-                    'kelp-shadow-banner',
-                    {x_expand: true, y_expand: true},
-                    true);
-                this._bannerShadow = shadow;
                 this._banner = banner;
-                bannerBin.insert_child_below(shadow, banner);
                 banner.add_style_class_name('kelp-banner');
                 // A tiled window is layout.gap from the screen edge. The
                 // banner is BANNER_INSET further in, so its edges do not
                 // lie on the window's edges.
                 const margin =
                     `margin: ${this._config.values.layout.gap + BANNER_INSET}px;`;
-                shadow.style = margin;
-                this._backdrop.attachOver(banner, `${margin} `);
+                const shadow = this._backdrop.under(banner, 'kelp-shadow-banner',
+                    {x_expand: true, y_expand: true, style: margin}, `${margin} `);
+                this._bannerShadow = shadow;
+                bannerBin.insert_child_below(shadow, banner);
                 banner.connectObject('destroy', () => {
                     if (this._banner === banner)
                         this._banner = null;
