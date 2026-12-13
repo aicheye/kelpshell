@@ -1046,6 +1046,17 @@ export class Backdrop {
         return outer;
     }
 
+    /**
+     * Give actor the material, but draw none while the live blur is on: a
+     * ShadowBin of wrap(..., true) under it draws the blurred windows in
+     * its place. For a surface that cannot be wrapped, the notification
+     * banner, which the message tray owns.
+     */
+    attachOver(actor, baseStyle = '') {
+        this._live.add(actor);
+        this.attach(actor, baseStyle);
+    }
+
     /** Recompute an attached actor's material after it has moved. */
     update(actor) {
         this._queue(actor);
