@@ -216,6 +216,11 @@ const SWIPE_AGAIN_MS = 300;         // over a fullscreen window: a swipe this so
 const NUDGE_PX = 215;
 const NUDGE_SHARE = 0.125;
 const NUDGE_OUT_MS = 90;
+// A key past the first or the last workspace (Tiling._bounceWorkspaces):
+// the workspaces slide this share of a workspace past it and come back.
+const WORKSPACE_BOUNCE = 0.06;
+const BOUNCE_OUT_MS = 90;
+const BOUNCE_BACK_MS = 260;
 // A window sent to another monitor while the extension's animations are
 // off, or from a workspace not on the screen (Tiling._arriveAcross): hidden
 // while Mutter moves it, then faded in at its place.
@@ -4768,7 +4773,7 @@ export class Tiling {
                 return;
             const animation = Main.wm._workspaceAnimation;
             const swiped = animation?._swipeTracker?._state === 1 ||
-                animation?._switchData?.gestureActivated === true;
+                animation?._switchData?.gestureActivated === true || this._bouncing;
             if (!swiped)
                 return;
             const points = (group._workspaceGroups ?? [])
@@ -4778,8 +4783,18 @@ export class Tiling {
             if (points.length === 0)
                 return;
             const p = group.progress;
-            const a = points.findLast(point => point.at <= p) ?? points[0];
-            const b = points.find(point => point.at >= p) ?? points.at(-1);
+            // Past the first or the last workspace, by a rubber band
+            // (lib/tweaks.js): that workspace at both ends, and the share is
+            // how far past it, in workspaces, below 0 above the first.
+            const first = points[0];
+            const last = points.at(-1);
+            if (p < first.at || p > last.at) {
+                const end = p < first.at ? first : last;
+                this.setBetween('workspaces', [end.index, end.index, p - end.at]);
+                return;
+            }
+            const a = points.findLast(point => point.at <= p) ?? first;
+            const b = points.find(point => point.at >= p) ?? last;
             const share = b.at > a.at ? clamp((p - a.at) / (b.at - a.at), 0, 1) : 0;
             this.setBetween('workspaces', [a.index, b.index, share]);
         };
@@ -8147,7 +8162,59 @@ export class Tiling {
 
     switchWorkspace(delta) {
         const wm = global.workspace_manager;
-        this.gotoWorkspace(wm.get_active_workspace_index() + delta);
+        const index = wm.get_active_workspace_index() + delta;
+        if (index < 0 || index >= wm.get_n_workspaces())
+            this._bounceWorkspaces(Math.sign(delta));
+        else
+            this.gotoWorkspace(index);
+    }
+
+    /**
+     * A key past the first or the last workspace: the workspaces slide
+     * WORKSPACE_BOUNCE of the way past it over BOUNCE_OUT_MS, and back over
+     * BOUNCE_BACK_MS, as a swipe past it stretches and comes back
+     * (lib/tweaks.js). In the shell's group for a switch, with the active
+     * workspace alone, so the wallpaper and the minimap's row fill go with
+     * it (_followSlide).
+     */
+    _bounceWorkspaces(dir) {
+        const animation = this.animator.enabled ? Main.wm._workspaceAnimation : null;
+        if (!animation || animation._switchData || Main.overview.visible ||
+            typeof animation._prepareWorkspaceSwitch !== 'function')
+            return;
+        const active = global.workspace_manager.get_active_workspace_index();
+        this._bouncing = true;
+        try {
+            animation._prepareWorkspaceSwitch([active]);
+        } catch (e) {
+            this._bouncing = false;
+            console.error(e);
+            return;
+        }
+        const data = animation._switchData;
+        const tracker = animation._swipeTracker;
+        if (tracker)
+            tracker.enabled = false;
+        const primary = Main.layoutManager.primaryIndex;
+        for (const group of data?.monitors ?? []) {
+            const at = group.progress;
+            group.ease_property('progress', at + dir * WORKSPACE_BOUNCE, {
+                duration: BOUNCE_OUT_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+                onComplete: () => group.ease_property('progress', at, {
+                    duration: BOUNCE_BACK_MS,
+                    mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+                    onComplete: () => {
+                        if (group.index !== primary || animation._switchData !== data)
+                            return;
+                        this._bouncing = false;
+                        animation._finishWorkspaceSwitch(data);
+                        if (tracker)
+                            tracker.enabled = true;
+                    },
+                }),
+            });
+        }
     }
 
     gotoWorkspace(index) {

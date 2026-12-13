@@ -222,6 +222,16 @@ export function decorateSwitch(group, monitor, fade, glass = null) {
         join.set_position(vertical ? g.x : a, vertical ? a : g.y);
         container.insert_child_at_index(join, 0);
     });
+    // Before the first workspace and after the last, the wallpaper next to
+    // it mirrored: a swipe past an end stretches on by a rubber band
+    // (lib/tweaks.js), and shows the picture running on there.
+    const across = g => vertical ? g.x : g.y;
+    const first = sorted[0];
+    const last = sorted.at(-1);
+    container.insert_child_at_index(
+        axes.copy(source, place(first) - axes.length, across(first), true), 0);
+    container.insert_child_at_index(
+        axes.copy(source, place(last) + axes.length, across(last), true), 0);
 
     // The windows fade towards the left edge of the primary monitor, as
     // they do under the edge fade at rest.

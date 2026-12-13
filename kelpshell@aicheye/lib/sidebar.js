@@ -979,7 +979,14 @@ class KelpMarkedList extends St.Viewport {
             const [pa, pb, share, weights] = mark.pair ?? [];
             const a = pa && weights?.[0] !== 0 ? this._place(pa) : null;
             const b = pb && weights?.[1] !== 0 ? this._place(pb) : null;
-            if (a && b) {
+            if (a && b && pa === pb && mark === this.rowMark) {
+                // Past the first or the last workspace (Tiling._followSlide):
+                // moved off it by MARK_STRETCH times the share of its height,
+                // at most half of that. At the share alone a key's bounce
+                // moved it 2 px.
+                const off = Math.max(-0.5, Math.min(0.5, share * MARK_STRETCH)) * a[3];
+                at = [a[0], a[1] + off, a[2], a[3]];
+            } else if (a && b) {
                 at = a.map((v, i) => v + (b[i] - v) * share);
             } else if (weights && (a || b)) {
                 at = a ?? b;
@@ -7116,6 +7123,9 @@ const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
 // ms: the volume bar beside the collapsed sidebar stays this long after the last change.
+// The row fill moves this many times as far past the first or the last
+// workspace as the workspaces do, in rows (MarkedList.vfunc_allocate).
+const MARK_STRETCH = 3;
 const VOLUME_FLYOUT_MS = 1500;
 // A volume key pressed while muted or at full volume makes the speaker
 // icon this much larger and back, over MUTED_BUMP_MS (VolumeRow._keyAtEnd).
