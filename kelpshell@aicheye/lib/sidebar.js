@@ -6715,6 +6715,7 @@ class VolumeFlyout {
         Main.layoutManager.addTopChrome(this.actor);
         this._hideId = 0;
         this._top = false;   // shown at the top of a fullscreen window, see _showTop
+        this._held = false;  // direct scanout held off, see _hold
         this._unwatchMenus = watchMenus(() => {
             if (anyMenuOpen())
                 this.hide();
@@ -6736,6 +6737,9 @@ class VolumeFlyout {
             // and shown again the other way.
             this.actor.remove_all_transitions();
             this.actor.hide();
+            this.actor.translation_y = 0;
+            this._leaving = false;
+            this._hold(false);
         }
         this._top = top;
         this._icon.visible = top;
@@ -6769,6 +6773,7 @@ class VolumeFlyout {
         const monitor = Main.layoutManager.primaryMonitor;
         const coming = !actor.visible || actor.opacity === 0 || this._leaving;
         this._leaving = false;
+        this._hold(true);
         actor.x = this._topX();
         actor.y = monitor.y + this._sidebar.config.values.sidebar.margin * s;
         if (!coming && !actor.get_transition('translation-y'))
@@ -6784,6 +6789,21 @@ class VolumeFlyout {
             opacity: 255, translation_y: 0,
             duration: MOTION_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
         });
+    }
+
+    /**
+     * Over a fullscreen window the compositor can give the display that
+     * window alone and skip everything else, this card too. While the
+     * card is there, it is told not to, as GNOME's own volume popup does.
+     */
+    _hold(on) {
+        if (on === this._held)
+            return;
+        this._held = on;
+        if (on)
+            global.compositor.disable_unredirect();
+        else
+            global.compositor.enable_unredirect();
     }
 
     /** x of the card at the top: the middle of the monitor right of the peeked cards. */
@@ -6827,6 +6847,7 @@ class VolumeFlyout {
                 this._leaving = false;
                 actor.hide();
                 actor.translation_y = 0;
+                this._hold(false);
             },
         });
     }
@@ -6857,6 +6878,7 @@ class VolumeFlyout {
         if (this._hideId)
             GLib.source_remove(this._hideId);
         this._hideId = 0;
+        this._hold(false);
         Main.layoutManager.removeChrome(this.actor);
         this.actor.destroy();
     }
