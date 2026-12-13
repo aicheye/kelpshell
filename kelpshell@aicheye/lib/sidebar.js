@@ -6804,7 +6804,7 @@ class VolumeFlyout {
 
     /**
      * Beside the sidebar, the card stays level with anchor while it is
-     * shown: a key pressed as the sidebar collapses showed it beside the
+     * shown, at the x it came out at: a key pressed as the sidebar collapses showed it beside the
      * icon where it was in that animation, and it stayed there.
      */
     _follow(anchor) {
@@ -6819,9 +6819,12 @@ class VolumeFlyout {
             }
             const [, natW] = actor.get_preferred_width(-1);
             const [, natH] = actor.get_preferred_height(natW);
-            const {x, y} = besidePlace(this._sidebar, natW, natH, anchorRect(this._anchor));
-            if (actor.x !== x || actor.y !== y)
-                actor.set_position(x, y);
+            // Up and down only: the right edge of the cards is the one of
+            // the expanded sidebar from the start of its animation, and the
+            // card went there at once.
+            const {y} = besidePlace(this._sidebar, natW, natH, anchorRect(this._anchor));
+            if (actor.y !== y)
+                actor.y = y;
             return GLib.SOURCE_CONTINUE;
         });
     }
