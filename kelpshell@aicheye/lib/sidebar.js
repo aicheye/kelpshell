@@ -1434,7 +1434,8 @@ const CARD_SCROLL_QUIET_MS = 300;
 /**
  * The steps of a scroll over a card that goes through things one at a
  * time: the workspaces, the players. A notch of a mouse wheel is a step,
- * and so is one swipe of a touchpad. After a step, the scroll moves
+ * and so is one swipe of a touchpad. Steps Mutter makes from a smooth
+ * scroll, and smooth scrolls it makes from a notch, count for nothing. After a step, the scroll moves
  * nothing until none has come for CARD_SCROLL_QUIET_MS: the scroll goes
  * on after the fingers lift, and with the count started again there it
  * went a second step.
@@ -1448,6 +1449,13 @@ class ScrollSteps {
 
     /** 1 or -1 for a step, 0 for none yet, null for a scroll that is not up or down. */
     step(event) {
+        // Mutter sends a wheel's notch as a step and as a smooth scroll it
+        // makes from it, and a touchpad's smooth scroll also as the steps
+        // it makes from every 10 units. The copies are left out: the steps
+        // made from one swipe went to the next player now and then, past
+        // the hold below.
+        if (event.is_pointer_emulated?.())
+            return 0;
         switch (event.get_scroll_direction()) {
         case Clutter.ScrollDirection.DOWN:
             return 1;
