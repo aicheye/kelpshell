@@ -7832,10 +7832,16 @@ class AirPodsPopup {
         const margin = this._sidebar.config.values.sidebar.margin * s;
         // With the cards out of view (a fullscreen window, the overview),
         // in the lower left corner of the monitor, where they would be.
+        const anchor = anchorRect(this._sidebar.quickSettingsSource ?? this.actor);
         const at = this._sidebar.cardsAway
             ? {x: monitor.x + margin, y: monitor.y + monitor.height - margin - height}
-            : besidePlace(this._sidebar, width, height,
-                anchorRect(this._sidebar.quickSettingsSource ?? this.actor));
+            : besidePlace(this._sidebar, width, height, anchor);
+        // Its middle level with the middle of the controls card, also where
+        // that puts it a few px past the margin of the monitor or near the
+        // edge of a window: taller than the card, it went up to the margin
+        // and looked off its middle.
+        if (!this._sidebar.cardsAway && anchor)
+            at.y = Math.round(anchor.y + anchor.height / 2 - height / 2);
         const x = at.x;
         const cards = this._sidebar.actor;
         if (cards?.get_parent() === this.actor.get_parent() && this.actor.get_next_sibling() !== cards)
