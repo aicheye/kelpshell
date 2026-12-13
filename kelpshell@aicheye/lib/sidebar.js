@@ -910,6 +910,9 @@ class KelpMarkedList extends St.Viewport {
         super._init({layout_manager: new Clutter.BinLayout(), x_expand: true});
         this.rowMark = new Mark('kelp-ws-mark');
         this.cellMark = new Mark('kelp-win-mark');
+        // [rows, icons] the workspaces and the windows are past an end by,
+        // see vfunc_allocate and Sidebar._syncBetween.
+        this.stretch = [0, 0];
         this.add_child(this.rowMark);
         this.add_child(this.cellMark);
         this.add_child(list);
@@ -970,6 +973,7 @@ class KelpMarkedList extends St.Viewport {
 
     vfunc_allocate(box) {
         super.vfunc_allocate(box);
+        let rowShift = 0;
         for (const mark of [this.rowMark, this.cellMark]) {
             const to = mark.target ? this._place(mark.target) : null;
             // With no target it fades out where it is.
@@ -979,20 +983,25 @@ class KelpMarkedList extends St.Viewport {
             const [pa, pb, share, weights] = mark.pair ?? [];
             const a = pa && weights?.[0] !== 0 ? this._place(pa) : null;
             const b = pb && weights?.[1] !== 0 ? this._place(pb) : null;
-            if (a && b && pa === pb && mark === this.rowMark) {
-                // Past the first or the last workspace (Tiling._followSlide):
-                // moved off it by MARK_STRETCH times the share of its height,
-                // at most half of that. At the share alone a key's bounce
-                // moved it 2 px.
-                const off = Math.max(-0.5, Math.min(0.5, share * MARK_STRETCH)) * a[3];
-                at = [a[0], a[1] + off, a[2], a[3]];
-            } else if (a && b) {
+            if (a && b) {
                 at = a.map((v, i) => v + (b[i] - v) * share);
             } else if (weights && (a || b)) {
                 at = a ?? b;
             } else if (to) {
                 const t = mark.progress;
                 at = mark.from && t < 1 ? mark.from.map((v, i) => v + (to[i] - v) * t) : to;
+            }
+            // Past an end, by a rubber band: the row fill moves with the
+            // workspaces and the window fill with its row, and with the
+            // windows of the strip. MARK_STRETCH times as far as they do,
+            // in rows and in icons, at most MARK_STRETCH_MAX of them. At
+            // their own share a key's bounce moved the row fill 2 px.
+            const stretch = n => Math.max(-MARK_STRETCH_MAX, Math.min(MARK_STRETCH_MAX, n * MARK_STRETCH));
+            if (mark === this.rowMark) {
+                rowShift = stretch(this.stretch[0]) * (at[3] || 0);
+                at = [at[0], at[1] + rowShift, at[2], at[3]];
+            } else {
+                at = [at[0] + stretch(this.stretch[1]) * (at[2] || 0), at[1] + rowShift, at[2], at[3]];
             }
             mark.box = at;
             mark.allocate(new Clutter.ActorBox({
@@ -2015,6 +2024,11 @@ class Minimap {
             else if (mark.release())
                 ended = true;
         };
+        const stretch = [workspaces?.[3] ?? 0, windows?.[3] ?? 0];
+        if (stretch.some((v, i) => v !== this._marked.stretch[i])) {
+            this._marked.stretch = stretch;
+            this._marked.queue_relayout();
+        }
         place(this._marked.rowMark,
             workspaces && rows[workspaces[0]], workspaces && rows[workspaces[1]], workspaces?.[2]);
         // The window a workspace shows as focused: the one that has the
@@ -7123,9 +7137,11 @@ const AIRPODS_POPUP_MS = 4000;
 // And this long after their case opened, when they do not connect.
 const AIRPODS_NEARBY_MS = 12000;
 // ms: the volume bar beside the collapsed sidebar stays this long after the last change.
-// The row fill moves this many times as far past the first or the last
-// workspace as the workspaces do, in rows (MarkedList.vfunc_allocate).
+// The fills move this many times as far past an end as the workspaces or
+// the windows do, in rows and icons, at most MARK_STRETCH_MAX of them
+// (MarkedList.vfunc_allocate).
 const MARK_STRETCH = 3;
+const MARK_STRETCH_MAX = 1;
 const VOLUME_FLYOUT_MS = 1500;
 // A volume key pressed while muted or at full volume makes the speaker
 // icon this much larger and back, over MUTED_BUMP_MS (VolumeRow._keyAtEnd).

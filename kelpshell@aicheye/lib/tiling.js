@@ -2673,7 +2673,11 @@ class Strip {
             const whole = (to - base) * dir;
             const done = (pos - base) * dir;
             if (whole < 1) {
-                tell(col, col, 0);
+                // Past an end of the strip, by a rubber band (swipeUpdate):
+                // how far the windows have moved past it, in views, right
+                // positive.
+                const a = win(col);
+                this.wm.setBetween('windows', a ? [a, a, 0, (pos - s.pos) / s.viewW] : null);
                 return;
             }
             if (done < whole) {
@@ -4784,13 +4788,13 @@ export class Tiling {
                 return;
             const p = group.progress;
             // Past the first or the last workspace, by a rubber band
-            // (lib/tweaks.js): that workspace at both ends, and the share is
-            // how far past it, in workspaces, below 0 above the first.
+            // (lib/tweaks.js): that workspace at both ends, and how far the
+            // workspaces have moved past it, in workspaces, down positive.
             const first = points[0];
             const last = points.at(-1);
             if (p < first.at || p > last.at) {
                 const end = p < first.at ? first : last;
-                this.setBetween('workspaces', [end.index, end.index, p - end.at]);
+                this.setBetween('workspaces', [end.index, end.index, 0, end.at - p]);
                 return;
             }
             const a = points.findLast(point => point.at <= p) ?? first;
