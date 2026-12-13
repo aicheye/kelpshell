@@ -152,6 +152,12 @@
 .kelp-slider-icon:hover {
   background-color: $fill-hover;
 }
+/* The knob at the top of its range is centred under the › of a row with
+   one: the ›'s padding plus half its glyph, less the row's spacing and the
+   knob's radius (-slider-handle-radius in _controls.scss). */
+.kelp-slider-end {
+  width: $space-3 + $icon-small * 0.5 - $space-2 - 6px;
+}
 .kelp-slider-row .kelp-tile-more {
   padding: $space-3;
 }

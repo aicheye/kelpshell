@@ -245,6 +245,14 @@ export function sliderRow({more = false} = {}) {
     return {actor, button, icon, slider, more: moreButton};
 }
 
+/**
+ * The end of a slider row without a ›: room that puts the knob, at the top
+ * of its range, in line with the › of the rows that have one.
+ */
+export function sliderEnd() {
+    return new St.Widget({style_class: 'kelp-slider-end'});
+}
+
 /** A group of a panel: the room around it is the panel's, see style/_ui.scss. */
 export function panelGroup(styleClass = '') {
     return new St.BoxLayout({style_class: `kelp-panel-group ${styleClass}`.trim(), orientation: VERTICAL, x_expand: true});

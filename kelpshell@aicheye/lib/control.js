@@ -27,7 +27,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {SideMenu} from './menu.js';
-import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
+import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderEnd, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
 // Do Not Disturb, and the apps without a window are in the controls card.
@@ -512,6 +512,10 @@ export class ControlCenter extends SideMenu {
                 sliders.insert_child_at_index(monitors, 0);
         }
         sliders.insert_child_at_index(this._volumeSlider(), Math.min(1, sliders.get_n_children()));
+        // A slider without a › puts its knob at full in line with the ›s.
+        const hasMore = row => row.get_children().some(c => c.has_style_class_name?.('kelp-tile-more'));
+        for (const row of sliders.get_children().filter(r => !hasMore(r)))
+            row.add_child(sliderEnd());
         this._list.add_child(sliders);
 
         this._list.add_child(this._footer());

@@ -258,6 +258,14 @@ export class Displays {
     refresh() {
         for (const display of this._list)
             display.read();
+        // A monitor that stopped answering DDC/CI (its own setting, a
+        // dock that was reset) comes back without a hotplug, so a monitor
+        // of the session that is not in the list is looked for again.
+        const internal = /^(eDP|LVDS|DSI)-/;
+        const missing = [...this._connectors().keys()]
+            .some(c => !internal.test(c) && !this._list.some(d => d.connector === c));
+        if (missing && !this._detecting && !this._detectId)
+            this._detect();
     }
 
     /** The brightness OSD on every monitor: level 0 to 1, label: a screen's name or null. */
