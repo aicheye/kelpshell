@@ -250,7 +250,11 @@ export function decorateSwitch(group, monitor, fade, glass = null) {
     // they do under the edge fade at rest.
     const others = group.get_children().filter(c =>
         c instanceof WorkspaceAnimation.WorkspaceGroup);
-    glass?.setSliding(group, monitor, [...groups, ...others]);
+    // The cards are shown the whole container, the copies of the wallpaper
+    // with the windows: the wallpaper slides with the workspaces, and with
+    // the windows alone the cards kept the still picture of it, half a
+    // workspace off from what was behind them halfway through a swipe.
+    glass?.setSliding(group, monitor, [container, ...others]);
 
     const band = monitor.index === Main.layoutManager.primaryIndex ? fade?.band : null;
     if (!band || !HAVE_SNIPPETS)
