@@ -6728,14 +6728,19 @@ class VolumeRow {
         this._osdShow = osd.show;
         this._osdShowAll = osd.showAll;
         const show = this._osdShow, showAll = this._osdShowAll;
+        const row = this;
         osd.show = function (monitor, icon, ...rest) {
-            if (isVolume(icon) && ownLevel())
+            if (isVolume(icon) && ownLevel()) {
+                row._keyWhileMuted();
                 return;
+            }
             show.call(this, monitor, icon, ...rest);
         };
         osd.showAll = function (icon, ...rest) {
-            if (isVolume(icon) && ownLevel())
+            if (isVolume(icon) && ownLevel()) {
+                row._keyWhileMuted();
                 return;
+            }
             showAll.call(this, icon, ...rest);
         };
         // Told each level the slider shows, also the ones AirPods send
@@ -6904,6 +6909,35 @@ class VolumeRow {
     }
 
     /**
+     * A volume key pressed while the output is muted leaves the level at
+     * 0, so _tell shows nothing. The flyout of the collapsed sidebar
+     * comes out with its empty bar, and the muted speaker icon grows by
+     * MUTED_BUMP and back.
+     */
+    _keyWhileMuted() {
+        if (!this._stream?.is_muted)
+            return;
+        const place = this._levelPlace();
+        if (place && place !== true)
+            this._flyout.show(0, place);
+        const icon = this._icon;
+        if (!icon.mapped)
+            return;
+        icon.set_pivot_point(0.5, 0.5);
+        icon.remove_all_transitions();
+        icon.ease({
+            scale_x: MUTED_BUMP, scale_y: MUTED_BUMP,
+            duration: MUTED_BUMP_MS / 2,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onComplete: () => icon.ease({
+                scale_x: 1, scale_y: 1,
+                duration: MUTED_BUMP_MS / 2,
+                mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+            }),
+        });
+    }
+
+    /**
      * Where the sidebar shows a change of the level: the speaker icon of
      * the collapsed sidebar, which the flyout comes out beside; true while
      * the slider of the expanded sidebar is in sight and shows it; null
@@ -6973,6 +7007,10 @@ const AIRPODS_POPUP_MS = 4000;
 const AIRPODS_NEARBY_MS = 12000;
 // ms: the volume bar beside the collapsed sidebar stays this long after the last change.
 const VOLUME_FLYOUT_MS = 1500;
+// A volume key pressed while muted makes the muted speaker icon this much
+// larger and back, over MUTED_BUMP_MS (VolumeRow._keyWhileMuted).
+const MUTED_BUMP = 1.25;
+const MUTED_BUMP_MS = 240;
 // Logical px between the popup and a panel it moves out of the way of.
 const AIRPODS_MENU_GAP = 12;
 // ms: the Connect button of the popup fades out.
