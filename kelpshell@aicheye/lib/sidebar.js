@@ -3583,7 +3583,7 @@ class MediaCard {
         this._stackEdge = edge;
         const back = sidebar.backdrop.wrap(edge, 'kelp-media-back-shadow', {
             x_expand: true, y_expand: true, opacity: 0,
-        });
+        }, false);
         back.set_pivot_point(0.5, 1);
         back.set_scale(MEDIA_STACK_SCALE, MEDIA_STACK_SCALE);
         edge.connect('notify::hover', () => back.ease({
