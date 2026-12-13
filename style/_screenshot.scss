@@ -8,7 +8,10 @@
    in it is 11px, and the parts of the switch are 3px inside that. */
 .kelp-shadow-shot {
   border-radius: $radius-panel;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+  box-shadow: none; /* the soft shadow, as .kelp-shadow-launcher */
+  -kelp-shadow-y: 12px;
+  -kelp-shadow-blur: 36px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.42);
 }
 .kelp-shot .screenshot-ui-panel {
   border-radius: $radius-panel;

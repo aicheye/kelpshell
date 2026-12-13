@@ -73,9 +73,17 @@
   -kelp-shadow-color: rgba(0, 0, 0, 0.16);
 }
 
+/* The launcher, the clipboard and the cheat sheet. The soft shadow of
+   lib/backdrop.js, as for the menus: St gives a box-shadow a paint box one
+   blur wide and draws it 1.5 blurs wide. While the card fades in it is
+   drawn offscreen at the size of that paint box, so the shadow was cut
+   60px past the card and jumped to its full size at the end of the fade. */
 .kelp-shadow-launcher {
   border-radius: 20px;
-  box-shadow: 0 22px 60px rgba(0, 0, 0, 0.48);
+  box-shadow: none;
+  -kelp-shadow-y: 22px;
+  -kelp-shadow-blur: 60px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.48);
 }
 
 .kelp-card {
@@ -2492,7 +2500,10 @@
    in it is 11px, and the parts of the switch are 3px inside that. */
 .kelp-shadow-shot {
   border-radius: 20px;
-  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+  box-shadow: none; /* the soft shadow, as .kelp-shadow-launcher */
+  -kelp-shadow-y: 12px;
+  -kelp-shadow-blur: 36px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.42);
 }
 
 .kelp-shot .screenshot-ui-panel {
@@ -2704,7 +2715,10 @@
 .kelp-shadow-banner {
   margin: 4px;
   border-radius: 16px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+  box-shadow: none; /* the soft shadow, as .kelp-shadow-launcher */
+  -kelp-shadow-y: 10px;
+  -kelp-shadow-blur: 30px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.4);
 }
 
 /* As wide as Today, where the same notification goes after. */

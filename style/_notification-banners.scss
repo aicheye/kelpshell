@@ -13,7 +13,10 @@
 .kelp-shadow-banner {
   margin: $space-2;
   border-radius: $radius-card;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.40);
+  box-shadow: none; /* the soft shadow, as .kelp-shadow-launcher */
+  -kelp-shadow-y: 10px;
+  -kelp-shadow-blur: 30px;
+  -kelp-shadow-color: rgba(0, 0, 0, 0.40);
 }
 /* As wide as Today, where the same notification goes after. */
 .kelp-banner {
