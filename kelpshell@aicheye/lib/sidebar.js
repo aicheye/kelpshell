@@ -5910,14 +5910,6 @@ class ControlsCard {
         const level = Math.round(percent / 10) * 10;
         this._batteryFallback.icon_name =
             `battery-level-${level}${state === 1 ? '-charging' : ''}-symbolic`;
-        // Adwaita's charging battery has its bolt past the body's right
-        // side: drawn from 2 to 16 of its 16 units, it is 1/16 of its size
-        // right of the middle, and stood out right of the icons above it
-        // in the collapsed sidebar. It moves back by that much.
-        const shown = this._batteryIcon ?? this._batteryFallback;
-        const glyph = shown instanceof St.Icon ? shown : shown.get_children?.().find(c => c instanceof St.Icon && c.visible);
-        const size = glyph?.height > 0 ? glyph.height : 16 * scaleFactor();
-        shown.translation_x = state === 1 ? -Math.round(size / 16) : 0;
 
         // On mains power and not charging there is no time to show. The
         // time to empty UPower gives then is months long.
