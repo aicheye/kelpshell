@@ -1123,33 +1123,17 @@
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.kelp-volume-flyout-bar {
-  transition-duration: 120ms;
-}
-
 .kelp-volume-flyout-fill {
   height: 6px;
   border-radius: 2px;
   background-color: rgba(255, 255, 255, 0.85);
-  transition-duration: 120ms;
 }
 
-/* A volume key pressed again and again while muted or at full volume
-   (VolumeRow._keyAtEnd): the speaker icon and the bar are red. */
-.kelp-volume-mute StIcon {
-  transition-duration: 120ms;
-}
-
-.kelp-volume-mute.kelp-volume-at-end StIcon {
-  color: #ff7b72;
-}
-
-.kelp-volume-flyout-bar.kelp-volume-at-end {
-  background-color: rgba(255, 123, 114, 0.45);
-}
-
-.kelp-volume-flyout-bar.kelp-volume-at-end .kelp-volume-flyout-fill {
-  background-color: #ff7b72;
+/* The red of a volume key pressed again and again while muted or at full
+   volume (VolumeRow._miss), as the fingerprint's for a finger that does
+   not match. */
+.kelp-volume-mute {
+  -kelp-fail-color: #ff7b72;
 }
 
 /* ---------- AirPods ---------- */

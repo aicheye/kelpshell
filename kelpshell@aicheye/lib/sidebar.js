@@ -1026,6 +1026,10 @@ class KelpFillBar extends St.Widget {
         this.add_child(this._fill);
     }
 
+    get fill() {
+        return this._fill;
+    }
+
     get fraction() {
         return this._fraction;
     }
@@ -6696,12 +6700,13 @@ class VolumeFlyout {
         });
     }
 
-    /** Red, for a volume key pressed again and again at an end. */
-    setAtEnd(red) {
-        if (red)
-            this._bar.add_style_class_name('kelp-volume-at-end');
-        else
-            this._bar.remove_style_class_name('kelp-volume-at-end');
+    /** The bar and its fill, which VolumeRow._miss colours and shakes. */
+    get bar() {
+        return this._bar;
+    }
+
+    get fill() {
+        return this._bar.fill;
     }
 
     hide() {
@@ -6911,6 +6916,8 @@ class VolumeRow {
         this._toldStream = this._stream;
         for (const fn of this._levelWatchers)
             fn(level);
+        if (changed)
+            this._endMiss();
         const place = changed ? this._levelPlace() : null;
         if (place && place !== true)
             this._flyout.show(level, place);
@@ -6921,8 +6928,8 @@ class VolumeRow {
      * leaves the level as it is, so _tell shows nothing. The flyout of the
      * collapsed sidebar comes out with the level, empty or full, and the
      * speaker icon grows by MUTED_BUMP and back. From the AT_END_PRESSES
-     * press on, each within VOLUME_FLYOUT_MS of the one before, the icon
-     * and the bar are red until VOLUME_FLYOUT_MS after the last press.
+     * press on, each within VOLUME_FLYOUT_MS of the one before, each press
+     * is shown as a finger that does not match on the lock screen (_miss).
      */
     _keyAtEnd() {
         const stream = this._stream;
@@ -6938,13 +6945,15 @@ class VolumeRow {
         this._atEndId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_FLYOUT_MS, () => {
             this._atEndId = 0;
             this._atEndPresses = 0;
-            this._setAtEnd(false);
             return GLib.SOURCE_REMOVE;
         });
-        this._setAtEnd(this._atEndPresses >= AT_END_PRESSES);
         const place = this._levelPlace();
         if (place && place !== true)
             this._flyout.show(Math.min(1, level), place);
+        if (this._atEndPresses >= AT_END_PRESSES) {
+            this._miss();
+            return;
+        }
         const icon = this._icon;
         if (!icon.mapped)
             return;
@@ -6962,12 +6971,79 @@ class VolumeRow {
         });
     }
 
-    _setAtEnd(red) {
-        if (red)
-            this._mute.add_style_class_name('kelp-volume-at-end');
-        else
-            this._mute.remove_style_class_name('kelp-volume-at-end');
-        this._flyout.setAtEnd(red);
+    /**
+     * As lib/fingerprint.js shows a finger that does not match: the
+     * speaker icon and the flyout bar turn red at once and fade back over
+     * MISS_FADE_MS, and both shake MISS_SHAKES turns of MISS_SHAKE_PX,
+     * dying away, over MISS_SHAKE_MS. Each press starts it again.
+     */
+    _miss() {
+        this._endMiss(false);
+        const icon = this._icon;
+        const bar = this._flyout.bar;
+        const fill = this._flyout.fill;
+        const rgba = c => `rgba(${c.red}, ${c.green}, ${c.blue}, ${c.alpha / 255})`;
+        const mix = (from, to, k) => ({
+            red: Math.round(from.red + (to.red - from.red) * k),
+            green: Math.round(from.green + (to.green - from.green) * k),
+            blue: Math.round(from.blue + (to.blue - from.blue) * k),
+            alpha: Math.round(from.alpha + (to.alpha - from.alpha) * k),
+        });
+        const node = this._mute.get_theme_node();
+        const [found, fail] = node.lookup_color('-kelp-fail-color', false);
+        if (!found)
+            return;
+        const iconColor = icon.get_theme_node().get_foreground_color();
+        const barColor = bar.mapped ? bar.get_theme_node().get_background_color() : null;
+        const fillColor = fill.mapped ? fill.get_theme_node().get_background_color() : null;
+        const failTrack = {red: fail.red, green: fail.green, blue: fail.blue, alpha: Math.round(fail.alpha * MISS_TRACK_ALPHA)};
+        const shaken = [icon, bar];
+        const timeline = new Clutter.Timeline({actor: this._mute, duration: MISS_FADE_MS});
+        timeline.connect('new-frame', () => {
+            const ms = timeline.get_elapsed_time();
+            const k = 1 - Math.min(1, ms / MISS_FADE_MS);
+            icon.style = `color: ${rgba(mix(iconColor, fail, k))};`;
+            if (barColor)
+                bar.style = `background-color: ${rgba(mix(barColor, failTrack, k))};`;
+            if (fillColor)
+                fill.style = `background-color: ${rgba(mix(fillColor, fail, k))};`;
+            const t = ms / MISS_SHAKE_MS;
+            const x = t >= 1 ? 0
+                : Math.round(MISS_SHAKE_PX * Math.sin(t * MISS_SHAKES * 2 * Math.PI) * (1 - t) * 2) / 2;
+            for (const a of shaken)
+                a.translation_x = x;
+        });
+        timeline.connect('completed', () => this._endMiss(false));
+        this._missTimeline = timeline;
+        this._missShaken = shaken;
+        icon.style = `color: ${rgba(fail)};`;
+        timeline.start();
+    }
+
+    /**
+     * Stop _miss at once, with the colours and places as they were. A
+     * level that changes, as a press the other way, stops it and starts
+     * the count of presses again (reset).
+     */
+    _endMiss(reset = true) {
+        const timeline = this._missTimeline;
+        this._missTimeline = null;
+        if (timeline) {
+            timeline.stop();
+            timeline.run_dispose();
+        }
+        this._icon.style = null;
+        this._flyout.bar.style = null;
+        this._flyout.fill.style = null;
+        for (const a of this._missShaken ?? [])
+            a.translation_x = 0;
+        this._missShaken = null;
+        if (reset) {
+            this._atEndPresses = 0;
+            if (this._atEndId)
+                GLib.source_remove(this._atEndId);
+            this._atEndId = 0;
+        }
     }
 
     /**
@@ -7005,9 +7081,7 @@ class VolumeRow {
     destroy() {
         Main.osdWindowManager.show = this._osdShow;
         Main.osdWindowManager.showAll = this._osdShowAll;
-        if (this._atEndId)
-            GLib.source_remove(this._atEndId);
-        this._atEndId = 0;
+        this._endMiss();
         this._flyout.destroy();
         if (this._airpodsId)
             this._airpods.disconnect(this._airpodsId);
@@ -7048,8 +7122,17 @@ const VOLUME_FLYOUT_MS = 1500;
 const MUTED_BUMP = 1.25;
 const MUTED_BUMP_MS = 240;
 // From this press on at an end, each within VOLUME_FLYOUT_MS of the one
-// before, the speaker icon and the flyout bar are red.
+// before, a press is shown as a miss (VolumeRow._miss), as in
+// lib/fingerprint.js: the red fades over MISS_FADE_MS, and the shake is
+// MISS_SHAKES turns of MISS_SHAKE_PX over MISS_SHAKE_MS, fewer turns
+// and half the distance of the fingerprint's, which was too strong here.
 const AT_END_PRESSES = 3;
+const MISS_FADE_MS = 900;
+const MISS_SHAKE_MS = 420;
+const MISS_SHAKES = 2;
+const MISS_SHAKE_PX = 3;
+// The empty part of the bar is red at this opacity of the fail colour.
+const MISS_TRACK_ALPHA = 0.4;
 // Logical px between the popup and a panel it moves out of the way of.
 const AIRPODS_MENU_GAP = 12;
 // ms: the Connect button of the popup fades out.
