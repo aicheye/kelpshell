@@ -40,6 +40,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {isLight} from './config.js';
 import {Glass, HAVE_GLASS, restingPosition} from './glass.js';
 import {liveBlurOn} from './saver.js';
+import {nativeObject} from './native.js';
 
 const BASE_DIVISOR = 4;   // the stored image is 1/4 of the monitor size
 const CACHE_KEEP = 6;     // pictures kept in the cache that are not shown now
@@ -174,7 +175,13 @@ function shadowTextures(radius, blur, y, alpha, boxW = 0, boxH = 0) {
 const SoftShadow = GObject.registerClass(
 class KelpSoftShadow extends Clutter.Actor {
     _init() {
-        super._init({reactive: false});
+        // The layout is native/layout.c when it is there, and
+        // ScriptSliceLayout otherwise.
+        const native = nativeObject('KelpSliceLayout');
+        super._init({reactive: false, layout_manager: native ?? new ScriptSliceLayout()});
+        this._layout = this.layout_manager;
+        if (native)
+            native.connect('fit', (_, ownW, ownH) => this._fitOwn(ownW, ownH));
         this._pieces = [];
         for (let i = 0; i < 9; i++) {
             const piece = new Clutter.Actor({reactive: false});
@@ -197,12 +204,14 @@ class KelpSoftShadow extends Clutter.Actor {
         this.pad = t.pad * texel;
         this._boxSize = null;
         this._use(t);
+        this._layout.emit('spec', this.pad, texel, this._body);
         this.queue_relayout();
     }
 
     _use(t) {
         this._t = t;
         this._pieces.forEach((piece, i) => piece.set_content(t.contents[i]));
+        this._layout.emit('slices', t.sliceX, t.sliceY, t.endX, t.endY);
     }
 
     /**
@@ -212,23 +221,46 @@ class KelpSoftShadow extends Clutter.Actor {
      */
     _fit(w, h) {
         const bw = Math.round(w / this._texel), bh = Math.round(h / this._texel);
-        const ownW = bw < this._body ? Math.max(1, bw) : 0;
-        const ownH = bh < this._body ? Math.max(1, bh) : 0;
+        this._fitOwn(bw < this._body ? Math.max(1, bw) : 0, bh < this._body ? Math.max(1, bh) : 0);
+    }
+
+    /** ownW, ownH: the size of the box in texels where it is too small, else 0. */
+    _fitOwn(ownW, ownH) {
         const key = `${ownW} ${ownH}`;
         if (key === this._boxSize)
             return;
         this._boxSize = key;
         this._use(shadowTextures(...this._spec, ownW, ownH));
     }
+});
 
-    vfunc_allocate(box) {
-        this.set_allocation(box);
+// The layout of a SoftShadow without the native module: nine pieces, three
+// rows of three.
+const ScriptSliceLayout = GObject.registerClass({
+    Signals: {
+        'spec': {param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE]},
+        'slices': {
+            param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE],
+        },
+    },
+}, class KelpScriptSliceLayout extends Clutter.LayoutManager {
+    vfunc_get_preferred_width() {
+        return [0, 0];
+    }
+
+    vfunc_get_preferred_height() {
+        return [0, 0];
+    }
+
+    vfunc_allocate(container) {
+        const shadow = container;
+        const box = container.get_allocation_box();
         const w = box.get_width();
         const h = box.get_height();
-        if (this._spec)
-            this._fit(w - 2 * this.pad, h - 2 * this.pad);
-        const t = this._t;
-        const texel = this._texel ?? 1;
+        if (shadow._spec)
+            shadow._fit(w - 2 * shadow.pad, h - 2 * shadow.pad);
+        const t = shadow._t;
+        const texel = shadow._texel ?? 1;
         // Rounding can leave the box a pixel smaller than the textures.
         const scaleX = Math.min(1, w / ((t ? t.sliceX + 1 + t.endX : 0) * texel || w));
         const scaleY = Math.min(1, h / ((t ? t.sliceY + 1 + t.endY : 0) * texel || h));
@@ -236,7 +268,7 @@ class KelpSoftShadow extends Clutter.Actor {
         const ty = (t?.sliceY ?? 0) * texel * scaleY, by = (t?.endY ?? 0) * texel * scaleY;
         const xs = [0, lx, w - rx, w];
         const ys = [0, ty, h - by, h];
-        this._pieces.forEach((piece, i) => {
+        shadow._pieces.forEach((piece, i) => {
             const col = i % 3;
             const row = Math.floor(i / 3);
             piece.allocate(new Clutter.ActorBox({
@@ -275,7 +307,12 @@ export const ShadowBin = GObject.registerClass(
 class KelpShadowBin extends St.Widget {
     _init(props = {}) {
         const {child = null, ...rest} = props;
-        super._init(rest);
+        // The layout is native/layout.c when it is there, and
+        // ScriptShadowLayout otherwise.
+        const native = nativeObject('KelpShadowLayout');
+        super._init({...rest, layout_manager: native ?? new ScriptShadowLayout()});
+        this._layout = this.layout_manager;
+        this._layout.connect('moved', () => this._glass?.moved());
         this._child = null;
         this._soft = null;
         this._pieces = null;
@@ -324,7 +361,7 @@ class KelpShadowBin extends St.Widget {
                 piece.destroy();
             }
             this._pieces = null;
-            this.queue_relayout();
+            this._layout.emit('pieces', 0, null, null, null, null, null, null, null);
             return;
         }
         this._pieces = [];
@@ -341,6 +378,7 @@ class KelpShadowBin extends St.Widget {
             else
                 this.add_child(piece);
         }
+        this._layout.emit('pieces', this._radius ?? 0, ...this._pieces);
         this._syncMaterial();
     }
 
@@ -380,12 +418,19 @@ class KelpShadowBin extends St.Widget {
             this.insert_child_below(layer, this._child);
         else
             this.add_child(layer);
-        layer.connect('destroy', () => (this._glassLayer = null));
+        layer.connect('destroy', () => {
+            this._glassLayer = null;
+            this._syncRoles();
+        });
         if (film) {
             this.insert_child_below(film, layer);
-            film.connect('destroy', () => (this._filmLayer = null));
+            film.connect('destroy', () => {
+                this._filmLayer = null;
+                this._syncRoles();
+            });
             film.connect('notify::visible', () => this._syncPieces());
         }
+        this._syncRoles();
         this._syncGlass();
     }
 
@@ -409,7 +454,7 @@ class KelpShadowBin extends St.Widget {
         const radius = this.get_theme_node().get_border_radius(St.Corner.TOPLEFT);
         if (radius !== this._radius) {
             this._radius = radius;
-            this.queue_relayout();
+            this._layout.emit('pieces', radius, ...this._pieces);
         }
         const r = radius / scale;
         const corners = [`${r}px 0 0 0`, `0 ${r}px 0 0`, `0 0 ${r}px 0`, `0 0 0 ${r}px`];
@@ -436,9 +481,17 @@ class KelpShadowBin extends St.Widget {
         this._child = actor ?? null;
         if (actor) {
             this.add_child(actor);
-            actor.connectObject('destroy', () => (this._child = null), this);
+            actor.connectObject('destroy', () => {
+                this._child = null;
+                this._syncRoles();
+            }, this);
         }
-        this.queue_relayout();
+        this._syncRoles();
+    }
+
+    /** Tell the layout which actor is which. */
+    _syncRoles() {
+        this._layout.emit('roles', this._child, this._glassLayer, this._filmLayer, this._soft);
     }
 
     get_child() {
@@ -451,6 +504,7 @@ class KelpShadowBin extends St.Widget {
         if (!found || blur <= 0) {
             this._soft?.destroy();
             this._soft = null;
+            this._syncRoles();
             return;
         }
         const [, y] = node.lookup_length('-kelp-shadow-y', false);
@@ -475,29 +529,62 @@ class KelpShadowBin extends St.Widget {
             this._soft.destroy();
             this._soft = null;
         }
+        this._layout.emit('pad', this._soft?.pad ?? 0);
+        this._syncRoles();
+    }
+});
+
+// The layout of a ShadowBin without the native module. St gives it the
+// content box of the bin.
+const ScriptShadowLayout = GObject.registerClass({
+    Signals: {
+        'roles': {param_types: Array(4).fill(GObject.TYPE_OBJECT)},
+        'pieces': {param_types: [GObject.TYPE_DOUBLE, ...Array(7).fill(GObject.TYPE_OBJECT)]},
+        'pad': {param_types: [GObject.TYPE_DOUBLE]},
+        'moved': {},
+    },
+}, class KelpScriptShadowLayout extends Clutter.LayoutManager {
+    _init() {
+        super._init();
+        this._roles = {};
+        this._pieces = null;
+        this._radius = 0;
+        this._pad = 0;
+        this.connect('roles', (_, child, glass, film, soft) => {
+            if (glass !== this._roles.glass)
+                this._box = null;
+            this._roles = {child, glass, film, soft};
+            this.layout_changed();
+        });
+        this.connect('pieces', (_, radius, ...pieces) => {
+            this._radius = radius;
+            this._pieces = pieces[0] ? pieces : null;
+            this.layout_changed();
+        });
+        this.connect('pad', (_, pad) => {
+            this._pad = pad;
+            this.layout_changed();
+        });
     }
 
-    vfunc_get_preferred_width(forHeight) {
-        const node = this.get_theme_node();
-        const [min, nat] = this._child?.visible
-            ? this._child.get_preferred_width(node.adjust_for_height(forHeight)) : [0, 0];
-        return node.adjust_preferred_width(min, nat);
+    vfunc_get_preferred_width(container, forHeight) {
+        const child = this._roles.child;
+        return child?.visible ? child.get_preferred_width(forHeight) : [0, 0];
     }
 
-    vfunc_get_preferred_height(forWidth) {
-        const node = this.get_theme_node();
-        const [min, nat] = this._child?.visible
-            ? this._child.get_preferred_height(node.adjust_for_width(forWidth)) : [0, 0];
-        return node.adjust_preferred_height(min, nat);
+    vfunc_get_preferred_height(container, forWidth) {
+        const child = this._roles.child;
+        return child?.visible ? child.get_preferred_height(forWidth) : [0, 0];
     }
 
-    vfunc_allocate(box) {
-        this.set_allocation(box);
-        this._child?.allocate(this.get_theme_node().get_content_box(box));
+    vfunc_allocate(container, content) {
+        const {child, glass, film, soft} = this._roles;
+        const box = container.get_allocation_box();
+        child?.allocate(content);
+        const w = box.get_width();
+        const h = box.get_height();
         if (this._pieces) {
-            const w = box.get_width();
-            const h = box.get_height();
-            const r = Math.min(this._radius ?? 0, Math.floor(w / 2), Math.floor(h / 2));
+            const r = Math.min(this._radius, Math.floor(w / 2), Math.floor(h / 2));
             const boxes = [
                 [0, 0, r, r], [w - r, 0, w, r], [w - r, h - r, w, h], [0, h - r, r, h],
                 [r, 0, w - r, r], [0, r, w, h - r], [r, h - r, w - r, h],
@@ -507,27 +594,22 @@ class KelpShadowBin extends St.Widget {
                 piece.allocate(new Clutter.ActorBox({x1, y1, x2, y2}));
             });
         }
-        if (this._glassLayer) {
-            const whole = new Clutter.ActorBox({
-                x1: 0, y1: 0, x2: box.get_width(), y2: box.get_height(),
-            });
-            this._glassLayer.allocate(whole);
-            this._filmLayer?.allocate(whole);
+        if (glass) {
+            const whole = new Clutter.ActorBox({x1: 0, y1: 0, x2: w, y2: h});
+            glass.allocate(whole);
+            film?.allocate(whole);
             // The bin may have moved on the stage with its size unchanged.
             // A move of an actor above it is followed by the glass itself
             // (Glass._watchAbove).
             const key = `${box.x1},${box.y1},${box.x2},${box.y2}`;
-            if (key !== this._glassBox) {
-                this._glassBox = key;
-                this._glass.moved();
+            if (key !== this._box) {
+                this._box = key;
+                this.emit('moved');
             }
         }
-        if (this._soft) {
-            const pad = this._soft.pad;
-            this._soft.allocate(new Clutter.ActorBox({
-                x1: -pad, y1: -pad,
-                x2: box.get_width() + pad, y2: box.get_height() + pad,
-            }));
+        if (soft) {
+            const pad = this._pad;
+            soft.allocate(new Clutter.ActorBox({x1: -pad, y1: -pad, x2: w + pad, y2: h + pad}));
         }
     }
 });
