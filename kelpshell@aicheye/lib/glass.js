@@ -358,8 +358,8 @@ const ScriptBufferSteps = GObject.registerClass(
 class KelpBufferSteps extends Clutter.Effect {
     vfunc_modify_paint_volume(volume) {
         const step = n => Math.ceil(n / BUFFER_STEP) * BUFFER_STEP;
-        volume.set_width(Math.max(step(this.floor ?? 0), step(volume.get_width())));
-        volume.set_height(step(volume.get_height()));
+        volume.set_width(Math.max(step(this.floor?.[0] ?? 0), step(volume.get_width())));
+        volume.set_height(Math.max(step(this.floor?.[1] ?? 0), step(volume.get_height())));
         return true;
     }
 });
@@ -368,11 +368,11 @@ class KelpBufferSteps extends Clutter.Effect {
  * Give a native KelpBufferSteps its floor. False with a module built
  * before it had one, which a shell keeps until the next login.
  */
-function stepsFloor(steps, width) {
+function stepsFloor(steps, width, height) {
     const shapes = nativeShapes();
     if (!shapes || !GObject.signal_lookup('steps-floor', shapes.constructor.$gtype))
         return false;
-    shapes.emit('steps-floor', steps, width);
+    shapes.emit('steps-floor', steps, width, height);
     return true;
 }
 
@@ -835,15 +835,15 @@ class KelpGlassLayer extends Clutter.Actor {
     }
 
     /**
-     * Keep the offscreen buffer at least width wide, in the layer's own
-     * units, 0 for none. A card whose width eases across the steps of
+     * Keep the offscreen buffer at least width by height, in the layer's
+     * own units, 0 for none. A card whose width eases across the steps of
      * BUFFER_STEP got a new buffer, framebuffer and pipeline at each: 19
      * in one expansion of the sidebar, 6 of them in one frame.
      */
-    setBufferFloor(width) {
+    setBufferFloor(width, height) {
         if (this._steps instanceof ScriptBufferSteps)
-            this._steps.floor = width;
-        else if (!stepsFloor(this._steps, width))
+            this._steps.floor = [width, height];
+        else if (!stepsFloor(this._steps, width, height))
             return;
         // The paint volume is kept until the layout changes.
         this.queue_relayout();
@@ -1040,11 +1040,16 @@ export class Glass {
     /**
      * Keep the buffers of the layers inside within at least width wide, 0
      * for none: for cards whose width eases (GlassLayer.setBufferFloor).
+     * Each is kept as high as the layer has been in any of these: a card
+     * has another height in the other form of the sidebar, and takes it in
+     * one frame of the motion.
      */
     holdBuffers(within, width) {
         for (const layer of [...this._layers, ...this._filmLayers]) {
-            if (within.contains(layer))
-                layer.setBufferFloor(width);
+            if (!within.contains(layer))
+                continue;
+            layer.tallest = Math.max(layer.tallest ?? 0, layer.height);
+            layer.setBufferFloor(width, width > 0 ? layer.tallest : 0);
         }
     }
 

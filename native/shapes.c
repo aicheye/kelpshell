@@ -54,8 +54,8 @@
 //   shape (x1, y1, x2, y2, radius, top_radius, r, g, b, a, outline_width)
 //
 // KelpBufferSteps: an effect that rounds the paint volume of its actor up
-// to steps of 64 units (see lib/glass.js), and to at least the width given
-// with steps-floor (effect, width) on KelpShapes.
+// to steps of 64 units (see lib/glass.js), and to at least the size given
+// with steps-floor (effect, width, height) on KelpShapes.
 //
 // Its Clutter and Cogl functions and the class structures it uses are
 // declared here, as Mutter 51 has them: the system has no headers of
@@ -803,16 +803,19 @@ hooked_paint_target (ClutterOffscreenEffect *effect, ClutterPaintNode *node,
 
 static GQuark floor_quark;
 
+// The floor of an effect, in steps: the width in the low 16 bits, the
+// height in the high ones.
 static gboolean
 buffer_steps_modify_paint_volume (ClutterEffect *effect, ClutterPaintVolume *volume)
 {
-    double floor_width = GPOINTER_TO_UINT (g_object_get_qdata (G_OBJECT (effect), floor_quark));
+    guint floor = GPOINTER_TO_UINT (g_object_get_qdata (G_OBJECT (effect), floor_quark));
 
     clutter_paint_volume_set_width (volume,
-        MAX (floor_width,
+        MAX ((floor & 0xffff) * BUFFER_STEP,
              ceil (clutter_paint_volume_get_width (volume) / BUFFER_STEP) * BUFFER_STEP));
     clutter_paint_volume_set_height (volume,
-        ceil (clutter_paint_volume_get_height (volume) / BUFFER_STEP) * BUFFER_STEP);
+        MAX ((floor >> 16) * BUFFER_STEP,
+             ceil (clutter_paint_volume_get_height (volume) / BUFFER_STEP) * BUFFER_STEP));
     return TRUE;
 }
 
@@ -945,12 +948,15 @@ kelp_shapes_effect_blur (GObject *object, GObject *effect, gboolean vertical, do
 }
 
 static void
-kelp_shapes_steps_floor (GObject *object, GObject *effect, double width)
+kelp_shapes_steps_floor (GObject *object, GObject *effect, double width, double height)
 {
+    guint w, h;
+
     if (!effect)
         return;
-    g_object_set_qdata (effect, floor_quark,
-                        GUINT_TO_POINTER ((guint) (ceil (MAX (0, width) / BUFFER_STEP) * BUFFER_STEP)));
+    w = (guint) MIN (0xffff, ceil (MAX (0, width) / BUFFER_STEP));
+    h = (guint) MIN (0xffff, ceil (MAX (0, height) / BUFFER_STEP));
+    g_object_set_qdata (effect, floor_quark, GUINT_TO_POINTER (w | h << 16));
 }
 
 static void
@@ -986,7 +992,8 @@ kelp_shapes_class_init (gpointer klass, gpointer data)
                                 NULL, NULL, NULL, G_TYPE_NONE, 3, G_TYPE_OBJECT,
                                 G_TYPE_BOOLEAN, G_TYPE_DOUBLE);
     g_signal_new_class_handler ("steps-floor", type, flags, G_CALLBACK (kelp_shapes_steps_floor),
-                                NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_DOUBLE);
+                                NULL, NULL, NULL, G_TYPE_NONE, 3, G_TYPE_OBJECT,
+                                G_TYPE_DOUBLE, G_TYPE_DOUBLE);
 }
 
 // ------------------------------------------------------------------- module
