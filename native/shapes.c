@@ -54,7 +54,8 @@
 //   shape (x1, y1, x2, y2, radius, top_radius, r, g, b, a, outline_width)
 //
 // KelpBufferSteps: an effect that rounds the paint volume of its actor up
-// to steps of 64 units (see lib/glass.js).
+// to steps of 64 units (see lib/glass.js), and to at least the width given
+// with steps-floor (effect, width) on KelpShapes.
 //
 // Its Clutter and Cogl functions and the class structures it uses are
 // declared here, as Mutter 51 has them: the system has no headers of
@@ -800,11 +801,16 @@ hooked_paint_target (ClutterOffscreenEffect *effect, ClutterPaintNode *node,
 
 #define BUFFER_STEP 64
 
+static GQuark floor_quark;
+
 static gboolean
 buffer_steps_modify_paint_volume (ClutterEffect *effect, ClutterPaintVolume *volume)
 {
+    double floor_width = GPOINTER_TO_UINT (g_object_get_qdata (G_OBJECT (effect), floor_quark));
+
     clutter_paint_volume_set_width (volume,
-        ceil (clutter_paint_volume_get_width (volume) / BUFFER_STEP) * BUFFER_STEP);
+        MAX (floor_width,
+             ceil (clutter_paint_volume_get_width (volume) / BUFFER_STEP) * BUFFER_STEP));
     clutter_paint_volume_set_height (volume,
         ceil (clutter_paint_volume_get_height (volume) / BUFFER_STEP) * BUFFER_STEP);
     return TRUE;
@@ -939,6 +945,15 @@ kelp_shapes_effect_blur (GObject *object, GObject *effect, gboolean vertical, do
 }
 
 static void
+kelp_shapes_steps_floor (GObject *object, GObject *effect, double width)
+{
+    if (!effect)
+        return;
+    g_object_set_qdata (effect, floor_quark,
+                        GUINT_TO_POINTER ((guint) (ceil (MAX (0, width) / BUFFER_STEP) * BUFFER_STEP)));
+}
+
+static void
 kelp_shapes_class_init (gpointer klass, gpointer data)
 {
     GType type = G_TYPE_FROM_CLASS (klass);
@@ -970,6 +985,8 @@ kelp_shapes_class_init (gpointer klass, gpointer data)
     g_signal_new_class_handler ("effect-blur", type, flags, G_CALLBACK (kelp_shapes_effect_blur),
                                 NULL, NULL, NULL, G_TYPE_NONE, 3, G_TYPE_OBJECT,
                                 G_TYPE_BOOLEAN, G_TYPE_DOUBLE);
+    g_signal_new_class_handler ("steps-floor", type, flags, G_CALLBACK (kelp_shapes_steps_floor),
+                                NULL, NULL, NULL, G_TYPE_NONE, 2, G_TYPE_OBJECT, G_TYPE_DOUBLE);
 }
 
 // ------------------------------------------------------------------- module
@@ -987,6 +1004,7 @@ g_io_module_load (GIOModule *module)
     loaded = TRUE;
     g_type_module_use (G_TYPE_MODULE (module));
     state_quark = g_quark_from_static_string ("kelp-shape-state");
+    floor_quark = g_quark_from_static_string ("kelp-steps-floor");
     hooks = g_hash_table_new (NULL, NULL);
 
     overlay = g_type_register_static_simple (G_TYPE_OBJECT, "KelpOverlay",
