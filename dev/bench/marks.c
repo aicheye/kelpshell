@@ -65,6 +65,11 @@ int main(int argc, char **argv)
         return 1;
     }
     double budget = argc == 4 ? atof(argv[3]) : 0;
+    // MARKS_TIMELINE=MS: every mark longer than MS, with its start in ms
+    // from the first mark, in the order they come.
+    const char *timeline = getenv("MARKS_TIMELINE");
+    double line_ms = timeline ? atof(timeline) : 0;
+    int64_t first = -1;
     long frames = 0, over = 0;
     double sum = 0, worst = 0;
     SysprofCaptureFrameType type;
@@ -79,6 +84,10 @@ int main(int argc, char **argv)
             break;
         double us = mark->duration / 1000.0;
         add(mark->name, us);
+        if (first < 0)
+            first = mark->frame.time;
+        if (line_ms > 0 && us / 1000 > line_ms)
+            printf("  %8.1f ms  %6.2f ms  %s\n", (mark->frame.time - first) / 1e6, us / 1000, mark->name);
         if (!strcmp(mark->name, "Clutter::FrameClock::dispatch()")) {
             frames++;
             sum += us / 1000;

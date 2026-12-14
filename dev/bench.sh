@@ -8,6 +8,8 @@
 #                                frame times while one window draws every frame
 #   dev/bench.sh frames [N]      in the running test shell, N rounds (default
 #                                2) of the frames each interaction takes
+#   dev/bench.sh schemes [N]     in the running test shell, N rounds of the
+#                                frames of a change to light and back to dark
 #   dev/bench.sh record FILE S   record the shell's profiler for S seconds,
 #                                then dev/bench/marks FILE lists the marks
 #
@@ -169,6 +171,17 @@ interaction() {
     "$MARKS" "$CAPTURE" "$label" "$BUDGET"
 }
 
+# A change of the colour scheme, as the quick setting makes it: every
+# stylesheet is loaded again and every widget restyled.
+scheme() {
+    local label=$1
+    record "$CAPTURE" 3 &
+    sleep 0.4
+    on_bus gsettings set org.gnome.desktop.interface color-scheme "$2"
+    wait
+    "$MARKS" "$CAPTURE" "$label" "$BUDGET"
+}
+
 frames() {
     marks_tool
     local round
@@ -192,12 +205,15 @@ frames() {
         interaction ws-up Super_L Page_Up
         interaction sidebar-hide Super_L b
         interaction sidebar-show Super_L b
+        scheme light prefer-light
+        scheme dark prefer-dark
     done
 }
 
 case "${1:-}" in
 compare) compare ;;
 frames) frames "${2:-2}" ;;
+schemes) marks_tool; for _ in $(seq 1 "${2:-2}"); do scheme light prefer-light; scheme dark prefer-dark; done ;;
 record) marks_tool; record "$2" "$3"; echo "$MARKS $2" ;;
-*) sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+*) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
