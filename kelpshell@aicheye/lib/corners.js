@@ -33,12 +33,18 @@
 // mask in one pass.
 //
 // Mutter draws the part of a window that its client calls opaque without
-// the mask, so a corner the client draws square would stay square. It does
-// that only at an opacity of 255, so the surface has 254: no pixel changes
-// by more than one level of 255. Clutter would draw an actor with an
-// opacity under 255 into a buffer of its own (offscreen-redirect), which is
-// turned off for the surface: it has one child, so there is nothing that
-// could overlap.
+// the mask, so a corner the client draws square would stay square. The
+// native module (native/opaque.c) gives Mutter the client's opaque region
+// without the corners and without what a clip cuts away: the surface keeps
+// an opacity of 255, and Mutter still draws nothing under the window.
+// Without the module the surface has 254, where Mutter ignores the opaque
+// region: no pixel changes by more than one level of 255, but Mutter then
+// draws the wallpaper and the windows under the window on every frame it
+// changes (771 against 330 us of graphics time per frame for a window that
+// drew each frame, measured). Clutter would draw an actor with an opacity
+// under 255 into a buffer of its own (offscreen-redirect), which is turned
+// off for the surface: it has one child, so there is nothing that could
+// overlap.
 //
 // Every other window, an X11 one (Mutter gives a shaped X11 window a mask of
 // its own), one with a subsurface (a video drawn by the GPU, which the mask
@@ -63,6 +69,7 @@ import St from 'gi://St';
 
 import {isLight} from './config.js';
 import {cropOf, drawnFrame, isCropped} from './crop.js';
+import {nativeObject} from './native.js';
 
 const EFFECT = 'kelp-corners';
 // The outline, as a premultiplied colour: white at 16%, mixed into whatever
@@ -436,6 +443,57 @@ class KelpCornerOverlay extends Clutter.Actor {
     }
 });
 
+// Mutter skips drawing whatever lies under a window's opaque area, and it
+// does that without looking at the actor's clip (lib/tiling.js clips a
+// window at the edge of its strip). Under the clipped-away part of a window
+// nothing would be drawn at all. An actor that has any effect is left out of
+// that optimisation, so clipped windows carry this empty one, unless the
+// native module takes the clip out of the opaque region (see below).
+export const CLIP_EFFECT = 'kelp-clip';
+export const PassEffect = GObject.registerClass(
+class KelpPassEffect extends Clutter.Effect {});
+
+// The native module (native/opaque.c) that gives Mutter the opaque region
+// of a masked window without its corners and without what its clip cuts
+// away: the surface then keeps its opacity of 255, Mutter draws nothing
+// under the window, and a clipped window needs no PassEffect. null without
+// the module, or until it is first looked for.
+let opaque;
+
+function opaqueModule() {
+    if (opaque === undefined) {
+        opaque = nativeObject('KelpOpaque');
+        opaque?.emit('attach', global.stage);
+    }
+    return opaque;
+}
+
+/** Where the window's main surface lies in the window actor: [x, y]. */
+function surfaceOffset(actor, container) {
+    const child = container.get_first_child();
+    let x = 0, y = 0;
+    for (let a = child ?? container; a && a !== actor; a = a.get_parent()) {
+        x += a.x;
+        y += a.y;
+    }
+    return [x, y];
+}
+
+// Window actor -> MaskedWindow whose opaque region the module cuts.
+const cutWindows = new WeakMap();
+
+/**
+ * The window actor is clipped to [x, y, width, height] of its own units, or
+ * not at all (null). True when the native module leaves the clip out of the
+ * window's opaque region, so that no PassEffect is needed.
+ */
+export function clipOpaque(actor, clip) {
+    const masked = cutWindows.get(actor);
+    if (!masked)
+        return false;
+    return masked.setClip(clip);
+}
+
 /**
  * The cut of a Wayland window with one surface: the mask on its texture
  * and the overlay over it.
@@ -452,7 +510,10 @@ class MaskedWindow {
         this._surface = surface;
         this._redirect = surface.offscreen_redirect;
         surface.offscreen_redirect = 0;
+        // 254 until the module has cut the opaque region, see _syncMask.
         surface.opacity = 254;
+        this._cut = false;
+        this._clip = null;
         this._shape = null;
         this._maskKey = null;
         this._texture.connectObject('size-changed', () => this._syncMask(), this);
@@ -487,7 +548,40 @@ class MaskedWindow {
         if (key === this._maskKey)
             return;
         this._maskKey = key;
-        this._texture.set_mask_texture(drawMask(width, height, f, radii));
+        const mask = drawMask(width, height, f, radii);
+        this._texture.set_mask_texture(mask);
+        this._syncCut(mask);
+    }
+
+    /**
+     * Hand the shape to the native module, which cuts the opaque region:
+     * then the surface is opaque to Mutter at 255. Without the module it
+     * stays at 254, where Mutter applies the mask everywhere.
+     */
+    _syncCut(mask) {
+        const shape = this._shape;
+        const module = opaqueModule();
+        const [ox, oy] = surfaceOffset(this._actor, this._surface);
+        const f = shape.frame;
+        this._cut = !!module?.emit('cut', this._texture, mask,
+            f[0] - ox, f[1] - oy, f[2] - ox, f[3] - oy, shape.topRadius, shape.radius);
+        this._surface.opacity = this._cut ? 255 : 254;
+        if (this._cut) {
+            cutWindows.set(this._actor, this);
+            this.setClip(this._clip);
+            if (this._actor.get_effect(CLIP_EFFECT))
+                this._actor.remove_effect_by_name(CLIP_EFFECT);
+        }
+    }
+
+    /** As clipOpaque. */
+    setClip(clip) {
+        this._clip = clip;
+        if (!this._cut)
+            return false;
+        const [ox, oy] = surfaceOffset(this._actor, this._surface);
+        return !!opaqueModule()?.emit('clip', this._texture, !!clip,
+            ...clip ? [clip[0] - ox, clip[1] - oy, clip[2], clip[3]] : [0, 0, 0, 0]);
     }
 
     queueRepaint() {
@@ -497,6 +591,13 @@ class MaskedWindow {
     destroy() {
         this._texture.disconnectObject(this);
         this._actor.disconnectObject(this);
+        if (this._cut) {
+            opaque?.emit('uncut', this._texture);
+            cutWindows.delete(this._actor);
+            // The clip needs the effect again.
+            if (this._actor.has_clip && !this._actor.get_effect(CLIP_EFFECT))
+                this._actor.add_effect_with_name(CLIP_EFFECT, new PassEffect());
+        }
         this._surface.opacity = 255;
         this._surface.offscreen_redirect = this._redirect;
         fullMask ??= Cogl.Texture2D.new_from_data(coglContext(), 1, 1, Cogl.PixelFormat.A_8, 1,

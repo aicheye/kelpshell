@@ -16,7 +16,6 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
@@ -29,7 +28,7 @@ import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAni
 import {CAST_PLACE} from './castplace.js';
 import {Spring, rubberBand} from './spring.js';
 import {ringColor} from './config.js';
-import {Corners, surfaceOf} from './corners.js';
+import {CLIP_EFFECT, Corners, PassEffect, clipOpaque, surfaceOf} from './corners.js';
 import {EdgeFade} from './edgefade.js';
 import {decorateSwitch} from './wsslide.js';
 import {cropOf, hasRule, holdFrame, visibleRect} from './crop.js';
@@ -264,13 +263,6 @@ export function dropSavedLayout() {
     }
 }
 
-// Mutter skips drawing whatever lies under a window's opaque area, and it
-// does that without looking at the actor's clip. Under the clipped-away part
-// of a window nothing would be drawn at all. An actor that has any effect is
-// left out of that optimisation, so clipped windows carry this empty one.
-const CLIP_EFFECT = 'kelp-clip';
-const PassEffect = GObject.registerClass(
-class KelpPassEffect extends Clutter.Effect {});
 
 /**
  * top: the y the clip starts at, negative for a title bar above the buffer.
@@ -290,8 +282,14 @@ function setClip(actor, clip, top, height) {
         const [x, y, w, h] = actor.get_clip();
         if (!actor.has_clip || x !== clip[0] || y !== top || w !== clip[1] || h !== height - top)
             actor.set_clip(clip[0], top, clip[1], height - top);
-        if (!actor.get_effect(CLIP_EFFECT))
+        // A masked window has the clip taken out of its opaque region
+        // instead (lib/corners.js).
+        if (clipOpaque(actor, [clip[0], top, clip[1], height - top])) {
+            if (actor.get_effect(CLIP_EFFECT))
+                actor.remove_effect_by_name(CLIP_EFFECT);
+        } else if (!actor.get_effect(CLIP_EFFECT)) {
             actor.add_effect_with_name(CLIP_EFFECT, new PassEffect());
+        }
     } else if (actor.has_clip) {
         clearClip(actor);
     }
@@ -309,6 +307,7 @@ function clearClip(actor) {
     if (held)
         held.clip = null;
     actor.remove_clip();
+    clipOpaque(actor, null);
     if (actor.get_effect(CLIP_EFFECT))
         actor.remove_effect_by_name(CLIP_EFFECT);
 }
