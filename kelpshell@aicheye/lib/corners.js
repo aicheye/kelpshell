@@ -398,7 +398,17 @@ class KelpCornerOverlay extends Clutter.Actor {
             pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_width'), 1, 1,
                 [Math.max(1, width)]);
         }
-        const shaded = this._setShade(pipeline, unit);
+        // The shaded part within the frame. A shade that ends left of the
+        // frame covers none of it: the side band is drawn then as without
+        // a shade, or the left side had no outline (a window that starts
+        // where the work area does, with the sidebar's shade ending
+        // before it).
+        let shaded = this._setShade(pipeline, unit);
+        if (shaded) {
+            shaded = [Math.max(shaded[0], f[0]), Math.min(shaded[1], f[2])];
+            if (shaded[1] <= shaded[0])
+                shaded = null;
+        }
         const node = Clutter.PipelineNode.new(pipeline);
         root.add_child(node);
         // Only where there is something to draw: the band along the edge
