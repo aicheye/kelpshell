@@ -541,7 +541,7 @@ function parseColor(hex, fallback) {
 export function themeTint(config) {
     const theme = config.values.theme;
     return isLight()
-        ? parseColor(theme.tintLight, 0xf1f2f4)
+        ? parseColor(theme.tintLight, 0xe1e4e9)
         : parseColor(theme.tint, 0x16181d);
 }
 

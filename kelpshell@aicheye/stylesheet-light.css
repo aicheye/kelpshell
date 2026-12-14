@@ -91,7 +91,7 @@
   border-radius: 16px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   padding: 8px;
-  color: #1c1e22;
+  color: #23252a;
   font-size: 13px;
 }
 
@@ -262,7 +262,7 @@
 
 .kelp-ws:hover,
 .kelp-ws:focus {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-ws:checked {
@@ -301,7 +301,7 @@
 
 .collapsed .kelp-ws {
   border-radius: 11px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .collapsed .kelp-ws:hover,
@@ -314,7 +314,7 @@
 .collapsed .kelp-ws-list .kelp-ws:checked,
 .collapsed .kelp-ws-list .kelp-ws:checked:hover,
 .collapsed .kelp-ws-list .kelp-ws:checked:focus {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-ws-list .kelp-ws:checked,
@@ -498,7 +498,7 @@
    number and icons on a chip, as it follows the pointer over windows. It
    keeps the radius of the row it stands for. */
 .kelp-ws-drag {
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 9px;
   padding: 4px 6px;
@@ -509,7 +509,7 @@
 /* Over the top or bottom edge of a list of workspaces that scrolls, while
    more of it is that way: a chip with a chevron. */
 .kelp-ws-more {
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 99px;
   padding: 0 4px;
@@ -1243,9 +1243,9 @@
   border-radius: 9px;
   border: none;
   background-color: rgba(0, 0, 0, 0.07);
-  color: #1c1e22;
+  color: #23252a;
   font-size: 13px;
-  caret-color: #1c1e22;
+  caret-color: #23252a;
   selection-background-color: rgba(0, 0, 0, 0.3);
   selected-color: #101114;
 }
@@ -1277,7 +1277,7 @@
 
 .kelp-row-title {
   font-size: 13px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-row-detail {
@@ -1329,7 +1329,7 @@
 
 .kelp-tile {
   border-radius: 9px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-tile-main,
@@ -1387,7 +1387,7 @@
 .kelp-tile-title {
   font-size: 13px;
   font-weight: 700;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-tile-detail {
@@ -1415,7 +1415,7 @@
 }
 
 .kelp-toggle:checked .kelp-toggle-name {
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-panel-sliders {
@@ -1458,7 +1458,7 @@
   width: 32px;
   height: 32px;
   border-radius: 99px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
   color: rgba(0, 0, 0, 0.8);
   transition-duration: 120ms;
 }
@@ -1531,7 +1531,7 @@
 
 .kelp-section-title-strong {
   font-size: 13px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-month-step {
@@ -1576,7 +1576,7 @@
 .kelp-day-number {
   padding-top: 4px;
   font-size: 13px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-day-other .kelp-day-number {
@@ -1628,7 +1628,7 @@
 
 .kelp-heading-button:hover,
 .kelp-heading-button:selected {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.07);
 }
 
@@ -1669,7 +1669,7 @@
   padding: 2px;
   spacing: 2px;
   border-radius: 9px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-row-group .kelp-row {
@@ -1953,8 +1953,8 @@
   padding: 4px 8px;
   border-radius: 99px;
   max-width: 320px;
-  color: #1c1e22;
-  background-color: rgba(241, 242, 244, 0.96);
+  color: #23252a;
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
@@ -2018,7 +2018,7 @@
 .kelp-picker-tabs {
   padding: 2px;
   border-radius: 9px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-picker-tab-row {
@@ -2040,7 +2040,7 @@
 }
 
 .kelp-picker-tab:hover {
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-picker-tab:checked {
@@ -2117,8 +2117,8 @@
 }
 
 .kelp-picker-section:hover {
-  color: #1c1e22;
-  background-color: rgba(0, 0, 0, 0.05);
+  color: #23252a;
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-picker-section:checked {
@@ -2150,12 +2150,12 @@
 
 .kelp-glyph-kaomoji {
   font-size: 13px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-glyph-symbols {
   font-size: 17px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-glyph-title {
@@ -2194,7 +2194,7 @@
 /* A group of rows on a fill of its own, as the groups of a panel. */
 .kelp-sheet-group {
   border-radius: 9px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
   min-width: 320px;
 }
 
@@ -2221,7 +2221,7 @@
 
 .kelp-sheet-label {
   font-size: 13px;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-sheet-caps {
@@ -2239,7 +2239,7 @@
   text-align: center;
   padding: 4px 6px;
   border-radius: 6px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-keycap-key {
@@ -2279,10 +2279,10 @@
   border-radius: 99px;
   font-size: 12px;
   font-weight: 600;
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
-  color: #1c1e22;
+  color: #23252a;
 }
 
 /* Under the fan: a card with the icons of the windows, and under it a card
@@ -2340,7 +2340,7 @@
 .kelp-overview-row {
   border-radius: 20px;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-overview-row:checked {
@@ -2375,7 +2375,7 @@
   padding: 2px;
   border-radius: 99px;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
@@ -2485,7 +2485,7 @@
   background-color: transparent;
   border: 1px solid rgba(0, 0, 0, 0.1);
   box-shadow: none;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-osd .level {
@@ -2518,7 +2518,7 @@
 }
 
 .kelp-menu .popup-sub-menu {
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 /* Input source switcher. */
@@ -2527,7 +2527,7 @@
 .kelp-menu .item-box:selected,
 .kelp-menu .item-box:hover {
   transition-duration: 120ms;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-menu .item-box {
@@ -2573,7 +2573,7 @@
   border: 1px solid rgba(0, 0, 0, 0.1);
   padding: 8px;
   spacing: 8px;
-  color: #1c1e22;
+  color: #23252a;
   font-size: 13px;
 }
 
@@ -2600,7 +2600,7 @@
 .kelp-shot .screenshot-ui-type-button:hover,
 .kelp-shot .screenshot-ui-type-button:focus,
 .kelp-shot .screenshot-ui-type-button:focus:hover {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.07);
   box-shadow: none;
 }
@@ -2610,14 +2610,14 @@
 .kelp-shot .screenshot-ui-type-button:active:focus,
 .kelp-shot .screenshot-ui-type-button:checked,
 .kelp-shot .screenshot-ui-type-button:checked:focus {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.1);
   box-shadow: none;
 }
 
 .kelp-shot .screenshot-ui-type-button:checked:hover,
 .kelp-shot .screenshot-ui-type-button:checked:active {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.16);
 }
 
@@ -2632,7 +2632,7 @@
   padding: 4px;
   spacing: 4px;
   border-radius: 11px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-shot .screenshot-ui-shot-cast-button {
@@ -2646,7 +2646,7 @@
 .kelp-shot .screenshot-ui-shot-cast-button:hover,
 .kelp-shot .screenshot-ui-shot-cast-button:focus,
 .kelp-shot .screenshot-ui-shot-cast-button:active {
-  color: #1c1e22;
+  color: #23252a;
   background-color: transparent;
 }
 
@@ -2675,7 +2675,7 @@
 .kelp-shot .screenshot-ui-show-pointer-button:hover,
 .kelp-shot .screenshot-ui-show-pointer-button:focus,
 .kelp-shot .screenshot-ui-show-pointer-button:focus:hover {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.07);
   box-shadow: none;
 }
@@ -2685,14 +2685,14 @@
 .kelp-shot .screenshot-ui-show-pointer-button:active:focus,
 .kelp-shot .screenshot-ui-show-pointer-button:checked,
 .kelp-shot .screenshot-ui-show-pointer-button:checked:focus {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.1);
   box-shadow: none;
 }
 
 .kelp-shot .screenshot-ui-show-pointer-button:checked:hover,
 .kelp-shot .screenshot-ui-show-pointer-button:checked:active {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.16);
 }
 
@@ -2719,7 +2719,7 @@
 /* The close button and the tooltips lie on the screen being taken: chips
    (style/_theme.scss). */
 .kelp-shot .screenshot-ui-close-button {
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
@@ -2727,12 +2727,12 @@
 }
 
 .kelp-shot .screenshot-ui-close-button:hover {
-  background-color: rgba(224, 225, 227, 0.96);
+  background-color: rgba(209, 212, 217, 0.96);
   color: #101114;
 }
 
 .kelp-shot .screenshot-ui-close-button:active {
-  background-color: rgba(202, 203, 205, 0.96);
+  background-color: rgba(189, 192, 196, 0.96);
 }
 
 .kelp-shot .screenshot-ui-close-button StIcon {
@@ -2740,12 +2740,12 @@
 }
 
 .kelp-shot .screenshot-ui-tooltip {
-  background-color: rgba(241, 242, 244, 0.96);
+  background-color: rgba(225, 228, 233, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 99px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
   padding: 4px 8px;
-  color: #1c1e22;
+  color: #23252a;
   font-size: 12px;
   font-weight: 600;
 }
@@ -2802,7 +2802,7 @@
 .kelp-note {
   padding: 12px;
   border-radius: 9px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
   transition-duration: 120ms;
 }
 
@@ -2819,7 +2819,7 @@
 .kelp-note-under {
   height: 4px;
   border-radius: 0 0 6px 6px;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-note-under-1 {
@@ -2895,13 +2895,13 @@
   padding: 2px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.62);
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-banner .message-header .message-close-button:hover,
 .kelp-banner .message-header .message-expand-button:hover,
 .kelp-note-close:hover {
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.1);
 }
 
@@ -2954,7 +2954,7 @@
 .kelp-note-title {
   font-size: 13px;
   font-weight: 700;
-  color: #1c1e22;
+  color: #23252a;
 }
 
 .kelp-banner .message-body,
@@ -2991,7 +2991,7 @@
   box-shadow: none;
   padding: 24px;
   spacing: 16px;
-  color: #1c1e22;
+  color: #23252a;
   /* Of a line that has no class of its own, and of the text fields. */
   font-size: 13px;
 }
@@ -3049,7 +3049,7 @@
   font-weight: 600;
   padding: 12px 12px;
   border-radius: 10px;
-  color: #1c1e22;
+  color: #23252a;
   background-color: rgba(0, 0, 0, 0.07);
   transition-duration: 120ms;
 }
@@ -3074,7 +3074,7 @@
 
 .kelp-dialog .modal-dialog-button-box .modal-dialog-button:insensitive {
   color: rgba(0, 0, 0, 0.42);
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 /* A text field: the one of the launcher. The ring around the focused field
@@ -3092,7 +3092,7 @@
 
 .kelp-dialog StEntry:insensitive {
   color: rgba(0, 0, 0, 0.42);
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-dialog StEntry StLabel.hint-text {
@@ -3124,7 +3124,7 @@
 
 .kelp-dialog .prompt-dialog-info-label {
   color: rgba(0, 0, 0, 0.8);
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 /* The icon of the fingerprint reader, in the place of the password field
@@ -3169,14 +3169,14 @@
 .kelp-dialog .audio-selection-box .audio-selection-device {
   border-radius: 12px; /* own: GNOME's audio device tiles */
   padding: 4px;
-  color: #1c1e22;
+  color: #23252a;
   background-color: transparent;
   transition-duration: 120ms;
 }
 
 .kelp-dialog .audio-selection-box .audio-selection-device:focus {
   color: #101114;
-  background-color: rgba(0, 0, 0, 0.05);
+  background-color: rgba(255, 255, 255, 0.55);
 }
 
 .kelp-dialog .audio-selection-box .audio-selection-device:hover,
@@ -3509,7 +3509,7 @@
   padding: 12px 12px;
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 16px;
-  color: #1c1e22;
+  color: #23252a;
   font-size: 13px;
 }
 
@@ -3521,7 +3521,7 @@
 }
 
 .kelp-lock .unlock-dialog-notifications-container .message .message-header {
-  color: #1c1e22;
+  color: #23252a;
 }
 
 /* The shell's media buttons are 66px wide, which leaves the title of a

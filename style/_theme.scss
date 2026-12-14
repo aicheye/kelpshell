@@ -20,7 +20,7 @@ $theme: dark !default;
 }
 
 $fg: pick(#ffffff, #101114);
-$fg-soft: pick(#f4f4f6, #1c1e22);
+$fg-soft: pick(#f4f4f6, #23252a);
 
 // ---------------------------------------------------------------------------
 // The design system. Every part uses these and no values of its own: a new
@@ -50,7 +50,7 @@ $text-disabled: fg(0.30);
 
 // Fills of a control or a row over a card, and lines.
 // The states are libadwaita's: 7 % hover, 10 % selected, 16 % pressed.
-$fill-subtle: fg(0.05);     // a track, a well: something that is not pressed
+$fill-subtle: pick(fg(0.05), rgba(255, 255, 255, 0.55));  // a track, a well, a tile at rest; in the light style a white layer over the grey material, as Windows 11 and macOS raise their controls
 $fill-hover: fg(0.07);      // under the pointer, or chosen with the keys
 $fill-selected: fg(0.10);   // on, or the one that is chosen
 $fill-pressed: fg(0.16);    // while the button is down
@@ -168,7 +168,7 @@ $overview-dim: pick(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.10));
 // window need a flat background behind them to be read. A chip is a
 // capsule, has the line and the small shadow below, and its text is
 // $text-small at $chip-weight.
-$chip: pick(rgba(22, 24, 29, 0.94), rgba(241, 242, 244, 0.96));   // theme.tint and theme.tintLight
+$chip: pick(rgba(22, 24, 29, 0.94), rgba(225, 228, 233, 0.96));   // theme.tint and theme.tintLight
 $chip-weight: 600;
 $chip-padding: $space-2 $space-4;       // around the text of a label chip
 $chip-shadow: 0 2px 6px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
@@ -178,7 +178,7 @@ $chip-shadow: 0 2px 6px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
 /// colour, as St draws a single background.
 @function chip-state($percent) {
     $c: pick(color.mix(#ffffff, rgb(22, 24, 29), $percent),
-             color.mix(#000000, rgb(241, 242, 244), $percent));
+             color.mix(#000000, rgb(225, 228, 233), $percent));
     // Whole channels: St reads rgba() only with integers.
     @return rgba(math.round(color.channel($c, "red", $space: rgb)),
                  math.round(color.channel($c, "green", $space: rgb)),
