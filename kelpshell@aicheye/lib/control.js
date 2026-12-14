@@ -401,6 +401,10 @@ export class ControlCenter extends SideMenu {
         this._output = output;
         this._volume = volume;
         this._blocksBanners = true;
+        // The rows stay from one opening to the next, and follow what
+        // they show while the panel is closed (see SideMenu).
+        this._keepsRows = true;
+        this._rehearsalName = 'control center';
         this._qs = Main.panel.statusArea.quickSettings ?? null;
         this._actions = SystemActions.getDefault();
         this._control = Volume.getMixerControl();
@@ -426,14 +430,25 @@ export class ControlCenter extends SideMenu {
         super.destroy();
     }
 
-    close(animate = true) {
-        super.close(animate);
-        this._unwatch();
+    open(anchor) {
+        // The monitor's own buttons can have changed its brightness: the
+        // kept rows follow it once it is read.
+        if (!this.isOpen)
+            this._sidebar.displays?.refresh();
+        super.open(anchor);
     }
 
-    /** Fill again once the signals of this turn of the main loop are in. */
+    /**
+     * Fill again once the signals of this turn of the main loop are in.
+     * Closed, the rows are out of date and built again before the next
+     * opening.
+     */
     _soon() {
-        if (this._later || !this.isOpen)
+        if (!this.isOpen) {
+            this.markStale();
+            return;
+        }
+        if (this._later)
             return;
         this._later = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._later = 0;

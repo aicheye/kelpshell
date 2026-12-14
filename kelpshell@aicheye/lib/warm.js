@@ -55,11 +55,21 @@ const LIMIT_MS = 500;
 
 // The popup that is shown now: {actor, end()}.
 let current = null;
+// The Rehearsal that is enabled.
+let active = null;
 
 /** actor is about to be opened on the screen: its turn here ends now. */
 export function endRehearsal(actor) {
     if (current?.actor === actor)
         current.end();
+}
+
+/**
+ * The popup added as name has new content that has not been drawn: it is
+ * shown once more, as after a login.
+ */
+export function rehearseAgain(name) {
+    active?.again(name);
 }
 
 export class Rehearsal {
@@ -87,6 +97,7 @@ export class Rehearsal {
 
     enable() {
         this._enabled = true;
+        active = this;
         this._monitor = global.backend.get_core_idle_monitor();
         if (Main.layoutManager._startingUp)
             Main.layoutManager.connectObject('startup-complete', () => this._start(), this);
@@ -112,6 +123,17 @@ export class Rehearsal {
             this._start();
     }
 
+    /** The popup added as name, after those that wait. */
+    again(name) {
+        const popup = this._popups.find(p => p.name === name);
+        if (!popup || this._queue.includes(popup) || Main.layoutManager._startingUp)
+            return;
+        this._queue.push(popup);
+        // Its turn comes after a pause, as it would after another popup.
+        if (!current && !this._startId)
+            this._later(PAUSE_MS, () => this._next());
+    }
+
     /** All of them, START_MS from now. */
     _start() {
         if (this._startId) {
@@ -127,6 +149,8 @@ export class Rehearsal {
 
     disable() {
         this._enabled = false;
+        if (active === this)
+            active = null;
         Main.layoutManager.disconnectObject(this);
         St.ThemeContext.get_for_stage(global.stage).disconnectObject(this);
         global.display.disconnectObject(this);

@@ -260,6 +260,13 @@ export class Today extends SideMenu {
     constructor(sidebar) {
         super(sidebar, 'kelp-control-center kelp-today');
         this._blocksBanners = true;
+        // The rows stay from one opening to the next while they show the
+        // same day (see SideMenu): the texts that follow the clock are
+        // set again as it opens (_clocks).
+        this._keepsRows = true;
+        this._rehearsalName = 'today';
+        this._clocks = [];
+        this._filledKey = null;
         this._focus = sidebar.focus;
         this._dateMenu = Main.panel.statusArea.dateMenu ?? null;
         // The month shown and the day chosen in it.
@@ -285,21 +292,60 @@ export class Today extends SideMenu {
 
     open(anchor) {
         if (!this.isOpen) {
-            // Each time it opens, at today.
-            this._day = startOfDay(new Date());
-            this._month = new Date(this._day.getFullYear(), this._day.getMonth(), 1);
-            this._showAll = false;
-            this._backShown = null;
-            this._shownMonth = null;
+            this._atToday();
             this._monthEvents.start(this._month);
         }
         super.open(anchor);
     }
 
+    rehearse(anchor) {
+        if (this.isOpen)
+            return null;
+        this._atToday();
+        return super.rehearse(anchor);
+    }
+
+    /** Each time it opens, at today. */
+    _atToday() {
+        this._day = startOfDay(new Date());
+        this._month = new Date(this._day.getFullYear(), this._day.getMonth(), 1);
+        this._showAll = false;
+        if (this._filledKey !== this._viewKey()) {
+            this._rowsFresh = false;
+            this._backShown = null;
+            this._shownMonth = null;
+        }
+    }
+
+    /**
+     * What the rows show apart from the texts in _clocks: the day, the
+     * month, the events of the day that are over and the one that comes
+     * next.
+     */
+    _viewKey() {
+        const now = new Date();
+        const list = this._dayEvents();
+        const past = list.filter(e => e.end < now).length;
+        const next = sameDay(this._day, now) ? list.findIndex(e => e.date > now) : -1;
+        return [this._day.getTime(), this._month.getTime(), this._showAll, now.toDateString(),
+            list.length, past, next, this._events?.isLoading ?? null].join('|');
+    }
+
+    _refreshRows() {
+        for (const fn of this._clocks)
+            fn();
+    }
+
     close(animate = true) {
+        if (!this.isOpen)
+            return;
         super.close(animate);
-        this._unwatch();
         this._monthEvents.stop();
+        // Closed at another day or month: the rows of today are built and
+        // drawn again before the next opening.
+        const now = startOfDay(new Date());
+        if (!sameDay(this._day, now) || !sameMonth(this._month, now) || this._showAll)
+            this.markStale();
     }
 
     get _events() {
@@ -312,7 +358,11 @@ export class Today extends SideMenu {
      * fills once for all of them.
      */
     _soon(wait = 0) {
-        if (this._later || !this.isOpen)
+        if (!this.isOpen) {
+            this.markStale();
+            return;
+        }
+        if (this._later)
             return;
         this._later = GLib.timeout_add(GLib.PRIORITY_DEFAULT, wait, () => {
             this._later = 0;
@@ -342,6 +392,8 @@ export class Today extends SideMenu {
         this._list.destroy_all_children();
         this._rows = [];
         this._selected = -1;
+        this._clocks = [];
+        this._filledKey = this._viewKey();
 
         // The events of the month shown, see MonthEvents. The shell's own
         // calendar, which is not shown, asks its event source for the
@@ -527,6 +579,15 @@ export class Today extends SideMenu {
      * The events of the day chosen, each with its time; today the next one
      * says how long until it starts. Its row opens the calendar app.
      */
+    /** The events of the day shown, the first first. */
+    _dayEvents() {
+        const day = this._day;
+        const end = new Date(day.getTime() + DAY_MS);
+        return (this._events?.getEvents(day, end) ?? [])
+            .filter(e => e.end > day && e.date < end)
+            .sort((a, b) => a.date - b.date);
+    }
+
     _eventsGroup() {
         const group = panelGroup('kelp-panel-list');
         const day = this._day;
@@ -535,9 +596,7 @@ export class Today extends SideMenu {
             : GLib.DateTime.new_local(day.getFullYear(), day.getMonth() + 1, day.getDate(), 0, 0, 0).format('%A, %B %-d');
         group.add_child(sectionHead(title));
         const end = new Date(day.getTime() + DAY_MS);
-        const list = (this._events?.getEvents(day, end) ?? [])
-            .filter(e => e.end > day && e.date < end)
-            .sort((a, b) => a.date - b.date);
+        const list = this._dayEvents();
         const calendar = Shell.AppSystem.get_default().lookup_app('org.gnome.Calendar.desktop');
         const open = () => {
             this.close();
@@ -558,8 +617,11 @@ export class Today extends SideMenu {
                 styleClass: event.end < new Date() ? 'kelp-event kelp-event-past' : 'kelp-event',
             });
             row.title.x_expand = true;
-            if (row.detail)
+            if (row.detail) {
                 row.detail.x_expand = false;
+                const detail = row.detail;
+                this._clocks.push(() => (detail.text = until(event.date)));
+            }
             if (event === next)
                 next = null;
             group.add_child(row.actor);
@@ -584,22 +646,29 @@ export class Today extends SideMenu {
                 weather.activateApp();
             };
         }
-        const now = GLib.DateTime.new_now_local();
         for (const {location} of this._dateMenu?._clocksItem?._locations ?? []) {
             const tz = location.get_timezone();
             if (!tz)
                 continue;
-            const there = now.to_timezone(GLib.TimeZone.new_identifier(tz.get_identifier()) ?? GLib.TimeZone.new_utc());
-            const diff = Math.round((there.get_utc_offset() - now.get_utc_offset()) / 3600e6);
-            const sameDate = there.get_day_of_year() === now.get_day_of_year();
-            let detail = there.format('%-l:%M %p');
-            if (!sameDate)
-                detail += there.compare(now) > 0 || diff > 0 ? ', tomorrow' : ', yesterday';
+            const zone = GLib.TimeZone.new_identifier(tz.get_identifier()) ?? GLib.TimeZone.new_utc();
+            const detail = () => {
+                const now = GLib.DateTime.new_now_local();
+                const there = now.to_timezone(zone);
+                const diff = Math.round((there.get_utc_offset() - now.get_utc_offset()) / 3600e6);
+                const sameDate = there.get_day_of_year() === now.get_day_of_year();
+                const time = there.format('%-l:%M %p');
+                if (sameDate)
+                    return time;
+                return `${time}${there.compare(now) > 0 || diff > 0 ? ', tomorrow' : ', yesterday'}`;
+            };
             rows.push(menuRow({
                 icon: Gio.ThemedIcon.new('preferences-system-time-symbolic'),
                 title: location.get_city_name() || location.get_name(),
-                detail,
+                detail: detail(),
             }));
+            const shown = rows.at(-1).detail;
+            if (shown)
+                this._clocks.push(() => (shown.text = detail()));
             rows.at(-1).run = () => {
                 this.close();
                 Shell.AppSystem.get_default().lookup_app('org.gnome.clocks.desktop')?.activate();
@@ -662,7 +731,9 @@ export class Today extends SideMenu {
         const appLabel = label(name, 'kelp-note-app', {x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         appLabel.clutter_text.ellipsize = Pango.EllipsizeMode.END;
         head.add_child(appLabel);
-        head.add_child(label(ago(n.datetime), 'kelp-note-time', {y_align: Clutter.ActorAlign.CENTER}));
+        const time = label(ago(n.datetime), 'kelp-note-time', {y_align: Clutter.ActorAlign.CENTER});
+        this._clocks.push(() => (time.text = ago(n.datetime)));
+        head.add_child(time);
         const close = new St.Button({
             style_class: 'kelp-note-close', can_focus: true, accessible_name: 'Clear',
             child: new St.Icon({icon_name: 'window-close-symbolic', style_class: 'kelp-note-close-glyph'}),

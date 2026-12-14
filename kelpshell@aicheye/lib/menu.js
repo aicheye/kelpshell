@@ -18,7 +18,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {comeOut, goIn, SLIDE} from './motion.js';
 import {easeSettled} from './settle.js';
 import {menuRow} from './ui.js';
-import {endRehearsal} from './warm.js';
+import {endRehearsal, rehearseAgain} from './warm.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
@@ -115,6 +115,15 @@ export class SideMenu {
         // A panel holds banners back while it is open: they would come
         // in under it (set by lib/control.js and lib/today.js).
         this._blocksBanners = false;
+        // A subclass that sets _keepsRows keeps the rows of _fill() from
+        // one opening to the next, and calls markStale() when they no
+        // longer show what is: new rows are drawn for the first time in
+        // the first frame of the opening, 5 to 8 ms for Control Center.
+        // _rehearsalName: its name in lib/warm.js, which builds and draws
+        // rows that went out of date while the menu was closed.
+        this._keepsRows = false;
+        this._rowsFresh = false;
+        this._rehearsalName = null;
         this.isOpen = false;
 
         // A Clutter.Actor and not an St.Widget: an St.Widget takes
@@ -184,7 +193,7 @@ export class SideMenu {
         if (this.isOpen || !monitor || !this._overlay || this._overlay.visible)
             return null;
         this._anchor = anchor;
-        this._fill(true);
+        this._ensureRows(true);
         this._markEnds();
         this._overlay.set_position(monitor.x, monitor.y);
         this._overlay.set_size(monitor.width, monitor.height);
@@ -210,14 +219,40 @@ export class SideMenu {
             this._easeHeight(from);
     }
 
+    /** The list of _fill(), built again unless it is kept and up to date. */
+    _ensureRows(arg) {
+        if (this._keepsRows && this._rowsFresh) {
+            // Texts that follow the clock, as "5m".
+            this._refreshRows?.();
+            return;
+        }
+        this._fill(arg);
+        this._rowsFresh = this._keepsRows;
+    }
+
+    /** The kept rows no longer show what is (_keepsRows). */
+    markStale() {
+        this._rowsFresh = false;
+        if (!this.isOpen && this._rehearsalName)
+            rehearseAgain(this._rehearsalName);
+    }
+
+    _clearSelection() {
+        this._selected = -1;
+        for (const row of this._rows)
+            row.actor.remove_style_pseudo_class('selected');
+    }
+
     /** The page on top, or the list of _fill() when there is none. */
     _fillPage() {
         const page = this._pages.at(-1);
         if (!page) {
             this._fill(false);
+            this._rowsFresh = this._keepsRows;
             this._markEnds();
             return;
         }
+        this._rowsFresh = false;
         this._list.destroy_all_children();
         this._rows = [];
         this._selected = -1;
@@ -358,7 +393,8 @@ export class SideMenu {
         this._box.height = -1;
         if (this._blocksBanners)
             Main.messageTray.bannerBlocked = true;
-        this._fill(false);
+        this._ensureRows(false);
+        this._clearSelection();
         this._markEnds();
 
         this._overlay.set_position(monitor.x, monitor.y);
@@ -407,6 +443,10 @@ export class SideMenu {
         this._watchedAnchor?.disconnectObject(this);
         this._watchedAnchor = null;
         this._leaveAll();
+        // Closed on a page: the list is built and drawn again before the
+        // next opening.
+        if (this._keepsRows && !this._rowsFresh)
+            this.markStale();
         if (this._blocksBanners)
             Main.messageTray.bannerBlocked = false;
         Main.popModal(this._grab);
