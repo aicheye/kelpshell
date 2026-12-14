@@ -216,12 +216,21 @@ export class Launcher {
             this._apps = null;
         }, this);
 
-        this._overlay = new St.Widget({
-            style_class: 'kelp-launcher-overlay',
+        // A Clutter.Actor and not an St.Widget: an St.Widget takes
+        // :insensitive when it stops being reactive and :focus with the key
+        // focus, and either change computes the styles of every actor in
+        // it again (9 and 8 ms for Control Center).
+        this._overlay = new Clutter.Actor({
             reactive: true,
             visible: false,
             opacity: 0,
         });
+        const shade = new St.Widget({style_class: 'kelp-launcher-overlay'});
+        shade.add_constraint(new Clutter.BindConstraint({
+            source: this._overlay,
+            coordinate: Clutter.BindCoordinate.SIZE,
+        }));
+        this._overlay.add_child(shade);
         // A press outside the card closes the launcher, and the focus goes
         // to the window under the pointer, or to the monitor that was
         // pressed. The overlay is taken out of the pick for that: it is

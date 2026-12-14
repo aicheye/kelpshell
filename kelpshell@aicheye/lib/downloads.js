@@ -761,7 +761,11 @@ class Fan {
         // A press outside the files closes the fan, as one outside a popup
         // of lib/launcher.js: the focus goes to what was pressed, and the
         // event is not stopped.
-        this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
+        // A Clutter.Actor and not an St.Widget: an St.Widget takes
+        // :insensitive when it stops being reactive and :focus with the key
+        // focus, and either change computes the styles of every actor in
+        // it again (9 and 8 ms for Control Center).
+        this._overlay = new Clutter.Actor({reactive: true, visible: false});
         this._overlay.connect('button-press-event', (_a, event) => {
             const target = global.stage.get_event_actor(event);
             if (!this._items.some(item => item.actor.contains(target))) {

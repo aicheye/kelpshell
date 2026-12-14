@@ -160,7 +160,11 @@ export class Overview {
     }
 
     enable() {
-        this._overlay = new St.Widget({
+        // A Clutter.Actor and not an St.Widget: an St.Widget takes
+        // :insensitive when it stops being reactive and :focus with the key
+        // focus, and either change computes the styles of every actor in
+        // it again (9 and 8 ms for Control Center).
+        this._overlay = new Clutter.Actor({
             reactive: true,
             clip_to_allocation: true,
             visible: false,
