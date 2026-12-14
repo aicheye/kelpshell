@@ -295,6 +295,20 @@ function setClip(actor, clip, top, height) {
     }
 }
 
+/** The work areas of every workspace on every monitor, as a string. */
+function workAreasKey() {
+    const wm = global.workspace_manager;
+    const parts = [];
+    for (let i = 0; i < wm.get_n_workspaces(); i++) {
+        const ws = wm.get_workspace_by_index(i);
+        for (let m = 0; m < global.display.get_n_monitors(); m++) {
+            const r = ws.get_work_area_for_monitor(m);
+            parts.push(`${r.x},${r.y},${r.width},${r.height}`);
+        }
+    }
+    return parts.join(' ');
+}
+
 /** Stop following the actor of a window that went with the sidebar. */
 function unglide(glide) {
     for (const id of glide.moved ?? [])
@@ -4982,7 +4996,15 @@ export class Tiling {
      * which gives it its width back when its workspace is shown again.
      */
     _onWorkAreas() {
-        this.layoutAll(true);
+        // A glide lays the strips out for the work areas its change gives
+        // (glideBegin), and Mutter reports them some frames later: in the
+        // first frame of a collapse, a second layout of every strip took
+        // 1.6 to 1.9 ms of a frame over its budget (2880x1920, 120 Hz).
+        const key = workAreasKey();
+        if (key !== this._workAreasKey) {
+            this._workAreasKey = key;
+            this.layoutAll(true);
+        }
         for (const tile of this.tiles.values()) {
             if (tile._missized()) {
                 tile._retries = 0;
@@ -5047,6 +5069,7 @@ export class Tiling {
         try {
             change();
             this.layoutAll(true);
+            this._workAreasKey = workAreasKey();
         } finally {
             this._glideHold = null;
         }
