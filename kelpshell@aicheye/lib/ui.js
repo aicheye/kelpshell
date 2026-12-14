@@ -6,12 +6,13 @@
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
+import * as ShellSlider from 'resource:///org/gnome/shell/ui/slider.js';
 
 import {easeSettled} from './settle.js';
 
@@ -216,6 +217,25 @@ export function toggleButton() {
     };
     return {actor, sync};
 }
+
+/**
+ * The shell's slider, with a knob of the size its style gives after every
+ * change of style. The shell's reads -slider-handle-radius only after its
+ * parent has drawn the slider again, so each new style draws the knob of
+ * the one before. A change of the colour scheme takes kelpshell's
+ * stylesheet away and then loads the other one, so the radius goes from
+ * 6 to the shell's 8 and back, and the last drawing had a knob of 8 px in
+ * a slider 12 px high, cut flat at its top and bottom until the value
+ * moved.
+ */
+export const Slider = GObject.registerClass(
+class KelpSlider extends ShellSlider.Slider {
+    vfunc_style_changed() {
+        this._handleRadius =
+            Math.round(2 * this.get_theme_node().get_length('-slider-handle-radius')) / 2;
+        super.vfunc_style_changed();
+    }
+});
 
 /**
  * A slider with the icon of what it sets before it, as the sliders of
