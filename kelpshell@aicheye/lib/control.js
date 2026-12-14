@@ -154,6 +154,16 @@ function menuSignature(menu) {
     }).join('\n');
 }
 
+/**
+ * A click on a shell toggle, as St gives it: a toggle in toggle mode (Night
+ * Light) changes its checked first, which an emitted clicked alone does not.
+ */
+function press(toggle) {
+    if (toggle.toggle_mode)
+        toggle.checked = !toggle.checked;
+    toggle.emit('clicked', 1);
+}
+
 // The rows of the power page, which the shell gives no icons.
 const POWER_ICONS = {
     'Blank Screen': 'video-display-symbolic',
@@ -570,7 +580,7 @@ export class ControlCenter extends SideMenu {
             ['notify::checked', sync], ['notify::title', sync], ['notify::subtitle', sync],
             ['notify::gicon', sync], ['notify::icon-name', sync],
             ['notify::visible', () => this._soon()], ['notify::menu-enabled', () => this._soon()]);
-        this._rows.push(this._row({actor: t.main, run: () => toggle.emit('clicked', 1)}));
+        this._rows.push(this._row({actor: t.main, run: () => press(toggle)}));
         const open = () => this.push(this._mirrorPage(toggle.menu, toggle.title, toggle));
         this._rows.push(this._row({actor: t.more, run: open}));
         return t.actor;
@@ -584,7 +594,7 @@ export class ControlCenter extends SideMenu {
             ['notify::checked', sync], ['notify::title', sync],
             ['notify::gicon', sync], ['notify::icon-name', sync],
             ['notify::visible', () => this._soon()]);
-        this._rows.push(this._row({actor: t.actor, run: () => toggle.emit('clicked', 1)}));
+        this._rows.push(this._row({actor: t.actor, run: () => press(toggle)}));
         return t.actor;
     }
 
