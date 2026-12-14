@@ -338,6 +338,29 @@ let whitePixel = null;
 // set_mask_texture takes no null from JavaScript.
 let fullMask = null;
 
+// The masks windows have, by their size and shape, with the number of
+// windows that have each: windows of the same size share one. Six windows
+// of one size given a new size in the same frame drew six masks, 4 to 6 ms
+// (2880x1920, 120 Hz): the first draw into a new framebuffer in a frame
+// waits for the GL thread, 1.6 ms, and each further mask took 0.3 to 0.8 ms.
+const sharedMasks = new Map();   // key -> {texture, users}
+
+/** The mask for key, drawn by draw() if no window has it. */
+function takeMask(key, draw) {
+    let mask = sharedMasks.get(key);
+    if (!mask)
+        sharedMasks.set(key, mask = {texture: draw(), users: 0});
+    mask.users++;
+    return mask.texture;
+}
+
+/** A window no longer has the mask for key. */
+function dropMask(key) {
+    const mask = sharedMasks.get(key);
+    if (mask && --mask.users === 0)
+        sharedMasks.delete(key);
+}
+
 function coglContext() {
     return global.stage.context.get_backend().get_cogl_context();
 }
@@ -694,8 +717,10 @@ class MaskedWindow {
         const key = `${width},${height},${f.join(',')},${radii.join(',')}`;
         if (key === this._maskKey)
             return;
+        const mask = takeMask(key, () => drawMask(width, height, f, radii));
+        if (this._maskKey)
+            dropMask(this._maskKey);
         this._maskKey = key;
-        const mask = drawMask(width, height, f, radii);
         this._texture.set_mask_texture(mask);
         this._syncCut(mask);
     }
@@ -754,6 +779,9 @@ class MaskedWindow {
         }
         this._surface.opacity = 255;
         this._surface.offscreen_redirect = this._redirect;
+        if (this._maskKey)
+            dropMask(this._maskKey);
+        this._maskKey = null;
         fullMask ??= Cogl.Texture2D.new_from_data(coglContext(), 1, 1, Cogl.PixelFormat.A_8, 1,
             new Uint8Array([255]));
         this._texture.set_mask_texture(fullMask);
