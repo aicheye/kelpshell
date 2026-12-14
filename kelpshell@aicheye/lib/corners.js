@@ -63,6 +63,7 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
@@ -516,6 +517,7 @@ class MaskedWindow {
         this._clip = null;
         this._shape = null;
         this._maskKey = null;
+        this._maskLater = 0;
         this._texture.connectObject('size-changed', () => this._syncMask(), this);
         actor.connectObject('notify::width', () => this._syncMask(), this);
     }
@@ -531,8 +533,25 @@ class MaskedWindow {
         this._syncMask();
     }
 
-    /** The mask at the size of the buffer the window has now. */
+    /**
+     * The mask at the size of the buffer the window has now, made before
+     * the next frame. Made at once, from the 'size-changed' of a texture
+     * that Mutter emits while it applies a commit of the client, the mask
+     * of a new window had no effect: the window kept its square corners,
+     * which showed outside the outline (test shell, a GTK dialog at scale
+     * 2, every time), until the next change of its size made the mask again.
+     */
     _syncMask() {
+        if (this._maskLater)
+            return;
+        this._maskLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._maskLater = 0;
+            this._drawMask();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _drawMask() {
         const shape = this._shape;
         const content = this._texture.get_texture();
         if (!shape || !content || this._actor.width <= 0)
@@ -589,6 +608,9 @@ class MaskedWindow {
     }
 
     destroy() {
+        if (this._maskLater)
+            global.compositor.get_laters().remove(this._maskLater);
+        this._maskLater = 0;
         this._texture.disconnectObject(this);
         this._actor.disconnectObject(this);
         if (this._cut) {
