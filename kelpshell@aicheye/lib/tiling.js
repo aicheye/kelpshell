@@ -8206,6 +8206,20 @@ export class Tiling {
         if (tracker)
             tracker.enabled = false;
         const primary = Main.layoutManager.primaryIndex;
+        this._bounce = data;
+        // However the slide ends. A switch that comes during it eases the
+        // same group and the last onComplete below never runs: _bouncing
+        // stayed true, and every later slide after a key or a scroll was
+        // taken for a swipe (_followSlide), with the minimap's rows drawn
+        // between their forms and the card a few pixels higher for it.
+        data?.monitors.find(group => group.index === primary)?.connect('destroy', () => {
+            if (this._bounce !== data)
+                return;
+            this._bounce = null;
+            this._bouncing = false;
+            if (tracker)
+                tracker.enabled = true;
+        });
         for (const group of data?.monitors ?? []) {
             const at = group.progress;
             group.ease_property('progress', at + dir * WORKSPACE_BOUNCE, {
@@ -8215,12 +8229,8 @@ export class Tiling {
                     duration: BOUNCE_BACK_MS,
                     mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
                     onComplete: () => {
-                        if (group.index !== primary || animation._switchData !== data)
-                            return;
-                        this._bouncing = false;
-                        animation._finishWorkspaceSwitch(data);
-                        if (tracker)
-                            tracker.enabled = true;
+                        if (group.index === primary && animation._switchData === data)
+                            animation._finishWorkspaceSwitch(data);
                     },
                 }),
             });
@@ -8231,7 +8241,24 @@ export class Tiling {
         const wm = global.workspace_manager;
         if (index < 0 || index >= wm.get_n_workspaces())
             return;
+        this._endBounce();
         wm.get_workspace_by_index(index).activate(global.get_current_time());
+    }
+
+    /**
+     * End a bounce (_bounceWorkspaces) at once, before a switch. The shell
+     * makes no group of its own for a switch while the bounce's is there:
+     * it would slide the bounce's group, which has the active workspace
+     * alone.
+     */
+    _endBounce() {
+        const animation = Main.wm._workspaceAnimation;
+        const data = this._bounce;
+        if (!data || animation?._switchData !== data)
+            return;
+        for (const group of data.monitors)
+            group.remove_transition('progress');
+        animation._finishWorkspaceSwitch(data);
     }
 
     /**
@@ -8266,6 +8293,7 @@ export class Tiling {
         this._movingWindow = animation ? win : null;
         if (animation)
             animation.movingWindow = win;
+        this._endBounce();
         win.change_workspace_by_index(index, false);
         wm.get_workspace_by_index(index).activate_with_focus(win, global.get_current_time());
         this._movingWindow = null;
