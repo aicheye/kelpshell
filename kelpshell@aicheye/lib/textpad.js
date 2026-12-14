@@ -13,9 +13,13 @@
 // row off, until a larger redraw or a full one covers the place (a
 // screenshot, a hover nearby).
 //
-// An effect may make an actor's paint volume larger, and a Clutter.Effect
-// that is not an OffscreenEffect draws nothing of its own. Each label's text
-// gets one that adds a logical pixel on every side. Labels made from now on
+// The native module (native/text.c) replaces ClutterText's paint volume with
+// one a logical pixel larger on every side, for every text actor. Without
+// it, each label's text gets a Clutter.Effect that does the same: an effect
+// may make an actor's paint volume larger, and a Clutter.Effect that is not
+// an OffscreenEffect draws nothing of its own. But Clutter then computes the
+// paint volume of the text on every frame it is drawn, and each time calls
+// into JavaScript. Labels made from now on
 // get it in St.Label's constructor, the ones already on the stage when the
 // extension is enabled.
 
@@ -26,6 +30,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import {loadNative, nativeObject} from './native.js';
 
 const NAME = 'kelp-text-pad';
 // Logical px added on each side of the text's paint volume.
@@ -61,7 +67,20 @@ function forEachLabel(fn) {
 }
 
 export class TextPadding {
+    /** @param {string} path - the directory of the extension */
+    constructor(path) {
+        this._path = path;
+    }
+
     enable() {
+        // The module also makes the pan gestures of text small, the ones
+        // made from now on, and here the ones made before it was loaded.
+        this._native = loadNative(this._path, 'text') ? nativeObject('KelpText') : null;
+        if (this._native?.emit('pad', true)) {
+            this._native.emit('shrink', global.stage);
+            return;
+        }
+        this._native = null;
         this._injections = new InjectionManager();
         // The label being made is `this` of the replaced constructor.
         /* eslint-disable no-invalid-this */
@@ -75,6 +94,11 @@ export class TextPadding {
     }
 
     disable() {
+        if (this._native) {
+            this._native.emit('pad', false);
+            this._native = null;
+            return;
+        }
         this._injections?.clear();
         this._injections = null;
         forEachLabel(label => {
