@@ -35,6 +35,7 @@ import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension
 
 import {ShadowBin} from './backdrop.js';
 import {FingerprintIcon} from './fingerprint.js';
+import {closeAllMenus} from './menu.js';
 import {holdTransitions} from './settle.js';
 
 // How far the screen under a prompt is darkened towards black: the value
@@ -78,6 +79,14 @@ export class Dialogs {
                     this.disconnect(id);
                     dialogs._wrap(this);
                 });
+            });
+        // A menu is above the dialogs, so the dim of a dialog would leave
+        // it lit: it closes as the dialog opens, as Restart… from the power
+        // page of Control Center opens one.
+        this._injections.overrideMethod(ModalDialog.ModalDialog.prototype, 'open',
+            original => function (...args) {
+                closeAllMenus();
+                return original.apply(this, args);
             });
         this._injections.overrideMethod(ModalDialog.ModalDialog.prototype, '_fadeOpen',
             original => function () {
