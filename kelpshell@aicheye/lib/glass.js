@@ -380,7 +380,10 @@ class KelpPictureView extends Clutter.Clone {
         if (!parent || !(k > 0))
             return false;
         const [width, height] = parent.get_size();
-        volume.set_origin(new Graphene.Point3D({x: -this.x / k, y: -this.y / k, z: 0}));
+        // The view is moved by its translation (GlassLayer.place).
+        volume.set_origin(new Graphene.Point3D({
+            x: -this.translation_x / k, y: -this.translation_y / k, z: 0,
+        }));
         volume.set_width(width / k);
         volume.set_height(height / k);
         return true;
@@ -869,9 +872,13 @@ class KelpGlassLayer extends Clutter.Actor {
             return;
         this._at = at;
         // In the layer's own units, which are the stage's divided by scale.
+        // A translation and not a position: a new position queues a new
+        // layout of the stage, a translation only a redraw. The view
+        // follows the picture in every frame of a workspace slide.
         const margin = picture.pad * picture.divisor;
         this._view.set_scale(picture.divisor / scale, picture.divisor / scale);
-        this._view.set_position((picture.area.x - margin - x) / scale, (picture.area.y - margin - y) / scale);
+        this._view.set_translation(
+            (picture.area.x - margin - x) / scale, (picture.area.y - margin - y) / scale, 0);
     }
 });
 
