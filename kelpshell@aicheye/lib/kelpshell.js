@@ -426,6 +426,10 @@ export default class Kelpshell extends Extension {
             this.sidebar?.warmCollapsed();
             return null;
         });
+        this.rehearsal.add('workspace switch', () => {
+            this.sidebar?.warmSwitch();
+            return null;
+        });
         this.rehearsal.enable();
         // The material is an inline style of the cards.
         this.backdrop.onChanged(() => this.rehearsal?.restart());
