@@ -139,6 +139,7 @@ export class Tweaks {
         // popup stayed open under the lock screen or the dialog.
         for (const [method, role] of [['closeQuickSettings', 'quickSettings'], ['closeCalendar', 'dateMenu']])
             Main.panel[method] = () => Main.panel.statusArea[role]?.menu?.close();
+        this._gridlessCalendar(true);
 
         // A hidden chrome actor still reserves its screen edge, and the shell
         // shows the panel again after every fullscreen change. Turn both off
@@ -1062,12 +1063,53 @@ export class Tweaks {
         }
     }
 
+    /**
+     * The shell's calendar is in the top bar, which stays hidden, and
+     * lib/today.js moves it from month to month for its event source. It
+     * made 42 day buttons again for each month and for each change of the
+     * events (12 ms each, measured): it now only asks the source for the
+     * six weeks it would show, the range lib/today.js reads.
+     */
+    _gridlessCalendar(on) {
+        const calendar = Main.panel.statusArea.dateMenu?._calendar;
+        if (!calendar?._eventSource || typeof calendar._rebuildCalendar !== 'function')
+            return;
+        if (!on) {
+            if (!Object.hasOwn(calendar, '_rebuildCalendar'))
+                return;
+            delete calendar._rebuildCalendar;
+            calendar._rebuildCalendar();
+            calendar._update();
+            return;
+        }
+        const children = calendar.get_children();
+        for (let i = calendar._firstDayIndex; i < children.length; i++)
+            children[i].destroy();
+        calendar._buttons = [];
+        calendar._rebuildCalendar = function () {
+            // As the shell's: from the start of the week before the month,
+            // a week earlier when the month starts on the first day of a
+            // week, six weeks on.
+            const begin = new Date(this._selectedDate.getFullYear(), this._selectedDate.getMonth(), 1);
+            this._calendarBegin = new Date(begin);
+            this._markedAsToday = new Date();
+            const toWeekStart = (7 + begin.getDay() - this._weekStart) % 7;
+            begin.setDate(begin.getDate() - ((toWeekStart === 0 ? 7 : 0) + toWeekStart));
+            const end = new Date(begin);
+            end.setDate(end.getDate() + 42);
+            this._buttons = [];
+            this._eventSource.requestRange(begin, end);
+        };
+        calendar._rebuildCalendar();
+    }
+
     disable() {
         this._stopSidebarIn?.();
         this._stopSidebarIn = null;
         this._unwatchEnding();
         delete Main.panel.closeQuickSettings;
         delete Main.panel.closeCalendar;
+        this._gridlessCalendar(false);
         // Only what enable() got as far as saving is put back.
         if (this._colorScheme !== undefined) {
             Main.sessionMode.colorScheme = this._colorScheme;
