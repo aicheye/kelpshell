@@ -1586,6 +1586,28 @@ class ScrollSteps {
     }
 }
 
+/**
+ * Give the widgets inside actor :first-child and :last-child as St gives
+ * them, to the first and the last shown child of each widget. St does it in
+ * an idle after the widgets are on the stage, a level at a time, and each
+ * level styled everything under it again: a row of the minimap was styled
+ * three to four times when it was built, with styles St had never computed
+ * before on the first switch of workspace (8 ms). St keeps the classes it
+ * finds already there.
+ */
+function markEdges(actor) {
+    const children = actor.get_children();
+    if (actor instanceof St.Widget) {
+        const shown = children.filter(child => child.visible);
+        if (shown[0] instanceof St.Widget)
+            shown[0].add_style_pseudo_class('first-child');
+        if (shown.at(-1) instanceof St.Widget)
+            shown.at(-1).add_style_pseudo_class('last-child');
+    }
+    for (const child of children)
+        markEdges(child);
+}
+
 class Minimap {
     constructor(sidebar) {
         this._sidebar = sidebar;
@@ -1683,6 +1705,7 @@ class Minimap {
         this._seen = new Map();           // window id -> where its icon was last drawn, see _rebuild
         this._across = new Set();         // stops for the flights of _flyAcross
         this._prepared = null;            // rows built ahead, see prepareCollapsed
+        this._warm = null;                // rows built hidden, see warmSwitch
 
         this._preview = new Preview(sidebar);
         this._menu = new WindowMenu(sidebar, this);
@@ -1727,6 +1750,65 @@ class Minimap {
         } finally {
             this._collapsed = was;
         }
+    }
+
+    /**
+     * Have St compute the styles of the two rows a switch to another
+     * workspace builds again, the one it leaves and the one it shows: the
+     * first switch after a login spent 8 ms in matching their selectors,
+     * and its third frame came 15 to 16 ms after the second (2880x1920,
+     * 120 Hz). St keeps a style for a parent's style, a class and a pseudo
+     * class, so the rows are built hidden in the list itself, as the first,
+     * a middle and the last of it, styled, and thrown away. See
+     * lib/warm.js.
+     */
+    warmSwitch() {
+        this._dropWarm();
+        if (this._destroyed || !this._rows.get_stage())
+            return;
+        const state = this._state();
+        if (state.model.length < 2)
+            return;
+        const other = state.active > 0 ? state.active - 1 : state.active + 1;
+        const rows = [];
+        for (const edge of [null, 'first-child', 'last-child']) {
+            for (const [index, active] of [[other, true], [state.active, false]]) {
+                const row = this._buildRow(index, state.model[index], active, state.focus);
+                row.visible = false;
+                if (edge)
+                    row.add_style_pseudo_class(edge);
+                this._rows.add_child(row);
+                rows.push(row);
+            }
+        }
+        // Each widget for itself: St styles the children of a hidden widget
+        // when they are shown. With the styles, an St.Icon loads its
+        // picture at the size of its row.
+        const styles = actor => {
+            if (actor instanceof St.Widget)
+                actor.ensure_style();
+            for (const child of actor.get_children())
+                styles(child);
+        };
+        rows.forEach(styles);
+        // St checks the first and the last child in an idle, which finds
+        // them marked already (markEdges).
+        const id = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            this._warm = null;
+            for (const row of rows)
+                discard(row);
+            return GLib.SOURCE_REMOVE;
+        });
+        this._warm = {rows, id};
+    }
+
+    _dropWarm() {
+        if (!this._warm)
+            return;
+        GLib.source_remove(this._warm.id);
+        for (const row of this._warm.rows)
+            discard(row);
+        this._warm = null;
     }
 
     /** The prepared rows, if they are those of state in the form there is now. */
@@ -1862,6 +1944,7 @@ class Minimap {
     }
 
     _rebuild() {
+        this._dropWarm();
         const state = this._state();
         const {active, focus, focusId, model, spaces, activeSpace, others, signature} = state;
         if (signature === this._signature) {
@@ -2710,6 +2793,7 @@ class Minimap {
             index === wm.get_n_workspaces() - 1 && wins.length === 0;
         if (!spare)
             this._makeMovable(row, index);
+        markEdges(row);
         return row;
     }
 
@@ -3368,6 +3452,7 @@ class Minimap {
     destroy() {
         this._destroyed = true;
         this._dropPrepared();
+        this._dropWarm();
         this._cancelPreviewTimer();
         if (this._idleId)
             GLib.source_remove(this._idleId);
@@ -9885,6 +9970,11 @@ export class Sidebar {
 
     rehearseToday() {
         return this._today?.rehearse(this._clock?.actor) ?? null;
+    }
+
+    /** The rows of the minimap a switch of workspace builds, see Minimap.warmSwitch(). */
+    warmSwitch() {
+        this._minimap?.warmSwitch();
     }
 
     rehearseControlCenter() {
