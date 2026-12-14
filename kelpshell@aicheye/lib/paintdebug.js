@@ -11,6 +11,10 @@
 // wholly inside the region that frame repaints. A word topic-NAME logs
 // Mutter's debug topic NAME (Meta.DebugTopic), e.g. topic-backend, which
 // has the age of each reused buffer.
+//
+// The word windows logs, once each time the file changes, the frame and
+// buffer rectangles of every window, the surfaces in its actor and how
+// lib/corners.js cuts it (mask or effect).
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -53,6 +57,8 @@ export class PaintDebug {
         }
         let flags = 0;
         this._trace(words.includes('trace-text'));
+        if (words.includes('windows'))
+            this._logWindows();
         let topics = 0;
         for (const word of words.filter(w => w.startsWith('topic-'))) {
             const topic = Meta.DebugTopic[word.slice(6).toUpperCase().replace(/-/g, '_')];
@@ -62,7 +68,7 @@ export class PaintDebug {
                 topics |= topic;
         }
         this._setTopics(topics);
-        for (const word of words.filter(w => w !== 'trace-text' && !w.startsWith('topic-'))) {
+        for (const word of words.filter(w => w !== 'trace-text' && w !== 'windows' && !w.startsWith('topic-'))) {
             const flag = Clutter.DrawDebugFlag[word.toUpperCase().replace(/-/g, '_')];
             if (flag === undefined)
                 console.warn(`kelpshell: paint debug: no flag ${word}`);
@@ -70,6 +76,31 @@ export class PaintDebug {
                 flags |= flag;
         }
         this._apply(flags);
+    }
+
+    _logWindows() {
+        const rect = r => `${r.x},${r.y} ${r.width}x${r.height}`;
+        const surfaces = actor => {
+            const out = [];
+            const walk = (a, depth) => {
+                if (a.constructor.name.includes('Surface')) {
+                    const effect = a.get_effect('kelp-corners') ? ' effect' : '';
+                    out.push(`${'>'.repeat(depth)}${a.constructor.name} ${a.x},${a.y} ${a.width}x${a.height}${effect}`);
+                }
+                for (const c of a.get_children())
+                    walk(c, depth + 1);
+            };
+            walk(actor, 0);
+            return out.join('; ');
+        };
+        for (const actor of global.get_window_actors()) {
+            const win = actor.meta_window;
+            console.log(`kelpshell: window "${win.get_wm_class()}" "${win.get_title()}" ` +
+                `type ${win.get_window_type()} client ${win.get_client_type()} ` +
+                `frame ${rect(win.get_frame_rect())} buffer ${rect(win.get_buffer_rect())} ` +
+                `actor ${actor.x},${actor.y} ${actor.width}x${actor.height} ` +
+                `children ${actor.get_children().map(c => c.constructor.name).join(',')} | ${surfaces(actor)}`);
+        }
     }
 
     _apply(flags) {
