@@ -43,6 +43,7 @@ import {X11Size} from './x11size.js';
 import {PowerSaver} from './saver.js';
 import {PaintDebug} from './paintdebug.js';
 import {TextPadding} from './textpad.js';
+import {HeapTrim} from './heap.js';
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
@@ -298,8 +299,10 @@ export default class Kelpshell extends Extension {
         this.animator = new Animator(this.config);
         this.animator.enable();
         // Before the parts that make labels.
-        this.textPadding = new TextPadding();
+        this.textPadding = new TextPadding(this.path);
         this.textPadding.enable();
+        this.heapTrim = new HeapTrim(this.path);
+        this.heapTrim.enable();
 
         this.backdrop = new Backdrop(this.config);
         this.backdrop.enable();
@@ -544,6 +547,7 @@ export default class Kelpshell extends Extension {
             () => settleNow(),
             () => this.animator?.disable(),
             () => this.textPadding?.disable(),
+            () => this.heapTrim?.disable(),
             () => this.config?.disable(),
         ]) {
             try {
@@ -558,7 +562,7 @@ export default class Kelpshell extends Extension {
         this.overview = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.paintDebug = this.textPadding = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.paintDebug = this.textPadding = this.heapTrim = null;
     }
 
     _reportConfigError() {
