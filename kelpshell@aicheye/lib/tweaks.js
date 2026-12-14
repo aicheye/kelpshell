@@ -162,6 +162,10 @@ export class Tweaks {
         Main.layoutManager._queueUpdateRegions();
 
         this._applySettings();
+        this._ifaceSettings.connectObject('changed::color-scheme', () => {
+            if (this._wantedGtkTheme() !== this._gtkTheme)
+                this._applySettings();
+        }, this);
         this._replaceOverview();
         Main.layoutManager.connectObject(
             'hot-corners-changed', () => this._hookHotCorners(), this);
@@ -244,10 +248,18 @@ export class Tweaks {
      * half-screen preview and then resize the window on drop. The hot
      * corner follows launcher.hotCorner: the shell's hot corner toggles the
      * overview, and that call opens the launcher, see _replaceOverview.
+     * The GTK 3 theme is Adwaita-dark while "color-scheme" is "prefer-dark":
+     * GTK 3 ignores that key, and Electron apps such as 1Password take their
+     * dark or light look from the GTK 3 theme.
      */
     _applySettings() {
         this._hotCorner = !!this._config.values.launcher.hotCorner;
+        this._gtkTheme = this._wantedGtkTheme();
         this._overrides.apply([
+            {
+                schema: 'org.gnome.desktop.interface', key: 'gtk-theme',
+                value: GLib.Variant.new_string(this._gtkTheme),
+            },
             {
                 schema: 'org.gnome.mutter', key: 'edge-tiling',
                 value: GLib.Variant.new_boolean(false),
@@ -257,6 +269,12 @@ export class Tweaks {
                 value: GLib.Variant.new_boolean(this._hotCorner),
             },
         ]);
+    }
+
+    _wantedGtkTheme() {
+        this._ifaceSettings ??= new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        return this._ifaceSettings.get_string('color-scheme') === 'prefer-dark'
+            ? 'Adwaita-dark' : 'Adwaita';
     }
 
     /**
@@ -1119,6 +1137,7 @@ export class Tweaks {
         Main.layoutManager.disconnectObject(this);
         this._unhookHotCorners();
         this._restoreOverview();
+        this._ifaceSettings?.disconnectObject(this);
         this._overrides.restore();
         this._bannerByCard(false);
         Main.messageTray._bannerBin?.disconnectObject(this);
