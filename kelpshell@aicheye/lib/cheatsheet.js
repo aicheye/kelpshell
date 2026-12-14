@@ -160,14 +160,21 @@ export class Cheatsheet {
     }
 
     enable() {
-        this._overlay = new St.Widget({
-            style_class: 'kelp-sheet-overlay',
+        // A Clutter.Actor and not an St.Widget: an St.Widget takes
+        // :insensitive when it stops being reactive and :focus with the key
+        // focus, and either change computes the styles of every actor in
+        // it again (9 and 8 ms for Control Center).
+        this._overlay = new Clutter.Actor({
             layout_manager: new Clutter.BinLayout(),
             reactive: true,
-            can_focus: true,
             visible: false,
             opacity: 0,
         });
+        this._overlay.add_child(new St.Widget({
+            style_class: 'kelp-sheet-overlay',
+            x_expand: true,
+            y_expand: true,
+        }));
         this._overlay.connect('button-press-event', () => {
             this.close();
             return Clutter.EVENT_STOP;

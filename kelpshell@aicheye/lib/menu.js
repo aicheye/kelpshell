@@ -117,7 +117,11 @@ export class SideMenu {
         this._blocksBanners = false;
         this.isOpen = false;
 
-        this._overlay = new St.Widget({reactive: true, can_focus: true, visible: false});
+        // A Clutter.Actor and not an St.Widget: an St.Widget takes
+        // :insensitive when it stops being reactive and :focus with the key
+        // focus, and either change computes the styles of every actor in
+        // it again (9 and 8 ms for Control Center).
+        this._overlay = new Clutter.Actor({reactive: true, visible: false});
         // As in lib/downloads.js: a press outside closes the menu, the
         // focus goes to what was pressed, and the event is not stopped.
         this._overlay.connect('button-press-event', (_a, event) => {
