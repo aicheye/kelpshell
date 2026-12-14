@@ -51,6 +51,12 @@ $text-disabled: fg(0.30);
 // Fills of a control or a row over a card, and lines.
 // The states are libadwaita's: 7 % hover, 10 % selected, 16 % pressed.
 $fill-subtle: pick(fg(0.05), rgba(255, 255, 255, 0.55));  // a track, a well, a tile at rest; in the light style a white layer over the grey material, as Windows 11 and macOS raise their controls
+// A row of a list at rest, as a workspace of the collapsed minimap. In the
+// light style it is black, as $fill-subtle is in the dark: a list shows
+// its rows and the chosen one by darker fills, as the sidebars of Finder
+// and Adwaita do, and a white row under the darker mark of the chosen one
+// left it a muddy grey between two lighter ones.
+$fill-row: fg(0.05);
 $fill-hover: fg(0.07);      // under the pointer, or chosen with the keys
 $fill-selected: fg(0.10);   // on, or the one that is chosen
 $fill-pressed: fg(0.16);    // while the button is down
