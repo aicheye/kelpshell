@@ -262,7 +262,7 @@
 
 .kelp-ws:hover,
 .kelp-ws:focus {
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-ws:checked {
@@ -301,7 +301,7 @@
 
 .collapsed .kelp-ws {
   border-radius: 11px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .collapsed .kelp-ws:hover,
@@ -314,7 +314,7 @@
 .collapsed .kelp-ws-list .kelp-ws:checked,
 .collapsed .kelp-ws-list .kelp-ws:checked:hover,
 .collapsed .kelp-ws-list .kelp-ws:checked:focus {
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-ws-list .kelp-ws:checked,
