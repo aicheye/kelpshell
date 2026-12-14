@@ -201,6 +201,7 @@ class MonthEvents {
         const begin = source?._curRequestBegin, end = source?._curRequestEnd;
         if (!source || !begin || !end || !calendar)
             return;
+        const loading = this.isLoading;
         for (const [id, event] of seen.events) {
             if (overlaps(event, begin, end))
                 seen.events.delete(id);
@@ -216,7 +217,9 @@ class MonthEvents {
         if (this._queue[0] && sameMonth(this._queue[0], month))
             this._queue.shift();
         const shown = this._signature();
-        if (shown !== this._shown) {
+        // A month without events has nothing new to show once it is
+        // loaded, but no longer "Loading…".
+        if (shown !== this._shown || loading !== this.isLoading) {
             this._shown = shown;
             this._onChange();
         }
