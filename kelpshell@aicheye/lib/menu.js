@@ -56,6 +56,12 @@ export function openMenuRects() {
 }
 
 /** Whether a menu is open. */
+/** Close every open menu, as when a dialog dims the screen under it. */
+export function closeAllMenus() {
+    for (const menu of [...openMenus])
+        menu.close();
+}
+
 export function anyMenuOpen() {
     return openMenus.size > 0;
 }
