@@ -228,28 +228,28 @@ uniform vec2 kelp_fade;
 // The saturation has the weights of gdk_pixbuf_saturate_and_pixelate(),
 // which the wallpaper picture is made with.
 //
-// Under a light tint the windows give only their colour: each pixel is
-// moved to the grey of the tint before the mix, as lib/backdrop.js does to
-// the wallpaper, so a dark window under a card leaves it as light. A
-// channel that would pass 0 or 1 is not cut, which would change the grey
-// again: the colour is brought toward the grey until it fits, as the
-// luminosity blend mode of CSS and PDF does.
+// Under a light tint the lightness of the windows is taken around mid grey
+// and not around the tint, as lib/backdrop.js does with the wallpaper: each
+// pixel is raised by the tint's grey less one half before the mix, so a
+// window shows through a light card as much as through a dark one. A
+// result that would pass 0 or 1 is not cut, which would change its grey:
+// its colour is brought toward the grey until it fits, as the luminosity
+// blend mode of CSS and PDF does.
 const CODE = `{
     float kelp_a = cogl_color_out.a;
     vec3 kelp_c = kelp_a > 0.0 ? cogl_color_out.rgb / kelp_a : vec3(0.0);
     float kelp_grey = dot(kelp_c, vec3(0.30, 0.59, 0.11));
     kelp_c = clamp(vec3(kelp_grey) + (kelp_c - vec3(kelp_grey)) * kelp_look.y, 0.0, 1.0);
-    if (kelp_look.z > 0.5) {
-        float kelp_l = dot(kelp_tint, vec3(0.30, 0.59, 0.11));
-        kelp_c += vec3(kelp_l - dot(kelp_c, vec3(0.30, 0.59, 0.11)));
-        float kelp_hi = max(kelp_c.r, max(kelp_c.g, kelp_c.b));
-        float kelp_lo = min(kelp_c.r, min(kelp_c.g, kelp_c.b));
-        if (kelp_hi > 1.0)
-            kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * (1.0 - kelp_l) / (kelp_hi - kelp_l);
-        else if (kelp_lo < 0.0)
-            kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * kelp_l / (kelp_l - kelp_lo);
-    }
+    if (kelp_look.z > 0.5)
+        kelp_c += vec3(dot(kelp_tint, vec3(0.30, 0.59, 0.11)) - 0.5);
     kelp_c = mix(kelp_c, kelp_tint, kelp_look.x);
+    float kelp_l = clamp(dot(kelp_c, vec3(0.30, 0.59, 0.11)), 0.0, 1.0);
+    float kelp_hi = max(kelp_c.r, max(kelp_c.g, kelp_c.b));
+    float kelp_lo = min(kelp_c.r, min(kelp_c.g, kelp_c.b));
+    if (kelp_hi > 1.0)
+        kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * (1.0 - kelp_l) / (kelp_hi - kelp_l);
+    else if (kelp_lo < 0.0)
+        kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * kelp_l / (kelp_l - kelp_lo);
     cogl_color_out = vec4(kelp_c * kelp_a, kelp_a);
     if (kelp_fade.x != kelp_fade.y)
         cogl_color_out *= clamp((cogl_tex_coord_in[0].x * kelp_size.x - kelp_fade.x) / (kelp_fade.y - kelp_fade.x), 0.0, 1.0);

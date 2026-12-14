@@ -831,7 +831,7 @@ export class Backdrop {
             path, info.get_attribute_uint64('time::modified'), info.get_size(), w, h,
             this._bgSettings.get_string('picture-options'),
             theme.saturation, theme.blur, theme.tintStrength, this._tint(), this._opacity(),
-            theme.curve ?? 1, 'grey2',
+            theme.curve ?? 1, 'light-mix',
         ].join('|');
         const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, key, -1);
         return GLib.build_filenamev([this._dir, `backdrop-${sum}.png`]);
@@ -954,21 +954,30 @@ export class Backdrop {
         const curve = Number(theme.curve);
         if (Number.isFinite(curve) && curve > 0 && curve !== 1)
             pb = this._curve(pb, curve);
-        // Under a light tint the wallpaper gives only its colour, and its
-        // lightness is the tint's, as the acrylic of Windows 11 sets its
-        // luminosity apart from its tint: a dark or saturated wallpaper
-        // then leaves the cards as light as a pale one.
+        // Under a light tint the lightness of the wallpaper is taken
+        // around mid grey and not around the tint: a part of it lighter
+        // than mid grey makes the card lighter and a darker part makes it
+        // darker, by as much as the wallpaper makes the dark cards lighter,
+        // so the light cards show as much of it. Mixed toward the tint as
+        // it is, a wallpaper of any lightness below the tint's darkened
+        // every light card. The tint is mixed in here, on the smallest
+        // picture, and not after: a raised pixel would be cut at white and
+        // lose its colour, where the card, which is mostly the tint, has
+        // room for it.
         const tint = this._tint();
-        if (grey(tint) > 127.5)
-            pb = this._toGrey(pb, grey(tint));
+        const strength = Math.max(0, Math.min(1, theme.tintStrength));
+        const light = grey(tint) > 127.5;
+        if (light)
+            pb = this._lightMix(pb, tint, strength);
         while (sizes.length) {
             const [pw, ph] = sizes.pop();
             pb = pb.scale_simple(pw, ph, GdkPixbuf.InterpType.HYPER);
         }
 
-        const strength = Math.max(0, Math.min(1, theme.tintStrength));
-        pb = pb.composite_color_simple(w, h, GdkPixbuf.InterpType.BILINEAR,
-            Math.round(255 * (1 - strength)), 64, tint, tint);
+        if (!light) {
+            pb = pb.composite_color_simple(w, h, GdkPixbuf.InterpType.BILINEAR,
+                Math.round(255 * (1 - strength)), 64, tint, tint);
+        }
 
         const opacity = this._opacity();
         if (opacity < 1) {
@@ -990,33 +999,33 @@ export class Backdrop {
     }
 
     /**
-     * pb with every pixel moved by one amount on all three channels, so its
-     * grey (the weights of gdk_pixbuf_saturate_and_pixelate()) is target,
-     * from 0 to 255. Its colour, the differences between the channels,
-     * stays, but for a colour that would pass 0 or 255: that one is brought
-     * toward the grey until it fits, as the luminosity blend mode of CSS
-     * does, since a cut channel would leave the grey below target.
+     * pb mixed toward tint (0xrrggbb) by strength, with the grey of each
+     * pixel (the weights of gdk_pixbuf_saturate_and_pixelate()) first
+     * raised by the tint's less 128. A result that would pass 0 or 255 is
+     * brought toward its grey until it fits, as the luminosity blend mode
+     * of CSS does, so that it keeps its grey.
      */
-    _toGrey(pb, target) {
+    _lightMix(pb, tint, strength) {
         const pixels = pb.get_pixels();
         const channels = pb.get_n_channels();
         const stride = pb.get_rowstride();
         const width = pb.get_width();
         const height = pb.get_height();
-        const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+        const t = [tint >> 16, (tint >> 8) & 255, tint & 255];
+        const shift = grey(tint) - 128;
         for (let y = 0; y < height; y++) {
             for (let x = 0; x < width; x++) {
                 const at = y * stride + x * channels;
-                const shift = target - (0.30 * pixels[at] + 0.59 * pixels[at + 1] + 0.11 * pixels[at + 2]);
-                const c = [pixels[at] + shift, pixels[at + 1] + shift, pixels[at + 2] + shift];
+                const c = [0, 1, 2].map(i => t[i] * strength + (pixels[at + i] + shift) * (1 - strength));
+                const l = Math.max(0, Math.min(255, 0.30 * c[0] + 0.59 * c[1] + 0.11 * c[2]));
                 const hi = Math.max(...c), lo = Math.min(...c);
                 let scale = 1;
                 if (hi > 255)
-                    scale = (255 - target) / (hi - target);
+                    scale = (255 - l) / (hi - l);
                 else if (lo < 0)
-                    scale = target / (target - lo);
+                    scale = l / (l - lo);
                 for (let i = 0; i < 3; i++)
-                    pixels[at + i] = clamp(target + (c[i] - target) * scale);
+                    pixels[at + i] = Math.max(0, Math.min(255, Math.round(l + (c[i] - l) * scale)));
             }
         }
         return GdkPixbuf.Pixbuf.new_from_bytes(new GLib.Bytes(pixels),
