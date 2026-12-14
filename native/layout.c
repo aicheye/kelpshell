@@ -258,6 +258,17 @@ shadow_class_init (gpointer klass, gpointer data)
 
 // ---------------------------------------------------------- the shadow
 
+// ownSize() in lib/backdrop.js.
+#define SHADOW_SIZE_STEP 4
+
+static int
+own_size (int b, double body)
+{
+    int size = MAX (1, (b + SHADOW_SIZE_STEP - 1) / SHADOW_SIZE_STEP * SHADOW_SIZE_STEP);
+
+    return b < body && size < body ? size : 0;
+}
+
 typedef struct {
     GObject parent;
     double pad, texel, body;
@@ -296,11 +307,11 @@ slice_allocate (ClutterLayoutManager *manager, ClutterActor *container,
     h = box.y2 - box.y1;
     if (self->has_spec) {
         // The textures for a box smaller than they are made for are made
-        // for its size.
+        // for its size, rounded up to a step (ownSize in lib/backdrop.js).
         int bw = js_round ((w - 2 * self->pad) / self->texel);
         int bh = js_round ((h - 2 * self->pad) / self->texel);
-        int own_w = bw < self->body ? MAX (1, bw) : 0;
-        int own_h = bh < self->body ? MAX (1, bh) : 0;
+        int own_w = own_size (bw, self->body);
+        int own_h = own_size (bh, self->body);
 
         if (!self->has_fit || own_w != self->own_w || own_h != self->own_h) {
             self->has_fit = TRUE;
