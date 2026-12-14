@@ -99,8 +99,20 @@ export class PaintDebug {
                 `type ${win.get_window_type()} client ${win.get_client_type()} ` +
                 `frame ${rect(win.get_frame_rect())} buffer ${rect(win.get_buffer_rect())} ` +
                 `actor ${actor.x},${actor.y} ${actor.width}x${actor.height} ` +
-                `children ${actor.get_children().map(c => c.constructor.name).join(',')} | ${surfaces(actor)}`);
+                `children ${actor.get_children().map(c => c.constructor.name).join(',')} | ${surfaces(actor)}` +
+                ` | ${this._cutOf(win, actor)}`);
         }
+    }
+
+    /** How lib/corners.js cuts the window: its shape, its mask and the clip of its actor. */
+    _cutOf(win, actor) {
+        const masked = this.tiling?.corners?._masked?.get(win);
+        const clip = actor.has_clip ? `clip ${actor.get_clip().join(',')}` : 'no clip';
+        const surface = masked?._surface;
+        if (!masked)
+            return `not masked, ${clip}`;
+        return `shape ${masked._shapeKey} mask ${masked._maskKey} cut ${masked._cut} ` +
+            `opacity ${surface?.opacity} ${clip}`;
     }
 
     _apply(flags) {

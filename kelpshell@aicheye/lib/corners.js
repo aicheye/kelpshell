@@ -303,6 +303,29 @@ export const HAVE_MASKS = HAVE_SNIPPETS &&
  * rectangle bounds [x1, y1, x2, y2] with corner radii [top, bottom], all in
  * pixels of the mask.
  */
+/**
+ * Whether the window shows the whole of its buffer, so that a mask at the
+ * size of the buffer lines up with the window. Mutter samples the mask with
+ * the same viewport as the buffer (meta-shaped-texture.c), and a client
+ * that shows a part of a larger buffer (a 1Password prompt: a buffer of
+ * 1280 x 1280 pixels for a window of 432 x 412 at scale 2) gives a part
+ * whose place GJS cannot read (get_unscaled_width is not introspected).
+ * Such a window is cut by CornerEffect, which cuts what is drawn. The
+ * buffer is whole when it has the surface's size times the scale of its
+ * monitor, also at a fractional scale.
+ */
+function wholeBuffer(actor) {
+    const stex = actor.get_texture();
+    const content = stex?.get_texture();
+    const win = actor.meta_window;
+    if (!content || !win)
+        return false;
+    const scale = global.display.get_monitor_scale(win.get_monitor());
+    const near = (pixels, units) => units > 0 && Math.abs(pixels - units * scale) <= Math.max(2, scale);
+    const [, w, h] = stex.get_preferred_size();
+    return near(content.get_width(), w) && near(content.get_height(), h);
+}
+
 function drawMask(width, height, bounds, radii) {
     const context = coglContext();
     const texture = Cogl.Texture2D.new_with_format(context, width, height, Cogl.PixelFormat.A_8);
@@ -554,14 +577,20 @@ class MaskedWindow {
     _drawMask() {
         const shape = this._shape;
         const content = this._texture.get_texture();
-        if (!shape || !content || this._actor.width <= 0)
+        // The surface's size, MetaShapedTexture's dst size.
+        const [, ...units] = this._texture.get_preferred_size();
+        if (!shape || !content || !(units[0] > 0) || !(units[1] > 0))
             return;
         const width = content.get_width();
         const height = content.get_height();
-        // Pixels of the buffer for each unit of the actor.
-        const scale = width / this._actor.width;
-        const f = shape.frame.map(v => v * scale);
-        const limit = r => Math.max(0, Math.min(r * scale, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
+        // Pixels of the buffer for each unit of the surface, from the
+        // surface's own size: the actor of a window on the strip can be
+        // laid out at another width than its buffer for a while, and a
+        // mask made from that width was cut in the wrong place.
+        const sx = width / units[0];
+        const sy = height / units[1];
+        const f = shape.frame.map((v, i) => v * (i % 2 ? sy : sx));
+        const limit = r => Math.max(0, Math.min(r * sx, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
         const radii = [limit(shape.topRadius), limit(shape.radius)];
         const key = `${width},${height},${f.join(',')},${radii.join(',')}`;
         if (key === this._maskKey)
@@ -803,6 +832,7 @@ export class Corners {
         for (const win of global.display.list_all_windows()) {
             win.disconnectObject(this);
             win.get_compositor_private()?.disconnectObject(this);
+            win.get_compositor_private()?.get_texture()?.disconnectObject(this);
         }
         for (const win of [...this._surfaces.keys()])
             this._clear(win);
@@ -863,6 +893,7 @@ export class Corners {
         this._masked.delete(win);
         win.disconnectObject(this);
         win.get_compositor_private()?.disconnectObject(this);
+        win.get_compositor_private()?.get_texture()?.disconnectObject(this);
     }
 
     _wanted(win, crop) {
@@ -895,6 +926,12 @@ export class Corners {
                     this._masked?.delete(win);
                 },
                 this);
+            // A new buffer can start or stop needing the effect, see
+            // wholeBuffer().
+            actor.get_texture()?.connectObject('size-changed', () => {
+                if (wholeBuffer(actor) !== this._masked.has(win))
+                    this._sync(win);
+            }, this);
         }
         const crop = cropOf(this._config, win);
         const surface = this._wanted(win, crop) ? surfaceOf(actor) : null;
@@ -913,7 +950,7 @@ export class Corners {
         }
         this._surfaces.set(win, surface);
         const masks = HAVE_MASKS && crop.bar === 0 && surface.get_n_children() === 1 &&
-            win.get_client_type() === Meta.WindowClientType.WAYLAND && !!actor.get_texture();
+            win.get_client_type() === Meta.WindowClientType.WAYLAND && wholeBuffer(actor);
 
         let effect = surface.get_effect(EFFECT);
         let masked = this._masked.get(win) ?? null;
