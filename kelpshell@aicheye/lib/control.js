@@ -898,9 +898,22 @@ export class ControlCenter extends SideMenu {
                     menu._add(menuRow({icon: 'system-switch-user-symbolic', title: 'Switch User…'}),
                         run(() => actions.activateSwitchUser()));
                 }
-                if (actions.canLogout) {
+                // The shell offers Log Out only with more than one user or
+                // session, which left Lock alone on the page. Here it shows
+                // unless the lockdown setting forbids it, as on macOS, and
+                // asks the session manager itself when the shell would not.
+                const forbidden = new Gio.Settings({schema_id: 'org.gnome.desktop.lockdown'})
+                    .get_boolean('disable-log-out');
+                if (actions.canLogout || (!forbidden && actions._session)) {
                     menu._add(menuRow({icon: 'system-log-out-symbolic', title: 'Log Out…'}),
-                        run(() => actions.activateLogout()));
+                        run(() => {
+                            if (actions.canLogout) {
+                                actions.activateLogout();
+                                return;
+                            }
+                            Main.overview.hide();
+                            actions._session.LogoutAsync(0).catch(logError);
+                        }));
                 }
             },
         };
