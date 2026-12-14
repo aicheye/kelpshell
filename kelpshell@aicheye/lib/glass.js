@@ -358,11 +358,23 @@ const ScriptBufferSteps = GObject.registerClass(
 class KelpBufferSteps extends Clutter.Effect {
     vfunc_modify_paint_volume(volume) {
         const step = n => Math.ceil(n / BUFFER_STEP) * BUFFER_STEP;
-        volume.set_width(step(volume.get_width()));
+        volume.set_width(Math.max(step(this.floor ?? 0), step(volume.get_width())));
         volume.set_height(step(volume.get_height()));
         return true;
     }
 });
+
+/**
+ * Give a native KelpBufferSteps its floor. False with a module built
+ * before it had one, which a shell keeps until the next login.
+ */
+function stepsFloor(steps, width) {
+    const shapes = nativeShapes();
+    if (!shapes || !GObject.signal_lookup('steps-floor', shapes.constructor.$gtype))
+        return false;
+    shapes.emit('steps-floor', steps, width);
+    return true;
+}
 
 /**
  * The picture as a layer shows it. A clone has the paint volume of its
@@ -806,7 +818,8 @@ class KelpGlassLayer extends Clutter.Actor {
     _init() {
         super._init({reactive: false, clip_to_allocation: true, visible: false});
         this._effect = new GlassEffect();
-        this.add_effect(nativeObject('KelpBufferSteps') ?? new ScriptBufferSteps());
+        this._steps = nativeObject('KelpBufferSteps') ?? new ScriptBufferSteps();
+        this.add_effect(this._steps);
         this.add_effect(this._effect);
         this._picture = null;
         this._view = null;
@@ -819,6 +832,21 @@ class KelpGlassLayer extends Clutter.Actor {
 
     setLook(tint, strength, saturation) {
         this._effect.setLook(tint, strength, saturation);
+    }
+
+    /**
+     * Keep the offscreen buffer at least width wide, in the layer's own
+     * units, 0 for none. A card whose width eases across the steps of
+     * BUFFER_STEP got a new buffer, framebuffer and pipeline at each: 19
+     * in one expansion of the sidebar, 6 of them in one frame.
+     */
+    setBufferFloor(width) {
+        if (this._steps instanceof ScriptBufferSteps)
+            this._steps.floor = width;
+        else if (!stepsFloor(this._steps, width))
+            return;
+        // The paint volume is kept until the layout changes.
+        this.queue_relayout();
     }
 
     /**
@@ -1007,6 +1035,17 @@ export class Glass {
         }
         this._watched.clear();
         this._layers.clear();
+    }
+
+    /**
+     * Keep the buffers of the layers inside within at least width wide, 0
+     * for none: for cards whose width eases (GlassLayer.setBufferFloor).
+     */
+    holdBuffers(within, width) {
+        for (const layer of [...this._layers, ...this._filmLayers]) {
+            if (within.contains(layer))
+                layer.setBufferFloor(width);
+        }
     }
 
     /**

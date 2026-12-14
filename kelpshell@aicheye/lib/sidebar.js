@@ -9087,6 +9087,9 @@ export class Sidebar {
         this._today.destroy();
         this._cancelPrepare();
         this._cancelLayoutAfterPaint();
+        if (this._releaseId)
+            GLib.source_remove(this._releaseId);
+        this._releaseId = 0;
         for (const card of this._cards)
             card.destroy();
         this.focus.destroy();
@@ -9347,6 +9350,7 @@ export class Sidebar {
             // Each window is asked for its new frame once, see
             // Tiling.glideBegin.
             const grow = width > this.actor.width;
+            this._holdBuffers(Math.max(width, this.actor.width));
             const a = this._widening = {
                 from: this.actor.width, to: width, elapsed: 0,
                 most: COLLAPSE_STEP_FRAMES * 1000 / rate,
@@ -9388,6 +9392,7 @@ export class Sidebar {
                 },
                 done: () => {
                     this._layoutNow();
+                    this._holdBuffers(0);
                     this.actor.setEdge(edgeFor(width));
                     this._strutAt(width);
                     this.tiling.glideEnd();
@@ -9419,6 +9424,7 @@ export class Sidebar {
             });
         } else {
             this._layoutNow();
+            this._holdBuffers(0);
             this.actor.width = width;
             this.tiling.roomAhead = null;
             this._strutWidth = width;
@@ -9740,6 +9746,33 @@ export class Sidebar {
         if (collapsed)
             this._applyCollapsed();
         this.reposition(true);
+    }
+
+    /**
+     * Keep the buffers of the cards' glass at least width wide while the
+     * cards change their width, 0 to let them go. They are made at that
+     * width when the key is pressed, while nothing moves yet, and not at
+     * each step of 64 px on the way, 6 of them in one frame of the motion.
+     * They are let go between two frames after the motion, when nothing
+     * moves.
+     */
+    _holdBuffers(width) {
+        const glass = this.tiling.glass;
+        if (this._releaseId)
+            GLib.source_remove(this._releaseId);
+        this._releaseId = 0;
+        if (!glass || !this.actor)
+            return;
+        if (width > 0) {
+            glass.holdBuffers(this.actor, width);
+            return;
+        }
+        this._releaseId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            this._releaseId = 0;
+            if (this.actor && !this._widening)
+                glass.holdBuffers(this.actor, 0);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     /** _layoutNow() once the frame being drawn now has been drawn, for widening a. */
