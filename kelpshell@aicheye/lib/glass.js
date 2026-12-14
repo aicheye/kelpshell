@@ -93,8 +93,10 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {
-    CornerEffect, HAVE_SNIPPETS, SHAPE_CODE, SHAPE_DECLARATIONS, bufferGeometry,
+    CornerEffect, EffectKind, HAVE_SNIPPETS, SHAPE_CODE, SHAPE_DECLARATIONS, bufferGeometry,
+    effectIsNative, hookEffect, nativeShapes,
 } from './corners.js';
+import {nativeObject} from './native.js';
 
 // The picture is 1/8 of the monitor at a display scale of 1, and the same
 // number of pixels at any other scale.
@@ -163,13 +165,23 @@ let blurSnippet = null;
 /** One direction of the blur, on what its actor draws. */
 const BlurPass = GObject.registerClass(
 class KelpBlurPass extends Clutter.OffscreenEffect {
+    _init(params) {
+        super._init(params);
+        // Painted by the native module: the paint below is not called.
+        this._native = effectIsNative(this.constructor) ? nativeShapes() : null;
+        this._vertical = false;
+        this._step = 0;
+    }
+
     setVertical(vertical) {
         this._vertical = vertical;
+        this._native?.emit('effect-blur', this, this._vertical, this._step);
     }
 
     /** step: from one sample to the next, in units of the actor. */
     setStep(step) {
         this._step = step;
+        this._native?.emit('effect-blur', this, this._vertical, this._step);
     }
 
     vfunc_paint_target(node, paintContext) {
@@ -181,9 +193,7 @@ class KelpBlurPass extends Clutter.OffscreenEffect {
             if (pipeline !== this._pipeline) {
                 this._pipeline = pipeline;
                 this._key = '';
-                blurSnippet ??= Cogl.Snippet.new(
-                    Cogl.SnippetHook.FRAGMENT, BLUR_DECLARATIONS, BLUR_CODE);
-                pipeline.add_snippet(blurSnippet);
+                pipeline.add_snippet(blurSnippetOnce());
             }
             // The cards draw the picture many times its size. Clutter sets
             // the filter back to the nearest texel between paints.
@@ -209,6 +219,13 @@ class KelpBlurPass extends Clutter.OffscreenEffect {
         super.vfunc_paint_target(node, paintContext);
     }
 });
+
+function blurSnippetOnce() {
+    blurSnippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, BLUR_DECLARATIONS, BLUR_CODE);
+    return blurSnippet;
+}
+
+hookEffect(BlurPass, EffectKind.BLUR, blurSnippetOnce, false);
 
 // kelp_tint: the tint. kelp_look: its strength, the saturation, and 1 when
 // the tint is light, 0 when it is dark. kelp_fade:
@@ -275,6 +292,7 @@ class KelpGlassEffect extends CornerEffect {
         const light = tint[0] * 0.30 + tint[1] * 0.59 + tint[2] * 0.11 > 0.5 ? 1 : 0;
         this._look = {tint, values: [strength, saturation, light]};
         this._lookPipeline = null;
+        this._native?.emit('effect-look', this, ...tint, strength, saturation, light);
         this.queue_repaint();
     }
 
@@ -286,6 +304,7 @@ class KelpGlassEffect extends CornerEffect {
     setFade(fade) {
         this._fade = fade;
         this._fadeKey = null;
+        this._native?.emit('effect-fade', this, ...fade ?? [0, 0]);
         this.queue_repaint();
     }
 
@@ -322,6 +341,8 @@ class KelpGlassEffect extends CornerEffect {
     }
 });
 
+hookEffect(GlassEffect, EffectKind.GLASS, () => GlassEffect.prototype._snippet());
+
 // The size steps of a layer's offscreen buffer, in units of the layer.
 const BUFFER_STEP = 64;
 
@@ -333,7 +354,7 @@ const BUFFER_STEP = 64;
  * frame: 106 in one collapse of the sidebar. The shader cuts the layer to
  * its own size (see _shape), so what is drawn is the same.
  */
-const BufferSteps = GObject.registerClass(
+const ScriptBufferSteps = GObject.registerClass(
 class KelpBufferSteps extends Clutter.Effect {
     vfunc_modify_paint_volume(volume) {
         const step = n => Math.ceil(n / BUFFER_STEP) * BUFFER_STEP;
@@ -782,7 +803,7 @@ class KelpGlassLayer extends Clutter.Actor {
     _init() {
         super._init({reactive: false, clip_to_allocation: true, visible: false});
         this._effect = new GlassEffect();
-        this.add_effect(new BufferSteps());
+        this.add_effect(nativeObject('KelpBufferSteps') ?? new ScriptBufferSteps());
         this.add_effect(this._effect);
         this._picture = null;
         this._view = null;

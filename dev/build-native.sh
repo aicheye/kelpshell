@@ -10,7 +10,8 @@
 #   native/text.c          the paint volume of text, and pan gestures made small
 #   native/heap.c          freed memory given back to the system
 #   native/opaque.c        the opaque region of a masked window, without its corners
-#   native/overlay.c       the outline and shade of a masked window, painted in C
+#   native/shapes.c        the shapes, outlines and shades of windows and cards, drawn in C
+#   native/layout.c        the layouts of the cards' bins and their soft shadows
 #
 #   dev/build-native.sh
 #
@@ -29,7 +30,7 @@ mkdir -p "$OUT"
 # -z now: every function is looked up when a module is loaded. A shell
 # without one of them then refuses the module, and does not stop at the first
 # call of that function.
-for name in decorations drag scroll x11size capture text heap opaque overlay; do
+for name in decorations drag scroll x11size capture text heap opaque shapes layout; do
     # shellcheck disable=SC2046
     gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,now \
         $(pkg-config --cflags gio-2.0) \

@@ -43,7 +43,9 @@ import * as SwitcherPopup from 'resource:///org/gnome/shell/ui/switcherPopup.js'
 import {holdInPlace} from './castplace.js';
 import {isLight} from './config.js';
 import {visibleRect} from './crop.js';
-import {CornerEffect, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
+import {
+    CornerEffect, EffectKind, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail, hookEffect,
+} from './corners.js';
 import {easeSettled} from './settle.js';
 import {steadyLine} from './text.js';
 import {isHelper} from './tiling.js';
@@ -135,6 +137,8 @@ class KelpSwitcherCorners extends CornerEffect {
         return false;
     }
 });
+
+hookEffect(CardCorners, EffectKind.CARD, () => CardCorners.prototype._snippet());
 
 const SwitcherList = GObject.registerClass({
     Signals: {

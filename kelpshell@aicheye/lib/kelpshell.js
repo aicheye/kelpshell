@@ -44,6 +44,7 @@ import {PowerSaver} from './saver.js';
 import {PaintDebug} from './paintdebug.js';
 import {TextPadding} from './textpad.js';
 import {HeapTrim} from './heap.js';
+import {loadNative} from './native.js';
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
@@ -74,6 +75,9 @@ export default class Kelpshell extends Extension {
 
         if (GLib.getenv('KELPSHELL_DEBUG'))
             globalThis.kelp = this;
+        // The native modules, before any card is made: the cards are laid
+        // out and drawn by them (native/layout.c, native/shapes.c).
+        loadNative(this.path, 'layout');
 
         // In both modes: a lock starts in the session and ends on the lock
         // screen.

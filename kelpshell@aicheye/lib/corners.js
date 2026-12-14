@@ -149,18 +149,60 @@ let shade = null;
  */
 export function setShade(value) {
     shade = value;
-    nativeOverlays()?.emit('shade', !!value,
+    nativeShapes()?.emit('shade', !!value,
         ...value ? [value.x0, value.ramp, value.x1, value.y0, value.y1, ...value.color, value.strength]
             : [0, 0, 0, 0, 0, 0, 0, 0, 0]);
 }
 
-// A KelpOverlay of the native module (native/overlay.c), whose signals
-// reach every overlay: the shade and paintAlone(). null without the module.
-let overlays;
+// The KelpShapes of the native module (native/shapes.c), which paints the
+// overlays and the effects of this file and lib/glass.js in C. null
+// without the module.
+let shapes;
 
-function nativeOverlays() {
-    overlays ??= nativeObject('KelpOverlay');
-    return overlays;
+export function nativeShapes() {
+    shapes ??= nativeObject('KelpShapes');
+    return shapes;
+}
+
+// Classes of offscreen effects whose paint_target the module takes over:
+// class -> {kind, snippet, lookup, native}. See hookEffect().
+const hookedClasses = new Map();
+
+/** Kinds of effects of the native module. */
+export const EffectKind = {WINDOW: 0, CARD: 1, GLASS: 2, BLUR: 3};
+
+/**
+ * Have the native module paint the effects of klass: kind is one of
+ * EffectKind, snippet() gives the fragment shader, lookup whether the
+ * texture lookup of LOOKUP_CODE goes with it. The class is hooked when its
+ * first effect is made, see effectIsNative().
+ */
+export function hookEffect(klass, kind, snippet, lookup = true) {
+    hookedClasses.set(klass, {kind, snippet, lookup, native: undefined});
+}
+
+/** Whether the module paints the effects of klass, hooking it the first time. */
+export function effectIsNative(klass) {
+    const hook = hookedClasses.get(klass);
+    if (!hook)
+        return false;
+    if (hook.native === undefined) {
+        const module = nativeShapes();
+        if (!module)
+            return false;
+        hook.native = !!module.emit('hook', klass.$gtype, hook.kind, hook.snippet(),
+            hook.lookup ? lookupSnippetOnce() : null);
+    }
+    return hook.native;
+}
+
+function lookupSnippetOnce() {
+    if (!lookupSnippet) {
+        lookupSnippet = Cogl.Snippet.new(Cogl.SnippetHook.TEXTURE_LOOKUP,
+            LOOKUP_DECLARATIONS, null);
+        lookupSnippet.set_pre(LOOKUP_CODE);
+    }
+    return lookupSnippet;
 }
 
 /**
@@ -230,12 +272,12 @@ let alonePaints = 0;
 /** Run a paint of a window that shows the window by itself. */
 export function paintAlone(paint) {
     alonePaints++;
-    overlays?.emit('alone', 1);
+    shapes?.emit('alone', 1);
     try {
         paint();
     } finally {
         alonePaints--;
-        overlays?.emit('alone', -1);
+        shapes?.emit('alone', -1);
     }
 }
 
@@ -377,12 +419,12 @@ function overlayPipeline() {
  * it, and the actor has no paint of its own in JavaScript: Clutter paints
  * every actor in the redraw clip on every frame, and a paint vfunc in
  * JavaScript took about 200 us of CPU time per frame with seven windows
- * (see native/overlay.c). CornerOverlay.create() makes the one there is.
+ * (see native/shapes.c). CornerOverlay.create() makes the one there is.
  */
 export const CornerOverlay = GObject.registerClass(
 class KelpCornerOverlay extends Clutter.Actor {
     static create(params = {}) {
-        if (nativeOverlays())
+        if (nativeShapes())
             return new CornerOverlay(params);
         return new ScriptOverlay(params);
     }
@@ -721,6 +763,12 @@ class MaskedWindow {
 
 export const CornerEffect = GObject.registerClass(
 class KelpCornerEffect extends Clutter.OffscreenEffect {
+    _init(params) {
+        super._init(params);
+        // Painted by the native module: the paint below is not called.
+        this._native = effectIsNative(this.constructor) ? nativeShapes() : null;
+    }
+
     /** The shader. A subclass that draws more than the shape gives its own. */
     _snippet() {
         snippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
@@ -753,6 +801,8 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
         this._line = line ?? [0, 0, 0, 0];
         this._outlineWidth = outlineWidth;
         this._uniformKey = null;
+        this._native?.emit('effect-shape', this, ...frame, radius, topRadius, ...this._line,
+            outlineWidth, contentTop !== null, contentTop ?? 0);
         this.queue_repaint();
     }
 
@@ -765,12 +815,7 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
             this._uniformKey = null;
             this._filters = NEAREST;
             pipeline.add_snippet(this._snippet());
-            if (!lookupSnippet) {
-                lookupSnippet = Cogl.Snippet.new(Cogl.SnippetHook.TEXTURE_LOOKUP,
-                    LOOKUP_DECLARATIONS, null);
-                lookupSnippet.set_pre(LOOKUP_CODE);
-            }
-            pipeline.add_layer_snippet(0, lookupSnippet);
+            pipeline.add_layer_snippet(0, lookupSnippetOnce());
         }
         // Clutter samples the buffer with the nearest texel, which is exact
         // at full size. A clone gets mipmaps (see above). A
@@ -864,6 +909,8 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
         pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_shade_color'), 4, 1, color);
     }
 });
+
+hookEffect(CornerEffect, EffectKind.WINDOW, () => CornerEffect.prototype._snippet());
 
 // The child of a window actor that draws the client's surfaces. In Mutter 51
 // that is a MetaSurfaceContainerActorWayland for a Wayland window.
