@@ -617,9 +617,13 @@ class MaskedWindow {
         const shape = this._shape;
         const module = opaqueModule();
         const [ox, oy] = surfaceOffset(this._actor, this._surface);
+        // A unit in from the frame, past the pixel the mask leaves out
+        // (_drawMask). Mutter draws the opaque part without the mask, and
+        // at a scale other than 1 its edge took in the row the client
+        // draws past its frame, solid, as far as the square of each corner.
         const f = shape.frame;
         this._cut = !!module?.emit('cut', this._texture, mask,
-            f[0] - ox, f[1] - oy, f[2] - ox, f[3] - oy, shape.topRadius, shape.radius);
+            f[0] - ox + 1, f[1] - oy + 1, f[2] - ox - 1, f[3] - oy - 1, shape.topRadius, shape.radius);
         this._surface.opacity = this._cut ? 255 : 254;
         if (this._cut) {
             cutWindows.set(this._actor, this);
