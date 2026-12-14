@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Freed memory given back to the system while the user is away from the
-// keyboard and the pointer.
+// keyboard and the pointer, and GJS's full garbage collections moved out of
+// the frames of animations (see native/heap.c).
 //
 // glibc keeps what the shell frees for later allocations (native/heap.c):
 // after a login 30 to 40 MB of Kelpshell's heap was free and still the
@@ -32,6 +33,7 @@ export class HeapTrim {
         if (!this._heap)
             return;
         this._paintId = this._idleId = this._quietId = 0;
+        this._heap.emit('watch', global.stage);
         this._monitor = global.backend.get_core_idle_monitor();
         this._watch = this._monitor.add_idle_watch(IDLE_MS, () => this._trim());
     }
@@ -41,6 +43,7 @@ export class HeapTrim {
             this._monitor.remove_watch(this._watch);
         this._watch = 0;
         this._cancel();
+        this._heap?.emit('unwatch');
         this._heap = null;
     }
 
