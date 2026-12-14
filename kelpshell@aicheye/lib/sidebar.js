@@ -1682,6 +1682,7 @@ class Minimap {
         this.monitorSlot = null;          // the CardSlot of this.monitors, set by the sidebar
         this._seen = new Map();           // window id -> where its icon was last drawn, see _rebuild
         this._across = new Set();         // stops for the flights of _flyAcross
+        this._prepared = null;            // rows built ahead, see prepareCollapsed
 
         this._preview = new Preview(sidebar);
         this._menu = new WindowMenu(sidebar, this);
@@ -1700,6 +1701,50 @@ class Minimap {
         this._tiling.onBetween(() => this._syncBetween());
         Main.layoutManager.connectObject('monitors-changed', () => this.queueRebuild(), this);
         this._rebuild();
+    }
+
+    /**
+     * Build the rows of the form collapsed now, off the stage, for
+     * setCollapsed(collapsed) to put in if the windows, the focus and the
+     * scale are the same by then. The sidebar does it while the windows make
+     * room for the wide cards: in the frame in which the cards widen, the
+     * minimap built its rows in 2.5 to 4 ms of a frame that takes 16 ms
+     * (2880x1920, 120 Hz).
+     */
+    prepareCollapsed(collapsed) {
+        this._dropPrepared();
+        if (collapsed === this._collapsed || this._destroyed)
+            return;
+        const state = this._state();
+        const was = this._collapsed;
+        this._collapsed = collapsed;
+        try {
+            const rows = state.model.map((wins, index) =>
+                this._buildRow(index, wins, index === state.active, state.focus));
+            this._prepared = {
+                collapsed, rows, signature: state.signature, focusId: state.focusId, scale: scaleFactor(),
+            };
+        } finally {
+            this._collapsed = was;
+        }
+    }
+
+    /** The prepared rows, if they are those of state in the form there is now. */
+    _takePrepared(state) {
+        const prepared = this._prepared;
+        this._prepared = null;
+        if (prepared && prepared.collapsed === this._collapsed && prepared.signature === state.signature &&
+            prepared.focusId === state.focusId && prepared.scale === scaleFactor())
+            return prepared.rows;
+        for (const row of prepared?.rows ?? [])
+            discard(row);
+        return null;
+    }
+
+    _dropPrepared() {
+        for (const row of this._prepared?.rows ?? [])
+            row.destroy();
+        this._prepared = null;
     }
 
     setCollapsed(collapsed) {
@@ -1746,7 +1791,12 @@ class Minimap {
         return Clutter.EVENT_STOP;
     }
 
-    _rebuild() {
+    /**
+     * What the rows show now: the workspaces, their windows, the focus and
+     * the cards of the other monitors, with a signature of all of it that
+     * tells whether the rows have to be built again.
+     */
+    _state() {
         const wm = global.workspace_manager;
         const n = wm.get_n_workspaces();
         const active = wm.get_active_workspace_index();
@@ -1796,6 +1846,24 @@ class Minimap {
             spaces.map(space => this._tiling.workspaceId(space)),
         ]);
         const focusId = focus?.get_id() ?? 0;
+        return {n, active, focus, focusId, model, spaces, activeSpace, others, ids, signature};
+    }
+
+    /**
+     * What a row that is kept from one rebuild to the next (_rebuild) has to
+     * be the same in, or null for a row that is built again every time.
+     */
+    _rowKey({n, active, focus, model, ids}, index) {
+        // The empty workspace at the end of dynamic workspaces.
+        const spare = Meta.prefs_get_dynamic_workspaces() &&
+            index === n - 1 && model[index].length === 0;
+        return index === active || model[index].includes(focus) ? null
+            : JSON.stringify([this._collapsed, index, spare, ids(model[index])]);
+    }
+
+    _rebuild() {
+        const state = this._state();
+        const {active, focus, focusId, model, spaces, activeSpace, others, signature} = state;
         if (signature === this._signature) {
             // Only the focus has moved: the icons are the same, and only
             // their fill and the title lines change, in place.
@@ -1897,10 +1965,7 @@ class Minimap {
         // and form as before, is kept as it is. Building a row takes 0.3 to
         // 1 ms and destroying one about half that: at a switch between two
         // workspaces, only their two rows change.
-        const spare = index => Meta.prefs_get_dynamic_workspaces() &&
-            index === n - 1 && model[index].length === 0;
-        const keyOf = index => index === active || model[index].includes(focus) ? null
-            : JSON.stringify([this._collapsed, index, spare(index), ids(model[index])]);
+        const keyOf = index => this._rowKey(state, index);
         const kept = new Map();
         if (ease) {
             // The row of a workspace that is gone closes where it is,
@@ -1924,14 +1989,22 @@ class Minimap {
                 row.close();
             });
         } else {
-            this._rows.destroy_all_children();
+            // A closing row destroys itself at the end of its transition,
+            // which ends when it is destroyed.
+            for (const row of this._rows.get_children()) {
+                if (row.closing)
+                    row.destroy();
+                else
+                    discard(row);
+            }
         }
         const closing = this._rows.get_children().filter(row => !kept.has(row._space) || row.closing);
+        const prepared = this._takePrepared(state);
         const built = model.map((wins, index) => {
             const same = kept.get(spaces[index]);
             if (same)
                 return same;
-            const row = this._buildRow(index, wins, index === active, focus);
+            const row = prepared?.[index] ?? this._buildRow(index, wins, index === active, focus);
             row._space = spaces[index];
             row._key = keyOf(index);
             this._rows.add_child(row);
@@ -3294,6 +3367,7 @@ class Minimap {
 
     destroy() {
         this._destroyed = true;
+        this._dropPrepared();
         this._cancelPreviewTimer();
         if (this._idleId)
             GLib.source_remove(this._idleId);
@@ -8998,6 +9072,7 @@ export class Sidebar {
         this._airpodsIds = [];
         this._airpodsPopup.destroy();
         this._today.destroy();
+        this._cancelPrepare();
         for (const card of this._cards)
             card.destroy();
         this.focus.destroy();
@@ -9325,6 +9400,8 @@ export class Sidebar {
                 a.windows();
                 if (!grow)
                     animator.add(this._widthItem);
+                if (this._layoutLate)
+                    this._prepareLayout();
             });
         } else {
             this._layoutNow();
@@ -9653,10 +9730,39 @@ export class Sidebar {
 
     /** The cards take the layout of collapsed, if they wait for it. */
     _layoutNow() {
+        this._cancelPrepare();
         if (!this._layoutLate)
             return;
         this._layoutLate = false;
         this._applyCollapsed();
+    }
+
+    /**
+     * The minimap builds the rows of the layout the cards wait for after
+     * the next frame, between two frames of the windows making room: that
+     * frame has the time, and the one in which the cards take the layout
+     * (_layoutNow) does not (Minimap.prepareCollapsed).
+     */
+    _prepareLayout() {
+        this._cancelPrepare();
+        this._preparePaintId = global.stage.connect('after-paint', () => {
+            global.stage.disconnect(this._preparePaintId);
+            this._preparePaintId = 0;
+            this._prepareIdleId = GLib.idle_add(GLib.PRIORITY_LOW, () => {
+                this._prepareIdleId = 0;
+                if (this._layoutLate)
+                    this._minimap?.prepareCollapsed(this.collapsed);
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    _cancelPrepare() {
+        if (this._preparePaintId)
+            global.stage.disconnect(this._preparePaintId);
+        if (this._prepareIdleId)
+            GLib.source_remove(this._prepareIdleId);
+        this._preparePaintId = this._prepareIdleId = 0;
     }
 
     /** The controls card, which the AirPods popup is level with. */
