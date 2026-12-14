@@ -9,6 +9,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
 import {Config} from './config.js';
 import {settleNow} from './settle.js';
+import {discardAll} from './discard.js';
 import {Animator} from './spring.js';
 import {Tiling, dropSavedLayout} from './tiling.js';
 import {Keybindings} from './keybindings.js';
@@ -525,6 +526,8 @@ export default class Kelpshell extends Extension {
             () => this.saver?.disable(),
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
+            // The actors it took off the stage and has not destroyed yet.
+            () => discardAll(),
             () => this.shot?.disable(),
             () => this.paintDebug?.destroy(),
             () => this.privacy?.disable(),

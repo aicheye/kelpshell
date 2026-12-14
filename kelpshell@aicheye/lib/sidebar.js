@@ -40,6 +40,7 @@ import {EDGE} from './edgefade.js';
 import {HOVER_MS, MOTION_MS, comeOut, goIn, goUnder, isLeaving} from './motion.js';
 import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
+import {discard} from './discard.js';
 import {picture} from './picture.js';
 import {Spring} from './spring.js';
 import {steadyLine} from './text.js';
@@ -1912,7 +1913,7 @@ class Minimap {
                     if (row._key && row._key === keyOf(spaces.indexOf(row._space)) && row._amount === row._built)
                         kept.set(row._space, row);
                     else
-                        row.destroy();
+                        discard(row);
                     return;
                 }
                 row._next = old.slice(index + 1).find(r => spaces.includes(r._space))?._space ?? null;
