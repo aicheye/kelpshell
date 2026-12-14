@@ -416,6 +416,10 @@ export default class Kelpshell extends Extension {
         this.rehearsal.add('control center', () => this.sidebar?.rehearseControlCenter());
         this.rehearsal.add('outputs', () => this.sidebar?.rehearseOutputs());
         this.rehearsal.add('background apps', () => this.sidebar?.rehearseBackground());
+        this.rehearsal.add('collapsed sidebar', () => {
+            this.sidebar?.warmCollapsed();
+            return null;
+        });
         this.rehearsal.enable();
         // The material is an inline style of the cards.
         this.backdrop.onChanged(() => this.rehearsal?.restart());
