@@ -3549,15 +3549,8 @@ class MediaCard {
         this._progress.add_style_class_name('kelp-media-progress');
         // Expanded, the time played and the length of the track are under
         // the bar, as in the details beside the collapsed card.
-        // Plain labels, not label(): digits never come from another font,
-        // so they need no fixed height or shift of steadyLine(). (The cut
-        // top and the pixel of the last time that a change of the time left
-        // came from the paint volume of text, see lib/textpad.js.)
-        this._elapsed = new St.Label({text: '', style_class: 'kelp-media-time', y_align: Clutter.ActorAlign.CENTER});
-        this._length = new St.Label({
-            text: '', style_class: 'kelp-media-time',
-            x_expand: true, x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.CENTER,
-        });
+        this._elapsed = label('', 'kelp-media-time');
+        this._length = label('', 'kelp-media-time', {x_expand: true, x_align: Clutter.ActorAlign.END});
         this._times = new St.BoxLayout({style_class: 'kelp-media-times', x_expand: true});
         this._times.add_child(this._elapsed);
         this._times.add_child(this._length);
