@@ -154,6 +154,15 @@ function menuSignature(menu) {
     }).join('\n');
 }
 
+// The rows of the power page, which the shell gives no icons.
+const POWER_ICONS = {
+    'Blank Screen': 'video-display-symbolic',
+    'Suspend': 'weather-clear-night-symbolic',
+    'Restart': 'system-reboot-symbolic',
+    'Power Off': 'system-shutdown-symbolic',
+    'Log Out': 'system-log-out-symbolic',
+};
+
 // --------------------------------------------------------------------- Focus
 
 // The end of Focus, in seconds since the epoch: kept by the shell across
@@ -591,7 +600,7 @@ export class ControlCenter extends SideMenu {
      * Wi-Fi toggle scans for networks while its page is shown, as it does
      * while its menu is open. A row that opens a window closes the panel.
      */
-    _mirrorPage(shellMenu, title, toggle = null) {
+    _mirrorPage(shellMenu, title, toggle = null, icons = null) {
         let poll = 0;
         let last = '';
         return {
@@ -634,6 +643,11 @@ export class ControlCenter extends SideMenu {
                         menu._add(row, () => item.activate(Clutter.get_current_event()));
                         continue;
                     }
+                    // Rows of the shell's without an icon can be given one
+                    // by their title, without its "…" (icons).
+                    const named = icons?.[state.title.replace(/…$/, '')];
+                    if (!state.gicon && named)
+                        state.gicon = themed(named);
                     const hasIcon = state.gicon !== null;
                     const row = menuRow({
                         icon: hasIcon ? state.gicon : false,
@@ -993,7 +1007,7 @@ export class ControlCenter extends SideMenu {
             // The shell looks which of them can be done each time its
             // power button is shown.
                 this._actions.forceUpdate();
-                this.push(this._mirrorPage(power, 'Power Off'));
+                this.push(this._mirrorPage(power, 'Power Off', null, POWER_ICONS));
             });
         }
         return footer;
