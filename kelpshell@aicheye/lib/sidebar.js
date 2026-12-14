@@ -8872,7 +8872,20 @@ export class Sidebar {
                 // meanwhile if they have not arrived.
                 if (a.waiting && a.elapsed >= a.cardsAt + COLLAPSE_MS)
                     return false;
-                a.elapsed += Math.min(dt * 1000, a.most);
+                const step = Math.min(dt * 1000, a.most);
+                a.elapsed += step;
+                // The cards take their other layout in the frame in which
+                // they start to move (_layoutNow). That work, 3 to 4 ms of
+                // a frame that took 11 to 12 ms at 2880x1920 and 120 Hz, is
+                // done once the frame before has been drawn, in the time
+                // the main loop has between two frames, and the cards
+                // start in the next frame however long it took.
+                if (a.early) {
+                    a.elapsed = Math.max(a.elapsed, a.cardsAt);
+                } else if (this._layoutLate && a.elapsed < a.cardsAt && a.elapsed + step >= a.cardsAt) {
+                    a.early = true;
+                    this._layoutAfterPaint(a);
+                }
                 // The curve of Clutter.AnimationMode.EASE_OUT_CUBIC, from
                 // start ms on.
                 const eased = (start, ms) => {
@@ -9073,6 +9086,7 @@ export class Sidebar {
         this._airpodsPopup.destroy();
         this._today.destroy();
         this._cancelPrepare();
+        this._cancelLayoutAfterPaint();
         for (const card of this._cards)
             card.destroy();
         this.focus.destroy();
@@ -9728,8 +9742,28 @@ export class Sidebar {
         this.reposition(true);
     }
 
+    /** _layoutNow() once the frame being drawn now has been drawn, for widening a. */
+    _layoutAfterPaint(a) {
+        this._cancelLayoutAfterPaint();
+        this._layoutPaintId = global.stage.connect('after-paint', () => {
+            this._cancelLayoutAfterPaint();
+            if (this._widening !== a)
+                return;
+            this._layoutNow();
+            // The first layout of the cards in their new style, there too.
+            this.actor?.get_allocation_box();
+        });
+    }
+
+    _cancelLayoutAfterPaint() {
+        if (this._layoutPaintId)
+            global.stage.disconnect(this._layoutPaintId);
+        this._layoutPaintId = 0;
+    }
+
     /** The cards take the layout of collapsed, if they wait for it. */
     _layoutNow() {
+        this._cancelLayoutAfterPaint();
         this._cancelPrepare();
         if (!this._layoutLate)
             return;
