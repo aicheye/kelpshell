@@ -210,13 +210,14 @@ class KelpBlurPass extends Clutter.OffscreenEffect {
     }
 });
 
-// kelp_tint: the tint. kelp_look: its strength, the saturation. kelp_fade:
+// kelp_tint: the tint. kelp_look: its strength, the saturation, and 1 when
+// the tint is light, 0 when it is dark. kelp_fade:
 // the x, in pixels of the offscreen texture, from which nothing of the layer
 // is drawn, and the x up to which all of it is. Two equal numbers draw all
 // of it everywhere.
 const DECLARATIONS = `${SHAPE_DECLARATIONS}
 uniform vec3 kelp_tint;
-uniform vec2 kelp_look;
+uniform vec3 kelp_look;
 uniform vec2 kelp_fade;
 `;
 // The picture is premultiplied: its alpha is how much of a window is under
@@ -226,11 +227,17 @@ uniform vec2 kelp_fade;
 //
 // The saturation has the weights of gdk_pixbuf_saturate_and_pixelate(),
 // which the wallpaper picture is made with.
+//
+// Under a light tint the windows give only their colour: each pixel is
+// moved to the grey of the tint before the mix, as lib/backdrop.js does to
+// the wallpaper, so a dark window under a card leaves it as light.
 const CODE = `{
     float kelp_a = cogl_color_out.a;
     vec3 kelp_c = kelp_a > 0.0 ? cogl_color_out.rgb / kelp_a : vec3(0.0);
     float kelp_grey = dot(kelp_c, vec3(0.30, 0.59, 0.11));
     kelp_c = clamp(vec3(kelp_grey) + (kelp_c - vec3(kelp_grey)) * kelp_look.y, 0.0, 1.0);
+    if (kelp_look.z > 0.5)
+        kelp_c = clamp(kelp_c + vec3(dot(kelp_tint, vec3(0.30, 0.59, 0.11)) - dot(kelp_c, vec3(0.30, 0.59, 0.11))), 0.0, 1.0);
     kelp_c = mix(kelp_c, kelp_tint, kelp_look.x);
     cogl_color_out = vec4(kelp_c * kelp_a, kelp_a);
     if (kelp_fade.x != kelp_fade.y)
@@ -254,7 +261,8 @@ class KelpGlassEffect extends CornerEffect {
 
     /** tint: [r, g, b] from 0 to 1. */
     setLook(tint, strength, saturation) {
-        this._look = {tint, values: [strength, saturation]};
+        const light = tint[0] * 0.30 + tint[1] * 0.59 + tint[2] * 0.11 > 0.5 ? 1 : 0;
+        this._look = {tint, values: [strength, saturation, light]};
         this._lookPipeline = null;
         this.queue_repaint();
     }
@@ -298,7 +306,7 @@ class KelpGlassEffect extends CornerEffect {
         this._lookPipeline = pipeline;
         pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_tint'), 3, 1,
             this._look.tint);
-        pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_look'), 2, 1,
+        pipeline.set_uniform_float(pipeline.get_uniform_location('kelp_look'), 3, 1,
             this._look.values);
     }
 });

@@ -168,7 +168,7 @@ $overview-dim: pick(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.10));
 // window need a flat background behind them to be read. A chip is a
 // capsule, has the line and the small shadow below, and its text is
 // $text-small at $chip-weight.
-$chip: pick(rgba(22, 24, 29, 0.94), rgba(225, 228, 233, 0.96));   // theme.tint and theme.tintLight
+$chip: pick(rgba(22, 24, 29, 0.94), rgba(232, 234, 238, 0.96));   // theme.tint and theme.tintLight
 $chip-weight: 600;
 $chip-padding: $space-2 $space-4;       // around the text of a label chip
 $chip-shadow: 0 2px 6px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
@@ -178,7 +178,7 @@ $chip-shadow: 0 2px 6px pick(rgba(0, 0, 0, 0.30), rgba(0, 0, 0, 0.16));
 /// colour, as St draws a single background.
 @function chip-state($percent) {
     $c: pick(color.mix(#ffffff, rgb(22, 24, 29), $percent),
-             color.mix(#000000, rgb(225, 228, 233), $percent));
+             color.mix(#000000, rgb(232, 234, 238), $percent));
     // Whole channels: St reads rgba() only with integers.
     @return rgba(math.round(color.channel($c, "red", $space: rgb)),
                  math.round(color.channel($c, "green", $space: rgb)),

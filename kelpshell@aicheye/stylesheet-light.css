@@ -498,7 +498,7 @@
    number and icons on a chip, as it follows the pointer over windows. It
    keeps the radius of the row it stands for. */
 .kelp-ws-drag {
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 9px;
   padding: 4px 6px;
@@ -509,7 +509,7 @@
 /* Over the top or bottom edge of a list of workspaces that scrolls, while
    more of it is that way: a chip with a chevron. */
 .kelp-ws-more {
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 99px;
   padding: 0 4px;
@@ -1954,7 +1954,7 @@
   border-radius: 99px;
   max-width: 320px;
   color: #23252a;
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
@@ -2279,7 +2279,7 @@
   border-radius: 99px;
   font-size: 12px;
   font-weight: 600;
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
   color: #23252a;
@@ -2375,7 +2375,7 @@
   padding: 2px;
   border-radius: 99px;
   border: 1px solid rgba(0, 0, 0, 0.1);
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
 }
 
@@ -2719,7 +2719,7 @@
 /* The close button and the tooltips lie on the screen being taken: chips
    (style/_theme.scss). */
 .kelp-shot .screenshot-ui-close-button {
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   color: rgba(0, 0, 0, 0.8);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
@@ -2727,12 +2727,12 @@
 }
 
 .kelp-shot .screenshot-ui-close-button:hover {
-  background-color: rgba(209, 212, 217, 0.96);
+  background-color: rgba(216, 218, 221, 0.96);
   color: #101114;
 }
 
 .kelp-shot .screenshot-ui-close-button:active {
-  background-color: rgba(189, 192, 196, 0.96);
+  background-color: rgba(195, 197, 200, 0.96);
 }
 
 .kelp-shot .screenshot-ui-close-button StIcon {
@@ -2740,7 +2740,7 @@
 }
 
 .kelp-shot .screenshot-ui-tooltip {
-  background-color: rgba(225, 228, 233, 0.96);
+  background-color: rgba(232, 234, 238, 0.96);
   border: 1px solid rgba(0, 0, 0, 0.1);
   border-radius: 99px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);

@@ -532,6 +532,11 @@ class KelpShadowBin extends St.Widget {
     }
 });
 
+/** The grey of 0xrrggbb, from 0 to 255. */
+function grey(rgb) {
+    return 0.30 * (rgb >> 16) + 0.59 * ((rgb >> 8) & 255) + 0.11 * (rgb & 255);
+}
+
 function parseColor(hex, fallback) {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
     return m ? parseInt(m[1], 16) : fallback;
@@ -541,7 +546,7 @@ function parseColor(hex, fallback) {
 export function themeTint(config) {
     const theme = config.values.theme;
     return isLight()
-        ? parseColor(theme.tintLight, 0xe1e4e9)
+        ? parseColor(theme.tintLight, 0xe8eaee)
         : parseColor(theme.tint, 0x16181d);
 }
 
@@ -826,7 +831,7 @@ export class Backdrop {
             path, info.get_attribute_uint64('time::modified'), info.get_size(), w, h,
             this._bgSettings.get_string('picture-options'),
             theme.saturation, theme.blur, theme.tintStrength, this._tint(), this._opacity(),
-            theme.curve ?? 1,
+            theme.curve ?? 1, 'grey',
         ].join('|');
         const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, key, -1);
         return GLib.build_filenamev([this._dir, `backdrop-${sum}.png`]);
@@ -949,13 +954,19 @@ export class Backdrop {
         const curve = Number(theme.curve);
         if (Number.isFinite(curve) && curve > 0 && curve !== 1)
             pb = this._curve(pb, curve);
+        // Under a light tint the wallpaper gives only its colour, and its
+        // lightness is the tint's, as the acrylic of Windows 11 sets its
+        // luminosity apart from its tint: a dark or saturated wallpaper
+        // then leaves the cards as light as a pale one.
+        const tint = this._tint();
+        if (grey(tint) > 127.5)
+            pb = this._toGrey(pb, grey(tint));
         while (sizes.length) {
             const [pw, ph] = sizes.pop();
             pb = pb.scale_simple(pw, ph, GdkPixbuf.InterpType.HYPER);
         }
 
         const strength = Math.max(0, Math.min(1, theme.tintStrength));
-        const tint = this._tint();
         pb = pb.composite_color_simple(w, h, GdkPixbuf.InterpType.BILINEAR,
             Math.round(255 * (1 - strength)), 64, tint, tint);
 
@@ -976,6 +987,32 @@ export class Backdrop {
             throw new Error(`cannot write ${path}`);
         }
         return path;
+    }
+
+    /**
+     * pb with every pixel moved by one amount on all three channels, so its
+     * grey (the weights of gdk_pixbuf_saturate_and_pixelate()) is target,
+     * from 0 to 255. Its colour, the differences between the channels,
+     * stays.
+     */
+    _toGrey(pb, target) {
+        const pixels = pb.get_pixels();
+        const channels = pb.get_n_channels();
+        const stride = pb.get_rowstride();
+        const width = pb.get_width();
+        const height = pb.get_height();
+        const clamp = v => Math.max(0, Math.min(255, Math.round(v)));
+        for (let y = 0; y < height; y++) {
+            for (let x = 0; x < width; x++) {
+                const at = y * stride + x * channels;
+                const shift = target - (0.30 * pixels[at] + 0.59 * pixels[at + 1] + 0.11 * pixels[at + 2]);
+                pixels[at] = clamp(pixels[at] + shift);
+                pixels[at + 1] = clamp(pixels[at + 1] + shift);
+                pixels[at + 2] = clamp(pixels[at + 2] + shift);
+            }
+        }
+        return GdkPixbuf.Pixbuf.new_from_bytes(new GLib.Bytes(pixels),
+            GdkPixbuf.Colorspace.RGB, pb.get_has_alpha(), 8, width, height, stride);
     }
 
     /**

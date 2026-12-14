@@ -61,7 +61,7 @@ export const DEFAULTS = {
     },
     theme: {
         tint: '#16181d',      // colour the blurred wallpaper is mixed toward, dark style
-        tintLight: '#e1e4e9', // the same in the light style
+        tintLight: '#e8eaee', // the same in the light style
         opacity: 0.95,        // of the cards: 1 = opaque
         tintStrength: 0.72,   // 0 = raw blurred wallpaper, 1 = flat tint
         saturation: 1.6,      // wallpaper colour boost before tinting
