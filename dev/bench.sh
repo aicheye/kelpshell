@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Measure what Kelpshell costs, in test shells of dev/headless.sh.
 #
-#   dev/bench.sh compare         stock GNOME Shell, then Kelpshell, each in a
+#   dev/bench.sh compare         Kelpshell, then stock GNOME Shell, each in a
 #                                fresh test shell with the same windows: CPU
 #                                and frames at rest, memory, and CPU, GPU and
 #                                frame times while one window draws every frame
@@ -89,9 +89,25 @@ open_windows() {
     done
 }
 
+# The frame rectangles of the test windows, by app id, as JSON.
+BENCH_WINDOWS="global.get_window_actors().map(a => a.meta_window).filter(w => w.get_title() === 'bench')"
+window_rects() {
+    js "JSON.stringify(Object.fromEntries($BENCH_WINDOWS.map(w => { const r = w.get_frame_rect(); return [w.get_gtk_application_id(), [r.x, r.y, r.width, r.height]]; })))"
+}
+
+# Give the test windows the frame rectangles of window_rects: the stock
+# shell's windows get the sizes Kelpshell's tiling gave them, so that both
+# shells hold client buffers of the same size.
+place_windows() {
+    js "const r = JSON.parse('$1'); for (const w of $BENCH_WINDOWS) { const x = r[w.get_gtk_application_id()]; if (x) w.move_resize_frame(true, ...x); } 1" > /dev/null
+}
+
 measure() {
     local label=$1 pid c0 c1 g0 g1 frames
     pid=$(shell_pid)
+    # Input, then the rest: after 5 s without input Kelpshell gives freed
+    # memory back (lib/heap.js), as it does when a user stops working.
+    headless key Shift_L
     sleep 3
     count_frames
     c0=$(cpu_ticks "$pid")
@@ -121,13 +137,17 @@ measure() {
 
 compare() {
     marks_tool
+    local rects
     echo "monitor $SIZE, frame budget $BUDGET ms, 6 windows"
-    KELP_STOCK=1 headless start "$SIZE" > /dev/null
-    open_windows 6
-    measure stock
     headless start "$SIZE" > /dev/null
     open_windows 6
+    sleep 2
+    rects=$(window_rects)
     measure kelpshell
+    KELP_STOCK=1 headless start "$SIZE" > /dev/null
+    open_windows 6
+    place_windows "$rects"
+    measure stock
 }
 
 interaction() {
