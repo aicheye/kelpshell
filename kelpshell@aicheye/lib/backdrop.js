@@ -831,7 +831,7 @@ export class Backdrop {
             path, info.get_attribute_uint64('time::modified'), info.get_size(), w, h,
             this._bgSettings.get_string('picture-options'),
             theme.saturation, theme.blur, theme.tintStrength, this._tint(), this._opacity(),
-            theme.curve ?? 1, 'grey',
+            theme.curve ?? 1, 'grey2',
         ].join('|');
         const sum = GLib.compute_checksum_for_string(GLib.ChecksumType.MD5, key, -1);
         return GLib.build_filenamev([this._dir, `backdrop-${sum}.png`]);
@@ -993,7 +993,9 @@ export class Backdrop {
      * pb with every pixel moved by one amount on all three channels, so its
      * grey (the weights of gdk_pixbuf_saturate_and_pixelate()) is target,
      * from 0 to 255. Its colour, the differences between the channels,
-     * stays.
+     * stays, but for a colour that would pass 0 or 255: that one is brought
+     * toward the grey until it fits, as the luminosity blend mode of CSS
+     * does, since a cut channel would leave the grey below target.
      */
     _toGrey(pb, target) {
         const pixels = pb.get_pixels();
@@ -1006,9 +1008,15 @@ export class Backdrop {
             for (let x = 0; x < width; x++) {
                 const at = y * stride + x * channels;
                 const shift = target - (0.30 * pixels[at] + 0.59 * pixels[at + 1] + 0.11 * pixels[at + 2]);
-                pixels[at] = clamp(pixels[at] + shift);
-                pixels[at + 1] = clamp(pixels[at + 1] + shift);
-                pixels[at + 2] = clamp(pixels[at + 2] + shift);
+                const c = [pixels[at] + shift, pixels[at + 1] + shift, pixels[at + 2] + shift];
+                const hi = Math.max(...c), lo = Math.min(...c);
+                let scale = 1;
+                if (hi > 255)
+                    scale = (255 - target) / (hi - target);
+                else if (lo < 0)
+                    scale = target / (target - lo);
+                for (let i = 0; i < 3; i++)
+                    pixels[at + i] = clamp(target + (c[i] - target) * scale);
             }
         }
         return GdkPixbuf.Pixbuf.new_from_bytes(new GLib.Bytes(pixels),
