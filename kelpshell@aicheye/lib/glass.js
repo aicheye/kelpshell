@@ -230,14 +230,25 @@ uniform vec2 kelp_fade;
 //
 // Under a light tint the windows give only their colour: each pixel is
 // moved to the grey of the tint before the mix, as lib/backdrop.js does to
-// the wallpaper, so a dark window under a card leaves it as light.
+// the wallpaper, so a dark window under a card leaves it as light. A
+// channel that would pass 0 or 1 is not cut, which would change the grey
+// again: the colour is brought toward the grey until it fits, as the
+// luminosity blend mode of CSS and PDF does.
 const CODE = `{
     float kelp_a = cogl_color_out.a;
     vec3 kelp_c = kelp_a > 0.0 ? cogl_color_out.rgb / kelp_a : vec3(0.0);
     float kelp_grey = dot(kelp_c, vec3(0.30, 0.59, 0.11));
     kelp_c = clamp(vec3(kelp_grey) + (kelp_c - vec3(kelp_grey)) * kelp_look.y, 0.0, 1.0);
-    if (kelp_look.z > 0.5)
-        kelp_c = clamp(kelp_c + vec3(dot(kelp_tint, vec3(0.30, 0.59, 0.11)) - dot(kelp_c, vec3(0.30, 0.59, 0.11))), 0.0, 1.0);
+    if (kelp_look.z > 0.5) {
+        float kelp_l = dot(kelp_tint, vec3(0.30, 0.59, 0.11));
+        kelp_c += vec3(kelp_l - dot(kelp_c, vec3(0.30, 0.59, 0.11)));
+        float kelp_hi = max(kelp_c.r, max(kelp_c.g, kelp_c.b));
+        float kelp_lo = min(kelp_c.r, min(kelp_c.g, kelp_c.b));
+        if (kelp_hi > 1.0)
+            kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * (1.0 - kelp_l) / (kelp_hi - kelp_l);
+        else if (kelp_lo < 0.0)
+            kelp_c = vec3(kelp_l) + (kelp_c - vec3(kelp_l)) * kelp_l / (kelp_l - kelp_lo);
+    }
     kelp_c = mix(kelp_c, kelp_tint, kelp_look.x);
     cogl_color_out = vec4(kelp_c * kelp_a, kelp_a);
     if (kelp_fade.x != kelp_fade.y)
