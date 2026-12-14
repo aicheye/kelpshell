@@ -104,6 +104,8 @@ place_windows() {
 
 measure() {
     local label=$1 pid c0 c1 g0 g1 frames
+    # Without $2, the rectangles of the windows are kept in MOVING for the
+    # next measure; with it, the windows get those rectangles.
     pid=$(shell_pid)
     # Input, then the rest: after 5 s without input Kelpshell gives freed
     # memory back (lib/heap.js), as it does when a user stops working.
@@ -122,7 +124,14 @@ measure() {
         "$(awk '/VmRSS/ {print int($2 / 1024)}' "/proc/$pid/status")" "$(gpu_mb "$pid")"
 
     headless run gjs "$BENCH/anim.js" Moving > /dev/null 2>&1 &
-    sleep 4
+    sleep 2
+    # The drawing window too gets Kelpshell's size in the stock shell.
+    if [[ -n "${2:-}" ]]; then
+        place_windows "$2"
+    else
+        MOVING=$(window_rects)
+    fi
+    sleep 2
     count_frames
     c0=$(cpu_ticks "$pid")
     g0=$(gpu_ns "$pid")
@@ -147,7 +156,7 @@ compare() {
     KELP_STOCK=1 headless start "$SIZE" > /dev/null
     open_windows 6
     place_windows "$rects"
-    measure stock
+    measure stock "$MOVING"
 }
 
 interaction() {
