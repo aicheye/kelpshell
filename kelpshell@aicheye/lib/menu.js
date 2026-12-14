@@ -56,12 +56,6 @@ export function openMenuRects() {
 }
 
 /** Whether a menu is open. */
-/** Close every open menu, as when a dialog dims the screen under it. */
-export function closeAllMenus() {
-    for (const menu of [...openMenus])
-        menu.close();
-}
-
 export function anyMenuOpen() {
     return openMenus.size > 0;
 }
@@ -172,6 +166,10 @@ export class SideMenu {
         // row that comes or goes changes it.
         this._box.connect('notify::height', () => this._place());
         Main.layoutManager.addTopChrome(this._overlay);
+        // Under the dialogs of the shell, so a dialog opened from the menu
+        // (Restart… on the power page) dims it with the rest of the screen,
+        // and the menu is there as it was once the dialog closes.
+        Main.uiGroup.set_child_below_sibling(this._overlay, Main.layoutManager.modalDialogGroup);
     }
 
     destroy() {
