@@ -322,6 +322,27 @@ class KelpGlassEffect extends CornerEffect {
     }
 });
 
+// The size steps of a layer's offscreen buffer, in units of the layer.
+const BUFFER_STEP = 64;
+
+/**
+ * Rounds the paint volume of a layer up to BUFFER_STEP, for the effect that
+ * follows it. Clutter makes a new offscreen buffer, framebuffer and pipeline
+ * whenever the paint volume of an effect's actor changes its size by a
+ * pixel, and a card whose width or height eases made new ones in every
+ * frame: 106 in one collapse of the sidebar. The shader cuts the layer to
+ * its own size (see _shape), so what is drawn is the same.
+ */
+const BufferSteps = GObject.registerClass(
+class KelpBufferSteps extends Clutter.Effect {
+    vfunc_modify_paint_volume(volume) {
+        const step = n => Math.ceil(n / BUFFER_STEP) * BUFFER_STEP;
+        volume.set_width(step(volume.get_width()));
+        volume.set_height(step(volume.get_height()));
+        return true;
+    }
+});
+
 /**
  * The picture as a layer shows it. A clone has the paint volume of its
  * source, here the whole picture at the size of the monitor, and a redraw is
@@ -761,6 +782,7 @@ class KelpGlassLayer extends Clutter.Actor {
     _init() {
         super._init({reactive: false, clip_to_allocation: true, visible: false});
         this._effect = new GlassEffect();
+        this.add_effect(new BufferSteps());
         this.add_effect(this._effect);
         this._picture = null;
         this._view = null;
