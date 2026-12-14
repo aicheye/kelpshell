@@ -27,9 +27,11 @@
 // open() running for the first time.
 //
 // One popup is shown at a time, when nothing has been pressed or moved for
-// IDLE_MS, so the 10 to 60 ms each takes do not delay input, and none
-// while a monitor shows a fullscreen window, a video whose frames they
-// would drop. A popup that
+// IDLE_MS, so the 10 to 60 ms each takes do not delay input, and the stage
+// has drawn no frame for QUIET_MS, so they do not hold back a frame of an
+// animation: one that no input started, a window an app opens, or one that
+// runs longer than IDLE_MS after its input. None while a monitor shows a
+// fullscreen window, a video whose frames they would drop. A popup that
 // was opened before its turn is left out, and one that is opened during its
 // turn is given back at once (endRehearsal).
 //
@@ -52,6 +54,11 @@ const IDLE_MS = 400;
 const PAUSE_MS = 150;
 // ms after which a popup is hidden again whatever has been drawn.
 const LIMIT_MS = 500;
+// ms without a frame drawn before a popup is drawn.
+const QUIET_MS = 150;
+// ms a popup waits for that at most: a window that draws all the time, a
+// video that is not fullscreen, would hold it back for good.
+const QUIET_WAIT_MS = 10000;
 
 // The popup that is shown now: {actor, end()}.
 let current = null;
@@ -81,6 +88,10 @@ export class Rehearsal {
         this._paintId = 0;
         this._watch = 0;
         this._enabled = false;
+        this._lastPaint = 0;       // monotonic us of the last frame, while popups wait
+        this._quietSince = 0;      // when the next popup began to wait for a still stage
+        this._stillId = 0;
+        this._stillWait = 0;
     }
 
     /**
@@ -162,7 +173,9 @@ export class Rehearsal {
             this._monitor.remove_watch(this._watch);
         this._watch = 0;
         this._startId = 0;
+        this._stillWait = 0;
         this._queue = [];
+        this._stopWatchingFrames();
     }
 
     _later(ms, fn) {
@@ -176,13 +189,28 @@ export class Rehearsal {
         return id;
     }
 
+    /** No popup waits: the frames need not be watched. */
+    _stopWatchingFrames() {
+        if (this._stillId)
+            global.stage.disconnect(this._stillId);
+        this._stillId = 0;
+        this._quietSince = 0;
+    }
+
     _next() {
-        if (this._queue.length === 0 || current)
+        if (this._queue.length === 0) {
+            if (!current)
+                this._stopWatchingFrames();
+            return;
+        }
+        if (current)
             return;
         // Not over a fullscreen window: nothing pressed for a while there
         // is a video, and a rehearsal of up to 60 ms dropped its frames.
         // The end of the fullscreen window calls this again.
         if (this._anyFullscreen())
+            return;
+        if (!this._still())
             return;
         if (this._monitor.get_idletime() < IDLE_MS) {
             // Called once, when nothing was pressed or moved for IDLE_MS.
@@ -196,6 +224,7 @@ export class Rehearsal {
             }
             return;
         }
+        this._quietSince = 0;
         const {name, prepare} = this._queue.shift();
         let popup = null;
         try {
@@ -210,6 +239,31 @@ export class Rehearsal {
             return;
         }
         this._show(actor, popup.isOpen, popup.inner && popup.inner !== actor ? popup.inner : null);
+    }
+
+    /**
+     * Whether the stage has drawn no frame for QUIET_MS, or a popup has
+     * waited QUIET_WAIT_MS for that. If not, _next() is called again later.
+     */
+    _still() {
+        if (!this._stillId) {
+            this._stillId = global.stage.connect('after-paint', () => {
+                this._lastPaint = GLib.get_monotonic_time();
+            });
+        }
+        const now = GLib.get_monotonic_time();
+        this._quietSince ||= now;
+        const quiet = (now - this._lastPaint) / 1000;
+        if (quiet >= QUIET_MS || (now - this._quietSince) / 1000 >= QUIET_WAIT_MS)
+            return true;
+        // One call waits at a time.
+        if (!this._stillWait) {
+            this._stillWait = this._later(Math.max(1, Math.ceil(QUIET_MS - quiet)), () => {
+                this._stillWait = 0;
+                this._next();
+            });
+        }
+        return false;
     }
 
     _show(actor, isOpen, inner) {
