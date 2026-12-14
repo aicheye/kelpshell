@@ -376,6 +376,7 @@ export default class Kelpshell extends Extension {
         this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
         this.paintDebug = new PaintDebug();
+        this.paintDebug.tiling = this.tiling;
 
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
