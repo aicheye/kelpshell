@@ -44,6 +44,7 @@ import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
+import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {adjustAnimationTime} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 
@@ -655,10 +656,20 @@ export class Overview {
             width: all.width, height: all.height,
             clip_to_allocation: true,
         });
-        base.add_child(new Clutter.Clone({
-            source: Main.layoutManager._backgroundGroup,
-            x: -all.x, y: -all.y,
-        }));
+        // A wallpaper of its own for each monitor, from the shell's cache.
+        // A clone of the shell's wallpaper is drawn with the parts Mutter
+        // culls under opaque windows left out (meta-background-content.c
+        // keeps them out in a clone's paint too), and the windows showed
+        // through the overview there.
+        const managers = Main.layoutManager.monitors.map((m, i) => {
+            const manager = new Background.BackgroundManager({
+                container: base, monitorIndex: i, controlPosition: false,
+            });
+            manager.connect('changed', () => manager.backgroundActor.set_position(m.x - all.x, m.y - all.y));
+            manager.backgroundActor.set_position(m.x - all.x, m.y - all.y);
+            return manager;
+        });
+        base.connect('destroy', () => managers.forEach(manager => manager.destroy()));
         Main.uiGroup.insert_child_above(base, global.window_group);
         this._base = base;
     }
