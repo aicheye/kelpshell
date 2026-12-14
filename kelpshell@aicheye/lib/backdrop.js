@@ -56,6 +56,16 @@ const CACHE_KEEP = 6;     // pictures kept in the cache that are not shown now
 // laid out around the wrapper.
 
 const shadowCache = new Map();   // spec as text -> {pad, sliceX, sliceY, endX, endY, contents}
+// The most textures kept: a card shorter than the textures are made for has
+// textures of its own size, and one whose height eases passes through many
+// sizes. The textures of the most recently used sizes are kept.
+const SHADOW_CACHE_MAX = 48;
+// The sizes a box that small gets textures for, in texels: its own size
+// rounded up to a step. A card whose height eases in 25 frames then needs
+// about a quarter as many, and the next time it eases they are there. The
+// textures are squeezed into the box (SoftShadow), by at most
+// SHADOW_SIZE_STEP - 1 texels of a hundred or more, which does not show.
+const SHADOW_SIZE_STEP = 4;
 
 /** Blur a row-major Float32Array with a box of the given odd width, along x or y. */
 function boxBlur(src, size, width, vertical) {
@@ -110,8 +120,12 @@ function shadowBody(radius, blur, y) {
 function shadowTextures(radius, blur, y, alpha, boxW = 0, boxH = 0) {
     const key = [radius, blur, y, alpha, boxW, boxH].join(' ');
     let entry = shadowCache.get(key);
-    if (entry)
+    if (entry) {
+        // The most recently used last.
+        shadowCache.delete(key);
+        shadowCache.set(key, entry);
         return entry;
+    }
 
     // Three box blurs of width w are close to a Gaussian with
     // sigma^2 = (w^2 - 1) / 4, and reach 3 (w - 1) / 2 pixels.
@@ -169,7 +183,19 @@ function shadowTextures(radius, blur, y, alpha, boxW = 0, boxH = 0) {
         ],
     };
     shadowCache.set(key, entry);
+    // A shadow that shows an entry keeps its textures.
+    for (const old of shadowCache.keys()) {
+        if (shadowCache.size <= SHADOW_CACHE_MAX)
+            break;
+        shadowCache.delete(old);
+    }
     return entry;
+}
+
+/** The size in texels a box of b texels gets textures for, 0 for the shared ones. */
+function ownSize(b, body) {
+    const size = Math.max(1, Math.ceil(b / SHADOW_SIZE_STEP) * SHADOW_SIZE_STEP);
+    return b < body && size < body ? size : 0;
 }
 
 const SoftShadow = GObject.registerClass(
@@ -221,7 +247,7 @@ class KelpSoftShadow extends Clutter.Actor {
      */
     _fit(w, h) {
         const bw = Math.round(w / this._texel), bh = Math.round(h / this._texel);
-        this._fitOwn(bw < this._body ? Math.max(1, bw) : 0, bh < this._body ? Math.max(1, bh) : 0);
+        this._fitOwn(ownSize(bw, this._body), ownSize(bh, this._body));
     }
 
     /** ownW, ownH: the size of the box in texels where it is too small, else 0. */
