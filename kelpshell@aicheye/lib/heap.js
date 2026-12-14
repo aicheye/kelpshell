@@ -14,6 +14,7 @@
 // until the next one; or, when nothing has been drawn for QUIET_MS, at once.
 
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 
 import {loadNative, nativeObject} from './native.js';
 
@@ -33,7 +34,11 @@ export class HeapTrim {
         if (!this._heap)
             return;
         this._paintId = this._idleId = this._quietId = 0;
-        this._heap.emit('watch', global.stage);
+        // A shell that loaded the module before it had 'watch' keeps that
+        // one until the next login.
+        this._watches = GObject.signal_lookup('watch', this._heap.constructor.$gtype) !== 0;
+        if (this._watches)
+            this._heap.emit('watch', global.stage);
         this._monitor = global.backend.get_core_idle_monitor();
         this._watch = this._monitor.add_idle_watch(IDLE_MS, () => this._trim());
     }
@@ -43,7 +48,8 @@ export class HeapTrim {
             this._monitor.remove_watch(this._watch);
         this._watch = 0;
         this._cancel();
-        this._heap?.emit('unwatch');
+        if (this._watches)
+            this._heap?.emit('unwatch');
         this._heap = null;
     }
 
