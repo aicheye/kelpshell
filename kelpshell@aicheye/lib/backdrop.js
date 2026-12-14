@@ -1233,7 +1233,11 @@ export class Backdrop {
         // The bin the actor is in draws the material.
         if (this.glass.active && this._live.has(actor))
             return 'background-color: transparent;';
-        if (this._live.has(actor) && this._plain())
+        // Without the live blur a surface that floats over the windows is
+        // the flat tint, as the cards are: the picture of the wallpaper
+        // over a white window was a hole in it. The pieces of a bin of
+        // fill() (an OSD, a menu, a dialog) are such a surface too.
+        if (this._plain() && (this._live.has(actor) || this._filled.has(actor.get_parent())))
             return this._flat();
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         // An actor that has never been allocated reports an infinite box.
