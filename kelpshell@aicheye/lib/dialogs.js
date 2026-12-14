@@ -132,6 +132,13 @@ export class Dialogs {
             wrapper.set_child(box);
             dialog.add_child(wrapper);
         });
+        // _unwrap gave the box the scale of the wrapper. The wrapper takes
+        // it back, where _opened resets it: a box left at CLOSE_SCALE by
+        // the last close, kept through a reload, was smaller than its
+        // material, with its border 8 px inside the card's edge.
+        wrapper.set_pivot_point(...box.get_pivot_point());
+        wrapper.set_scale(...box.get_scale());
+        box.set_scale(1, 1);
         this._backdrop.fill(wrapper);
         box.add_style_class_name('kelp-dialog');
         dialog._dialog = wrapper;
