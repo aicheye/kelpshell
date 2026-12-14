@@ -8,11 +8,14 @@
 //
 // The word trace-text logs each frame in which a text of the shell's own
 // actors (not the windows) changed and its old or new paint volume is not
-// wholly inside the region that frame repaints.
+// wholly inside the region that frame repaints. A word topic-NAME logs
+// Mutter's debug topic NAME (Meta.DebugTopic), e.g. topic-backend, which
+// has the age of each reused buffer.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Mtk from 'gi://Mtk';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -23,6 +26,7 @@ export class PaintDebug {
     constructor() {
         this._set = 0;
         this._traceId = 0;
+        this._topics = 0;
         this._last = new Map();   // Clutter.Text -> {text, box} at its last paint
         this._file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), FILE]));
         try {
@@ -49,7 +53,16 @@ export class PaintDebug {
         }
         let flags = 0;
         this._trace(words.includes('trace-text'));
-        for (const word of words.filter(w => w !== 'trace-text')) {
+        let topics = 0;
+        for (const word of words.filter(w => w.startsWith('topic-'))) {
+            const topic = Meta.DebugTopic[word.slice(6).toUpperCase().replace(/-/g, '_')];
+            if (topic === undefined)
+                console.warn(`kelpshell: paint debug: no topic ${word}`);
+            else
+                topics |= topic;
+        }
+        this._setTopics(topics);
+        for (const word of words.filter(w => w !== 'trace-text' && !w.startsWith('topic-'))) {
             const flag = Clutter.DrawDebugFlag[word.toUpperCase().replace(/-/g, '_')];
             if (flag === undefined)
                 console.warn(`kelpshell: paint debug: no flag ${word}`);
@@ -69,6 +82,22 @@ export class PaintDebug {
         this._set = flags;
         console.log(`kelpshell: paint debug flags ${flags}`);
         global.stage.queue_redraw();
+    }
+
+    _setTopics(topics) {
+        if (topics === this._topics)
+            return;
+        for (const topic of Object.values(Meta.DebugTopic)) {
+            // VERBOSE is -1, every topic: only the single ones are set.
+            if (typeof topic !== 'number' || topic <= 0 || (topic & (topic - 1)) !== 0)
+                continue;
+            if ((this._topics & topic) && !(topics & topic))
+                Meta.remove_verbose_topic(topic);
+            if ((topics & topic) && !(this._topics & topic))
+                Meta.add_verbose_topic(topic);
+        }
+        this._topics = topics;
+        console.log(`kelpshell: paint debug topics ${topics}`);
     }
 
     _trace(on) {
@@ -131,6 +160,7 @@ export class PaintDebug {
         this._monitor?.cancel();
         this._monitor = null;
         this._trace(false);
+        this._setTopics(0);
         this._apply(0);
     }
 }
