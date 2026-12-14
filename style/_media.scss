@@ -3,19 +3,23 @@
 /* ---------- media ---------- */
 
 /* The card padding and the padding of .kelp-media-jump leave room for the
-   hover fill around the cover. Less padding at the bottom, where the
-   buttons' own padding is: the cover and the button icons are then the
-   same distance from the card's edge. */
+   hover fill around the cover. The padding is the same on every side, so
+   the fills of the jump and of the buttons have corners of one centre with
+   the card's ($radius-media-row). The buttons' own padding above and below
+   is that of the jump: the cover and the button icons are the same distance
+   from the card's edge. */
+$media-padding: $space-4;
+$radius-media-row: inset($radius-card, $media-padding, $border);  // 7
 .kelp-media {
-  padding: $space-4 $space-4 $space-2 $space-4;
+  padding: $media-padding;
   spacing: $space-2;
 }
 .kelp-media-head {
   spacing: $space-4;
 }
-/* The cover in it is slightly round, one centre with the jump's corners. */
+/* The cover in it is slightly round. */
 .kelp-media-jump {
-  border-radius: 8px; /* own: around the cover */
+  border-radius: $radius-media-row;
   padding: $space-2;
   transition-duration: $motion;
 }
@@ -29,7 +33,7 @@
 .kelp-media-cover {
   width: 40px;
   height: 40px;
-  border-radius: 8px - $space-2; /* own: one centre with .kelp-media-jump */
+  border-radius: 4px; /* own: slightly round, user choice */
   background-color: $fill-hover;
 }
 .kelp-media-cover-icon {
@@ -69,8 +73,8 @@
   spacing: $space-1;
 }
 .kelp-media-button {
-  border-radius: 8px; /* own: as .kelp-media-jump */
-  padding: $space-3 $space-4;
+  border-radius: $radius-media-row;
+  padding: $space-2 $space-4;
 }
 .collapsed .kelp-media-button {
   padding: $space-3;
