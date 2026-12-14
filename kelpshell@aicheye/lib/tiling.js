@@ -6953,6 +6953,9 @@ export class Tiling {
             this._untrack(win, true);
         else
             this._retile(win);
+        // The minimap dims the icon of a minimized window, also of one on
+        // no strip, which the lines above do not report.
+        this._changed();
     }
 
     _onFullscreen(win) {

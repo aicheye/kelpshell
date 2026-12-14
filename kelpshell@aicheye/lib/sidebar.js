@@ -1782,7 +1782,9 @@ class Minimap {
 
         const attention = w => w.urgent || w.demands_attention;
         const cast = w => this._sidebar.privacy?.castOf(w) ?? null;
-        const ids = wins => wins.map(w => [w.get_id(), attention(w), cast(w)]);
+        // The icon of a minimized window is dimmed: a window minimized or
+        // brought back in its place (Super+Shift+W) builds the rows again.
+        const ids = wins => wins.map(w => [w.get_id(), attention(w), cast(w), w.minimized]);
         // With the workspaces themselves: after a window has gone to the
         // next workspace and the one it left is removed, the rows show the
         // same icons under the same numbers, and stand for other
