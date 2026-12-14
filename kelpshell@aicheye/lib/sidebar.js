@@ -1925,9 +1925,15 @@ class Minimap {
         this._rows.remove_transition('tail');
         if (ease) {
             let added = 0;
+            // A kept row that is still easing starts again from where it
+            // is, with the rows built here. On a timeline of its own, from
+            // the switch before, it kept moving while the new rows were
+            // held for their first frames, and the rows' heights, eased on
+            // different curves, did not add up to the card's: at switches
+            // 80 ms apart the card got up to 17 px lower and higher again.
             for (const row of built) {
                 added += heights.has(row._space) ? 0 : 1;
-                if (!kept.has(row._space))
+                if (!kept.has(row._space) || row.grow < 1)
                     row.growFrom(heights.get(row._space) ?? 0);
             }
             tail -= added * spacing;
