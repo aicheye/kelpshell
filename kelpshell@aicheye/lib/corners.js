@@ -589,7 +589,14 @@ class MaskedWindow {
         // mask made from that width was cut in the wrong place.
         const sx = width / units[0];
         const sy = height / units[1];
-        const f = shape.frame.map((v, i) => v * (i % 2 ? sy : sx));
+        // A pixel in from the frame on each side. A window drawn at
+        // another scale than 1 (the strip draws one without focus at 0.99)
+        // falls between pixels, and Mutter samples the buffer and the mask
+        // each on its own: the pixel at the edge took half of the row the
+        // client draws past its frame, a black line along the sides of
+        // Ghostty and 1Password. The outline stays on the frame and covers
+        // that pixel.
+        const f = shape.frame.map((v, i) => v * (i % 2 ? sy : sx) + (i < 2 ? 1 : -1));
         const limit = r => Math.max(0, Math.min(r * sx, (f[2] - f[0]) / 2, (f[3] - f[1]) / 2));
         const radii = [limit(shape.topRadius), limit(shape.radius)];
         const key = `${width},${height},${f.join(',')},${radii.join(',')}`;
