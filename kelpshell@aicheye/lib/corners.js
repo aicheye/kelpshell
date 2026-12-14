@@ -149,6 +149,18 @@ let shade = null;
  */
 export function setShade(value) {
     shade = value;
+    nativeOverlays()?.emit('shade', !!value,
+        ...value ? [value.x0, value.ramp, value.x1, value.y0, value.y1, ...value.color, value.strength]
+            : [0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+// A KelpOverlay of the native module (native/overlay.c), whose signals
+// reach every overlay: the shade and paintAlone(). null without the module.
+let overlays;
+
+function nativeOverlays() {
+    overlays ??= nativeObject('KelpOverlay');
+    return overlays;
 }
 
 /**
@@ -218,10 +230,12 @@ let alonePaints = 0;
 /** Run a paint of a window that shows the window by itself. */
 export function paintAlone(paint) {
     alonePaints++;
+    overlays?.emit('alone', 1);
     try {
         paint();
     } finally {
         alonePaints--;
+        overlays?.emit('alone', -1);
     }
 }
 
@@ -349,32 +363,58 @@ function drawMask(width, height, bounds, radii) {
  * offscreen buffer of CornerEffect does. An overlay made with alone: true
  * is of a picture of the window, a thumbnail, and draws no shade.
  */
+function overlayPipeline() {
+    overlaySnippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
+        SHAPE_DECLARATIONS + SHADE_DECLARATIONS, OVERLAY_CODE);
+    const pipeline = Cogl.Pipeline.new(coglContext());
+    pipeline.set_layer_texture(0, white());
+    pipeline.add_snippet(overlaySnippet);
+    return pipeline;
+}
+
+/**
+ * The overlay. With the native module its content (a KelpOverlay) paints
+ * it, and the actor has no paint of its own in JavaScript: Clutter paints
+ * every actor in the redraw clip on every frame, and a paint vfunc in
+ * JavaScript took about 200 us of CPU time per frame with seven windows
+ * (see native/overlay.c). CornerOverlay.create() makes the one there is.
+ */
 export const CornerOverlay = GObject.registerClass(
 class KelpCornerOverlay extends Clutter.Actor {
+    static create(params = {}) {
+        if (nativeOverlays())
+            return new CornerOverlay(params);
+        return new ScriptOverlay(params);
+    }
+
     _init({alone = false} = {}) {
         super._init({reactive: false});
         this._alone = alone;
         this._shape = null;
+        if (this.constructor === CornerOverlay) {
+            this._native = nativeObject('KelpOverlay');
+            this._native.emit('setup', overlayPipeline(), alone);
+            this.set_content(this._native);
+        }
     }
 
     /** As CornerEffect.setShape. */
     setShape(frame, radius, line, outlineWidth = 1, topRadius = radius) {
         this._shape = {frame, radius, topRadius, line: line ?? [0, 0, 0, 0], outlineWidth};
         this._uniformKey = null;
+        this._native?.emit('shape', ...frame, radius, topRadius, ...this._shape.line, outlineWidth);
         this.queue_redraw();
     }
+});
 
+/** The overlay without the native module, painted here. */
+const ScriptOverlay = GObject.registerClass(
+class KelpScriptOverlay extends CornerOverlay {
     vfunc_paint_node(root, _paintContext) {
         const shape = this._shape;
         if (!shape)
             return;
-        if (!this._pipeline) {
-            overlaySnippet ??= Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT,
-                SHAPE_DECLARATIONS + SHADE_DECLARATIONS, OVERLAY_CODE);
-            this._pipeline = Cogl.Pipeline.new(coglContext());
-            this._pipeline.set_layer_texture(0, white());
-            this._pipeline.add_snippet(overlaySnippet);
-        }
+        this._pipeline ??= overlayPipeline();
         const pipeline = this._pipeline;
         const f = shape.frame;
         const scale = Math.max(1, Math.round(this.get_resource_scale()));
@@ -536,7 +576,7 @@ class MaskedWindow {
     constructor(actor, surface) {
         this._actor = actor;
         this._texture = actor.get_texture();
-        this._overlay = new CornerOverlay();
+        this._overlay = CornerOverlay.create();
         this._overlay.add_constraint(new Clutter.BindConstraint({
             source: actor, coordinate: Clutter.BindCoordinate.SIZE,
         }));

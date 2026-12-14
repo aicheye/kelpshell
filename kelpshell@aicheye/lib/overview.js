@@ -1096,7 +1096,7 @@ export class Overview {
             // longer (8 windows, 2560x1440).
             clone.opacity = 254;
             clone.offscreen_redirect = 0;
-            node.corners = new CornerOverlay({alone: true});
+            node.corners = CornerOverlay.create({alone: true});
             node.corners.add_constraint(new Clutter.BindConstraint({
                 source: box, coordinate: Clutter.BindCoordinate.SIZE,
             }));
