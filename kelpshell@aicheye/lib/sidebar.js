@@ -23,7 +23,6 @@ import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
-import {Slider} from 'resource:///org/gnome/shell/ui/slider.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, airpodsIcon, airpodsSymbol} from './airpods.js';
@@ -31,7 +30,7 @@ import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus, brightnessShown} from './control.js';
 import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
-import {DISCLOSURE_MS, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
+import {DISCLOSURE_MS, Slider, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
 import {Thumbnail} from './corners.js';
