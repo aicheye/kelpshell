@@ -446,7 +446,7 @@ export function convertCurrency({amount, from, to}, rates) {
     const date = GLib.DateTime.new_from_unix_local(Math.round(data.updated)).format('%-d %b %Y');
     return {
         title: `${money(value)} ${to}`,
-        subtitle: `${money(amount)} ${from} =  ·  rates from ${date}`,
+        subtitle: `${money(amount)} ${from}  ·  rates from ${date}`,
         copy: money(value),
         icon,
     };
