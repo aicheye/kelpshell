@@ -472,6 +472,26 @@ const EaseRow = GObject.registerClass({
         holdTransitions(this, ['grow']);
     }
 
+    /** The height of what is in the row, whatever share of it is shown. */
+    contentHeight(forWidth) {
+        return super.vfunc_get_preferred_height(forWidth)[1];
+    }
+
+    /**
+     * What is in the row changes its height by a swipe (Minimap._morphRow)
+     * while the row eases: the ease starts that much higher or lower too,
+     * so the row takes all of the change at once, as the row the swipe
+     * goes to or leaves does. Taking a share of it, by the ease, the two
+     * rows were up to 3 px more than the card had at swipes in a row.
+     */
+    morph(change) {
+        const width = this.width;
+        const before = this.grow < 1 && !this._closing ? this.contentHeight(width) : null;
+        change();
+        if (before !== null)
+            this._from += this.contentHeight(width) - before;
+    }
+
     /** Whether the row is on its way out, see close(). */
     get closing() {
         return this._closing === true;
@@ -2848,6 +2868,14 @@ class Minimap {
     _morphRow(row, amount, focus) {
         if (!row?._cellBox || !row._number || row._amount === amount)
             return;
+        if (row.morph)
+            row.morph(() => this._drawBetween(row, amount, focus));
+        else
+            this._drawBetween(row, amount, focus);
+    }
+
+    /** The row between its two forms by amount, see _morphRow. */
+    _drawBetween(row, amount, focus) {
         row._amount = amount;
         const k = scaleFactor();
         // A whole pixel. An actor is laid out on whole pixels, rounded
