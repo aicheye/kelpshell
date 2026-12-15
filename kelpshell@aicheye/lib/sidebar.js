@@ -9403,7 +9403,8 @@ export class Sidebar {
             slot.gap = c.gap * scaleFactor();
         this.actor.set_position(monitor.x, monitor.y);
         this.actor.height = monitor.height;
-        this.actor.remove_all_transitions();
+        // The slide in after an unlock (lib/peel.js) is left running: a
+        // monitor change at resume stopped it at opacity 0.
         // The strut is the room the windows leave for the cards. It takes
         // its new width in one step: at the start of an animation when it
         // gets narrower, at the end when it gets wider.
