@@ -30,6 +30,14 @@
 // What a password manager copies is left out. Such a program marks its
 // selection with the type x-kde-passwordManagerHint.
 //
+// 1Password 8.12 copies through X11 and lists the targets
+// text/plain;charset=utf-8 and text/plain;charset=UTF-8, but answers only
+// UTF8_STRING. Chrome on Wayland asks for text/plain and pastes nothing.
+// Such a copy is read as UTF8_STRING and put back on the clipboard as
+// text/plain;charset=utf-8, which Mutter also offers to X11 clients as
+// UTF8_STRING. 1Password then no longer owns the clipboard, so the shell
+// clears it after SECRET_MS, 1Password's own default, or at the lock.
+//
 // The paste is a key press on a virtual keyboard: Ctrl+V, or Ctrl+Shift+V
 // for a terminal.
 //
@@ -104,6 +112,7 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 const TEXT_TYPES = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain', 'STRING', 'TEXT'];
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/bmp', 'image/gif'];
 const SECRET_TYPE = 'x-kde-passwordManagerHint';
+const SECRET_MS = 90000;
 
 const MAX_TEXT = 500000;            // characters
 const MAX_IMAGE = 16 * 1024 * 1024; // bytes
@@ -197,6 +206,8 @@ export class Clipboard {
         this._selected = 0;
         this._serial = 0;
         this._pasteId = 0;
+        this._secret = null;      // the source that holds a password copy again
+        this._secretId = 0;
         this._watchId = 0;
         this._keys = new Map();   // mutter action id -> {name, accel, run}
         this._caret = null;       // {focus, rect}: the text cursor last reported
@@ -214,7 +225,7 @@ export class Clipboard {
         this._entries = clipStore.saved;
         this._selection = global.display.get_selection();
         this._selection.connectObject('owner-changed',
-            (_s, type) => this._onOwnerChanged(type), this);
+            (_s, type, source) => this._onOwnerChanged(type, source), this);
         // The text cursor of the focused window, in stage coordinates, from
         // clients that have the text-input protocol.
         Main.inputMethod.connectObject('cursor-location-changed',
@@ -366,6 +377,9 @@ export class Clipboard {
         this._pasteId = 0;
         this._serial++;
         this._selection.disconnectObject(this);
+        if (this._secret)
+            this._selection.unset_owner(Meta.SelectionType.SELECTION_CLIPBOARD, this._secret);
+        this._forgetSecret();
         this._selection = null;
         Main.inputMethod.disconnectObject(this);
         this._unwatchTextFocus();
@@ -475,14 +489,21 @@ export class Clipboard {
         return Number.isFinite(n) ? Math.max(1, Math.min(200, Math.round(n))) : 25;
     }
 
-    _onOwnerChanged(type) {
+    _onOwnerChanged(type, source) {
         if (type !== Meta.SelectionType.SELECTION_CLIPBOARD)
             return;
         // An answer that arrives after the next copy is dropped.
         const serial = ++this._serial;
-        const types = this._selection.get_mimetypes(type);
-        if (types.includes(SECRET_TYPE))
+        if (source && source === this._secret)
             return;
+        this._forgetSecret();
+        const types = this._selection.get_mimetypes(type);
+        if (types.includes(SECRET_TYPE)) {
+            // Only an X11 source lists TARGETS.
+            if (types.includes('TARGETS') && types.includes('UTF8_STRING'))
+                this._copySecret(serial);
+            return;
+        }
         const clipboard = St.Clipboard.get_default();
         if (types.some(t => TEXT_TYPES.includes(t))) {
             clipboard.get_text(St.ClipboardType.CLIPBOARD, (_c, text) => {
@@ -513,6 +534,31 @@ export class Clipboard {
             const data = bytes.get_data();
             this._add({kind: 'image', key: imageKey(data), mime, bytes: new GLib.Bytes(data)});
         });
+    }
+
+    /** Put a password copy of an X11 client back as text/plain, see the top. */
+    _copySecret(serial) {
+        const type = Meta.SelectionType.SELECTION_CLIPBOARD;
+        St.Clipboard.get_default().get_content(St.ClipboardType.CLIPBOARD, 'UTF8_STRING', (_c, bytes) => {
+            if (serial !== this._serial || !this._selection || !bytes?.get_size())
+                return;
+            const source = Meta.SelectionSourceMemory.new('text/plain;charset=utf-8',
+                new GLib.Bytes(bytes.get_data()));
+            this._secret = source;
+            this._secretId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SECRET_MS, () => {
+                this._secretId = 0;
+                this._selection?.unset_owner(type, source);
+                return GLib.SOURCE_REMOVE;
+            });
+            this._selection.set_owner(type, source);
+        });
+    }
+
+    _forgetSecret() {
+        if (this._secretId)
+            GLib.source_remove(this._secretId);
+        this._secretId = 0;
+        this._secret = null;
     }
 
     _add(entry) {
