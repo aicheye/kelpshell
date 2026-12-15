@@ -309,7 +309,7 @@ const LEFT_FOR_OTHER = globalThis.kelpshellLeftForOther;
 export const PICTURE_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'airpods']);
 
 /**
- * An AirPods icon by its name: Apple's symbol where dev/airpods-symbols.sh
+ * An AirPods icon by its name: Apple's symbol where dev/sf-symbols.sh
  * wrote it, else the one in data/icons, else null.
  */
 export function airpodsSymbol(name) {

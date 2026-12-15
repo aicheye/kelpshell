@@ -33,6 +33,7 @@ import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, Slider, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
 import {Drives} from './drives.js';
+import {Hotspots} from './hotspot.js';
 import {Thumbnail} from './corners.js';
 import {contentRect} from './crop.js';
 import {DownloadsCard} from './downloads.js';
@@ -5808,6 +5809,8 @@ class ControlsCard {
         this._batteryBox.add_child(this._batteryTime);
         this._statusBox.add_child(this._batteryBox);
         this._batteryBox.connect('notify::visible', () => this._syncStatus());
+        // A phone's hotspot shows its icon in place of the Wi-Fi bars.
+        this._hotspots = new Hotspots();
         this._batteryTime.connect('notify::visible', () => this._syncStatus());
         this._batteryIcon = null;
         // The shell makes its icons after its own startup, so they are
@@ -6205,6 +6208,7 @@ class ControlsCard {
             GLib.source_remove(this._fillId);
         this._fillId = 0;
         this._cancellable.cancel();
+        this._hotspots.destroy();
         this._indicators?.disconnectObject(this);
         for (const box of this._watched) {
             box.disconnectObject(this);

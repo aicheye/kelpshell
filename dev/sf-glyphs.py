@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Write glyphs of the SF Symbols font as symbolic SVGs, for
-# dev/airpods-symbols.sh: square, the glyph in the middle, as wide or as
+# dev/sf-symbols.sh: square, the glyph in the middle, as wide or as
 # high as the square.
 #
 #   sf-glyphs.py FONT DIR name=CODE...
