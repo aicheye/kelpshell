@@ -51,7 +51,12 @@ mkdir -p "$DIR"
     kelp-airpods-right-symbolic=C8E \
     kelp-airpods-case-symbolic=E6C \
     kelp-airpods-max-symbolic=EB9 | sed "s|^|Wrote $DIR/|; s|$|.svg|"
-# personalhotspot.
+# personalhotspot, at weight 900: its lines are then 2 px wide at 16 px,
+# as in the Adwaita icons beside it in the status row (1.25 px at 400).
+# The font is cut to the one glyph first, so the weight is set in a second.
+"$WORK/venv/bin/pyftsubset" "$FONT" --unicodes=U+100264 --layout-features='' \
+    --output-file="$WORK/hotspot.otf" 2> /dev/null
+"$WORK/venv/bin/fonttools" varLib.instancer -q -o "$WORK/hotspot-900.otf" "$WORK/hotspot.otf" wght=900
 mkdir -p "$ICONS"
-"$WORK/venv/bin/python" -I "$REPO/dev/sf-glyphs.py" "$FONT" "$ICONS" \
+"$WORK/venv/bin/python" -I "$REPO/dev/sf-glyphs.py" "$WORK/hotspot-900.otf" "$ICONS" \
     kelp-hotspot-symbolic=264 | sed "s|^|Wrote $ICONS/|; s|$|.svg|"
