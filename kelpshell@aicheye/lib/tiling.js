@@ -6123,6 +6123,9 @@ export class Tiling {
         for (const win of wins)
             this._watch(win);
 
+        // win -> its order and width, for a window whose strip is another
+        // one now: a monitor came or went while the screen was locked.
+        const moved = new Map();
         // The strips that were saved, column by column. A window that has
         // closed since is left out, and one that has changed its monitor
         // or its workspace goes to the end of the strip it is on now.
@@ -6138,8 +6141,12 @@ export class Tiling {
                         !(this._shouldTile(win) || (win.is_fullscreen() && !win.minimized)))
                         continue;
                     const home = this._stripFor(win);
-                    if (!home || home.monitor !== s.monitor || home.workspace !== s.workspace)
+                    if (!home)
                         continue;
+                    if (home.monitor !== s.monitor || home.workspace !== s.workspace) {
+                        moved.set(win, {order: moved.size, proportion: c.proportion, minWidth: t.minWidth});
+                        continue;
+                    }
                     strip = home;
                     const tile = new Tile(this, win);
                     this.tiles.set(win, tile);
@@ -6183,21 +6190,27 @@ export class Tiling {
         if (current)
             this.currentTile = current;
 
-        // Every other window that tiles, in the order of where it is.
-        const rest = wins.filter(win => !this.tiles.has(win) &&
-            this._shouldTile(win) && win.get_compositor_private());
-        rest.sort((a, b) => a.get_frame_rect().x - b.get_frame_rect().x ||
+        // Every other window that tiles: the moved ones in their saved order,
+        // a fullscreen one among them too, then the rest by where they are.
+        const rest = wins.filter(win => !this.tiles.has(win) && win.get_compositor_private() &&
+            (this._shouldTile(win) || (moved.has(win) && win.is_fullscreen() && !win.minimized)));
+        const order = win => moved.get(win)?.order ?? moved.size;
+        rest.sort((a, b) => order(a) - order(b) ||
+            a.get_frame_rect().x - b.get_frame_rect().x ||
             a.get_stable_sequence() - b.get_stable_sequence());
         for (const win of rest) {
             const strip = this._stripFor(win);
             if (!strip)
                 continue;
+            const was = moved.get(win);
             const tile = new Tile(this, win);
             this.tiles.set(win, tile);
             fromFrame(tile);
             if (win.is_maximized?.())
                 this._unmaximize(win);
-            strip.addColumn(tile, strip.columns.length, this._rememberedWidth(win));
+            strip.addColumn(tile, strip.columns.length, was?.proportion ?? this._rememberedWidth(win));
+            if (was)
+                tile.minWidth = was.minWidth;
         }
         // The windows that are open and not on a strip, see layout.above.
         for (const win of wins)
