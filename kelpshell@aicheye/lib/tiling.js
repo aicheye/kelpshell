@@ -7073,10 +7073,21 @@ export class Tiling {
             tile.applyFrame(true);
             return;
         }
-        if (flags === Meta.MaximizeFlags.BOTH)
-            this._toggleMaximizeColumn(tile);
-        else
+        if (flags !== Meta.MaximizeFlags.BOTH) {
             tile.strip?.layout(true);
+            return;
+        }
+        // The same as the maximize-column key. A fullscreen window leaves after
+        // this handler: Mutter applies fullscreen again to one that leaves in it.
+        if (!win.is_fullscreen()) {
+            this._maximizeTile(tile);
+            return;
+        }
+        global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            if (!tile.dead)
+                this._maximizeTile(tile);
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _onGrabBegin(win, op) {
@@ -9331,18 +9342,25 @@ export class Tiling {
     }
 
     /**
-     * maximize-column, see _toggleMaximizeColumn(). A fullscreen window
-     * leaves fullscreen for a column as wide as the view. A window on no
-     * strip fills the view, see _toggleFloatFill().
+     * maximize-column, see _maximizeTile(). A window on no strip fills
+     * the view, see _toggleFloatFill().
      */
     maximizeColumn() {
         const tile = this.focusTile;
-        if (!tile) {
-            const win = this._floatingFocus();
-            if (win)
-                this._toggleFloatFill(win);
+        if (tile) {
+            this._maximizeTile(tile);
             return;
         }
+        const win = this._floatingFocus();
+        if (win)
+            this._toggleFloatFill(win);
+    }
+
+    /**
+     * maximize-column for a tile, see _toggleMaximizeColumn(). A fullscreen
+     * window leaves fullscreen for a column as wide as the view.
+     */
+    _maximizeTile(tile) {
         if (!this._leaveFullscreen(tile)) {
             this._toggleMaximizeColumn(tile);
             return;
