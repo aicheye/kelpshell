@@ -57,6 +57,12 @@ function animated() {
     return St.Settings.get().enable_animations;
 }
 
+/** The translation that has the sidebar off the left edge of its monitor. */
+function offEdge(sidebar) {
+    const actor = sidebar.actor;
+    return -(actor.x - (sidebar.monitor?.x ?? 0) + actor.width);
+}
+
 /**
  * The sidebar slides out. sidebar: the Sidebar, or null. Returns what
  * puts it back as it was, at once.
@@ -67,7 +73,7 @@ export function sidebarOut(sidebar, ms = PEEL_MS) {
         return () => {};
     const back = {translation_x: actor.translation_x, opacity: actor.opacity};
     actor.ease({
-        translation_x: -(actor.x + actor.width),
+        translation_x: offEdge(sidebar),
         opacity: 0,
         duration: animated() ? ms : 0,
         mode: OUT_MODE,
@@ -106,7 +112,7 @@ export function sidebarAway(sidebar) {
     if (!actor || !animated())
         return;
     actor.remove_all_transitions();
-    actor.translation_x = -(actor.x + actor.width);
+    actor.translation_x = offEdge(sidebar);
     actor.opacity = 0;
     sidebar.tiling?.fade?.fadeTo(0);
 }
@@ -128,7 +134,7 @@ export function sidebarIn(sidebar, delay = SIDEBAR_AT) {
         fade?.fadeTo(1);
         return () => {};
     }
-    actor.translation_x = -(actor.x + actor.width);
+    actor.translation_x = offEdge(sidebar);
     actor.opacity = 0;
     fade?.fadeTo(0);
     actor.ease({

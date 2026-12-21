@@ -57,8 +57,6 @@ const WINDOWS_MS = 200;
 const COLLAPSE_STEP_FRAMES = 1.5;
 // Of 255: the icon of a minimized window in the minimap.
 const MINIMIZED_OPACITY = 110;
-// The shell's time for a window entering or leaving fullscreen.
-const FULLSCREEN_MS = 250;
 // A card that comes or goes takes this long, as a row of the minimap does.
 const CARD_MS = 200;
 
@@ -83,10 +81,12 @@ const SidebarBox = GObject.registerClass(
 class KelpSidebarBox extends St.BoxLayout {
     _init(params) {
         super._init(params);
-        // The box slides off the left edge of its monitor by its
-        // translation. Another monitor can be there, and the cards are not
-        // drawn on that one: nothing is drawn left of the box's place.
+        // The box is at the left edge of its monitor, and slides off that
+        // edge by its translation. Another monitor can be there, and
+        // nothing of the cards is drawn on that one, their shadows at rest
+        // included: the cut is at the edge of the monitor.
         this.connect('notify::translation-x', () => this._cut());
+        this._cut();
     }
 
     /** edge: the x in the box's own units from which nothing is drawn, null for no cut. */
@@ -97,21 +97,16 @@ class KelpSidebarBox extends St.BoxLayout {
         this._cut();
     }
 
-    /** The x in the box's own units up to which nothing is drawn, null for no cut. */
+    /** The x in the box's own units up to which nothing is drawn. */
     get _start() {
-        return this.translation_x < 0 ? -this.translation_x : null;
+        return -this.translation_x;
     }
 
     _cut() {
-        const start = this._start, edge = this._edge ?? null;
+        const start = this._start;
         // The other sides are not cut.
         const far = 65536;
-        if (start === null && edge === null) {
-            this.remove_clip();
-        } else {
-            const from = start ?? -far;
-            this.set_clip(from, -far, Math.max(0, (edge ?? far) - from), 2 * far);
-        }
+        this.set_clip(start, -far, Math.max(0, (this._edge ?? far) - start), 2 * far);
         this.queue_redraw();
     }
 
@@ -119,11 +114,9 @@ class KelpSidebarBox extends St.BoxLayout {
         if (!super.vfunc_get_paint_volume(volume))
             return false;
         const start = this._start, edge = this._edge ?? null;
-        if (start === null && edge === null)
-            return true;
         const origin = volume.get_origin();
         let x = origin.x, width = volume.get_width();
-        if (start !== null && x < start) {
+        if (x < start) {
             width = Math.max(0, x + width - start);
             x = start;
             origin.x = x;
@@ -9053,6 +9046,33 @@ export class Sidebar {
                 return false;
             },
         };
+        // The way of the cards out of view and into view for a fullscreen
+        // window, in px: 0 at their place on a monitor they leave, their
+        // width when they are out of view at its left edge, which is also
+        // out of view at the left edge of the monitor they belong on, and
+        // twice their width at their place there. Cards that stay on their
+        // monitor go between the last two.
+        //
+        // It is one motion on the spring of the windows, as the cards
+        // shown over a fullscreen window by a swipe have (_peekItem): from
+        // one monitor to another the cards leave fast and come to rest as
+        // the windows do. As two slides of 250 ms, each from rest to rest,
+        // they stood still out of view in the middle, and came to rest at
+        // another pace than the windows that made room for them.
+        this._way = new Spring();
+        this._wayOn = false;
+        this._wayItem = {
+            tick: (dt, omega, zeta) => {
+                if (!this.actor || !this._wayOn)
+                    return false;
+                this._way.step(dt, omega, zeta);
+                this._wayDraw();
+                if (!this._way.atRest)
+                    return true;
+                this._wayOn = false;
+                return false;
+            },
+        };
         this._peekItem = {
             tick: (dt, omega, zeta) => {
                 if (this._peekFree) {
@@ -9216,6 +9236,8 @@ export class Sidebar {
         this.tiling.dragSink = null;
         this.tiling.peekSink = null;
         this._peekStop();
+        this._wayOn = false;
+        this.tiling.animator?.remove(this._wayItem);
         this._hold(false);
         Main.layoutManager.disconnectObject(this);
         global.display.disconnectObject(this);
@@ -9677,16 +9699,15 @@ export class Sidebar {
 
     /**
      * Slide the cards off the left edge while a window is fullscreen on the
-     * sidebar's monitor, and back when it is not. The time is the shell's
-     * own for a window that enters or leaves fullscreen, so the cards and
-     * the window move together.
+     * sidebar's monitor, and back when it is not, on the spring of the
+     * windows (_wayItem).
      *
      * A fullscreen window on the primary monitor sends the cards to
      * another monitor that has none (_homeMonitor), and they return when
      * it is gone. They slide off the left edge of the monitor they leave
-     * and then in from the left edge of the other one. The windows of a
-     * monitor they go to make room at once, so they have it when the
-     * cards come.
+     * and in from the left edge of the other one, in the same motion. The
+     * windows of a monitor they go to make room at once, on the same
+     * spring, and stay ahead of them.
      */
     _syncFullscreen(animate) {
         const actor = this.actor;
@@ -9729,49 +9750,66 @@ export class Sidebar {
         this.tiling.peekMoved();
         if (this._awayIndex() !== away)
             this.tiling.roomChanged();
-        // A slide out that was on its way to another monitor ends here,
-        // and the cards go on from where they are drawn.
         actor.remove_transition('translation-x');
+        const animator = this.tiling.animator;
+        // On the way between two monitors, see _wayItem.
+        const under = this._wayOn;
+        this._wayOn = false;
+        animator?.remove(this._wayItem);
         const move = home.index !== this._at;
-        // The darkening and the blur of the windows under the cards leave
-        // a monitor and come to the other one with the cards. The
-        // overview has them away while it is open.
-        const fade = this._overviewAway ? null : this.tiling.fade;
-        const out = () => -Math.max(-shift, fade?.reach() ?? 0);
-        if (!animate || !St.Settings.get().enable_animations) {
+        const width = -shift;
+        if (!animate || !St.Settings.get().enable_animations || !animator?.enabled) {
             if (move)
                 this._arrive();
             actor.translation_x = shown ? 0 : shift;
             actor.visible = shown;
-            fade?.slideTo(0);
+            this._shadeWith(width);
             return;
         }
-        const slide = {duration: FULLSCREEN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD};
-        const come = () => {
-            actor.show();
-            actor.ease({translation_x: 0, ...slide});
-            fade?.slideTo(0, FULLSCREEN_MS);
-        };
-        if (move) {
-            const arrive = () => {
-                this._arrive();
-                fade?.slideTo(out());
-                if (shown)
-                    come();
-                else
-                    actor.hide();
-            };
-            if (actor.visible) {
-                actor.ease({translation_x: shift, ...slide, onComplete: arrive});
-                fade?.slideTo(out(), FULLSCREEN_MS);
-            } else {
-                arrive();
-            }
-        } else if (!shown) {
-            actor.ease({translation_x: shift, ...slide, onComplete: () => actor.hide()});
-        } else {
-            come();
-        }
+        // px of the cards in view now.
+        const now = actor.visible ? Math.max(0, Math.min(width + actor.translation_x, width)) : 0;
+        // A way that was cut short goes on at the speed the cards have.
+        // It counts the other way round on the monitor they leave.
+        const leaving = this._way.value < width;
+        const speed = under ? this._way.velocity : 0;
+        this._way.set(move ? width - now : width + now);
+        this._way.target = shown ? 2 * width : width;
+        this._way.velocity = leaving === move ? speed : -speed;
+        this._wayOn = true;
+        this._wayDraw();
+        animator.add(this._wayItem);
+    }
+
+    /**
+     * The cards where _way has them: on the monitor they leave up to their
+     * width, on the one they belong on from there.
+     */
+    _wayDraw() {
+        const actor = this.actor;
+        const width = this._margin() + this._cardWidth();
+        // A spring with animation.damping under 1 passes its target. The
+        // cards do not pass their place.
+        const at = Math.max(0, Math.min(this._way.value, 2 * width));
+        if (at >= width && this._at !== this._home)
+            this._arrive();
+        const shown = this._at === this._home ? Math.max(0, at - width) : width - at;
+        actor.translation_x = shown - width;
+        actor.visible = shown > 0 || this._way.target > width;
+        this._shadeWith(shown);
+    }
+
+    /**
+     * The darkening and the blur of the windows under the cards, with px
+     * of the cards in view: their edge goes and comes with the cards, as
+     * for the overview, which has them away while it is open.
+     */
+    _shadeWith(px) {
+        const fade = this.tiling.fade;
+        if (!fade || this._overviewAway)
+            return;
+        const width = this._margin() + this._cardWidth();
+        const out = width > 0 ? 1 - Math.max(0, Math.min(px / width, 1)) : 0;
+        fade.slideTo(-out * Math.max(width, fade.reach()));
     }
 
     /**
@@ -9802,7 +9840,7 @@ export class Sidebar {
         const actor = this.actor;
         if (!actor || !this._covered)
             return;
-        this._land();
+        this._wayEnd();
         const width = this._margin() + this._cardWidth();
         this._peekStop();
         this._peek = true;
@@ -9845,9 +9883,10 @@ export class Sidebar {
         const actor = this.actor;
         if (!actor || !this._covered)
             return;
-        this._land();
+        // Cards that still slide out go on from where they are drawn.
+        const was = this._wayEnd();
         if (!this._peek)
-            this._peekPos.set(0);
+            this._peekPos.set(was);
         this._peek = true;
         this._airpodsPopup?.relocate();
         this._hold(true);
@@ -9858,14 +9897,21 @@ export class Sidebar {
     }
 
     /**
-     * The cards are asked for over a fullscreen window while they still
-     * slide out of another monitor: they are on this one from here on.
+     * End a way that is not done (_wayItem), with the cards where it
+     * leads. Returns the px of them that were in view on the monitor they
+     * belong on.
      */
-    _land() {
-        if (this._at === this._home)
-            return;
-        this.actor.remove_transition('translation-x');
-        this._arrive();
+    _wayEnd() {
+        if (!this._wayOn)
+            return 0;
+        const width = this._margin() + this._cardWidth();
+        const was = this._at === this._home
+            ? Math.max(0, Math.min(this._way.value - width, width)) : 0;
+        this._wayOn = false;
+        this.tiling.animator?.remove(this._wayItem);
+        this._way.set(this._way.target);
+        this._wayDraw();
+        return was;
     }
 
     /** Send the shown width to target on the spring. */
@@ -9908,25 +9954,11 @@ export class Sidebar {
         this.tiling.animator?.remove(this._peekItem);
     }
 
-    /**
-     * The workspace overview (lib/overview.js) opens: away, the cards
-     * slide off the left edge as they do for a fullscreen window and fade
-     * out, over ms. Not away, they slide back and fade in. With no ms they
-     * are there at once.
-     *
-     * Over a fullscreen window the place of the cards is the fullscreen
-     * slide's and the peek's, so there they only fade. The strut keeps its
-     * width: the windows do not move for the overview.
-     */
     /** How far overviewAway() moves the sidebar to the left, px. */
     awayShift() {
         return this._covered !== true ? this._margin() + this._cardWidth() : 0;
     }
 
-    /**
-     * Whether the cards are out of view: over a fullscreen window, not
-     * peeked, or sent away for the overview.
-     */
     /** Whether a fullscreen window covers the monitor of the cards. */
     get overFullscreen() {
         return this._covered === true;
@@ -9945,14 +9977,30 @@ export class Sidebar {
         return this._covered === true && !!this._peek;
     }
 
+    /**
+     * Whether the cards are out of view: over a fullscreen window, not
+     * peeked, or sent away for the overview.
+     */
     get cardsAway() {
         return this._overviewAway === true || (this._covered === true && !this._peek);
     }
 
+    /**
+     * The workspace overview (lib/overview.js) opens: away, the cards
+     * slide off the left edge as they do for a fullscreen window and fade
+     * out, over ms. Not away, they slide back and fade in. With no ms they
+     * are there at once.
+     *
+     * Over a fullscreen window the place of the cards is the fullscreen
+     * slide's and the peek's, so there they only fade. The strut keeps its
+     * width: the windows do not move for the overview.
+     */
     overviewAway(away, ms = 0) {
         const actor = this.actor;
         if (!actor)
             return;
+        // The overview moves the cards from where they rest.
+        this._wayEnd();
         this._overviewAway = away;
         this._airpodsPopup?.relocate();
         const slide = this._covered !== true;

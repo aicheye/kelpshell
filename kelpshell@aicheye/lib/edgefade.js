@@ -232,8 +232,12 @@ export class EdgeFade {
         const full = this._shadeFull;
         const level = this._level;
         const dx = this._offset;
+        // x0 is the left edge of the monitor and stays there: moved with
+        // the rest, the windows of a monitor left of this one were darkened
+        // at its right edge. Where the darkening starts to lessen can be
+        // left of x0.
         const shade = full && level > 0
-            ? {...full, x0: full.x0 + dx, ramp: full.ramp + dx, x1: full.x1 + dx, strength: full.strength * level}
+            ? {...full, ramp: full.ramp + dx, x1: full.x1 + dx, strength: full.strength * level}
             : null;
         const key = JSON.stringify(full) + level + dx;
         if (key === this._shadeKey)
