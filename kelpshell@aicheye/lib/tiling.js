@@ -5184,6 +5184,34 @@ export class Tiling {
     }
 
     /**
+     * How far a monitor is free from its left edge now, px: up to the
+     * first of the windows it shows whose place is rest px or more from
+     * that edge, where it is drawn in this frame. Infinity with none.
+     *
+     * Such a window is on its way there for some frames after the room of
+     * the sidebar's cards changes, and one at the right edge of its area
+     * waits for its client to draw it narrower first (Tile.applyFrame).
+     */
+    freeLeft(monitor, rest) {
+        const m = Main.layoutManager.monitors[monitor];
+        let free = Infinity;
+        if (!m)
+            return free;
+        for (const tile of this.tiles.values()) {
+            const strip = tile.strip;
+            if (tile.dead || !tile.placed || !tile.target || tile.fullscreen || tile.grabbed ||
+                strip?.monitor !== monitor || !this.isActiveStrip(strip) || tile.win.minimized)
+                continue;
+            // The shell draws a window that leaves fullscreen, see
+            // Sidebar._fits.
+            if (tile.actor?.__animationInfo || tile.target.x - m.x < rest)
+                continue;
+            free = Math.min(free, tile.drawn().x - m.x);
+        }
+        return free;
+    }
+
+    /**
      * The windows of a monitor other than the primary one leave room for
      * the sidebar's cards, or take it back (peekSink.room). No work area
      * changes with it: Mutter takes no strut at an edge of a monitor that

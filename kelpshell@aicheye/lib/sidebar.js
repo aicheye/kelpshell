@@ -55,6 +55,10 @@ const WINDOWS_MS = 200;
 // Frames of the monitor's refresh rate that one frame of the collapse
 // animation plays at most. See Sidebar._widthItem.
 const COLLAPSE_STEP_FRAMES = 1.5;
+// The longest the cards wait for windows that are in their way while they
+// slide into view (Sidebar._fits): a client that has not drawn its new size
+// by then is left behind.
+const ROOM_WAIT_MS = 500;
 // Of 255: the icon of a minimized window in the minimap.
 const MINIMIZED_OPACITY = 110;
 // A card that comes or goes takes this long, as a row of the minimap does.
@@ -9061,13 +9065,16 @@ export class Sidebar {
         // another pace than the windows that made room for them.
         this._way = new Spring();
         this._wayOn = false;
+        this._waySince = 0;    // when the way began, monotonic µs
+        this._wayFree = false; // the cards have stopped waiting for windows, see _wayDraw
         this._wayItem = {
             tick: (dt, omega, zeta) => {
                 if (!this.actor || !this._wayOn)
                     return false;
                 this._way.step(dt, omega, zeta);
-                this._wayDraw();
-                if (!this._way.atRest)
+                // At rest the cards still follow a window that keeps them
+                // back.
+                if (this._wayDraw() || !this._way.atRest)
                     return true;
                 this._wayOn = false;
                 return false;
@@ -9776,15 +9783,19 @@ export class Sidebar {
         this._way.target = shown ? 2 * width : width;
         this._way.velocity = leaving === move ? speed : -speed;
         this._wayOn = true;
+        this._waySince = GLib.get_monotonic_time();
+        this._wayFree = false;
         this._wayDraw();
         animator.add(this._wayItem);
     }
 
     /**
      * The cards where _way has them: on the monitor they leave up to their
-     * width, on the one they belong on from there.
+     * width, on the one they belong on from there. No further into view
+     * than the windows leave room for (_fits), unless free. Returns whether
+     * a window keeps them back.
      */
-    _wayDraw() {
+    _wayDraw(free = false) {
         const actor = this.actor;
         const width = this._margin() + this._cardWidth();
         // A spring with animation.damping under 1 passes its target. The
@@ -9792,10 +9803,62 @@ export class Sidebar {
         const at = Math.max(0, Math.min(this._way.value, 2 * width));
         if (at >= width && this._at !== this._home)
             this._arrive();
-        const shown = this._at === this._home ? Math.max(0, at - width) : width - at;
+        const home = this._at === this._home;
+        const asked = home ? Math.max(0, at - width) : width - at;
+        let shown = asked;
+        if (!free && !this._wayFree) {
+            const fits = this._fits();
+            if (fits < asked) {
+                shown = fits;
+                if (GLib.get_monotonic_time() - this._waySince > ROOM_WAIT_MS * 1000) {
+                    // The cards go on from where they are drawn.
+                    this._wayFree = true;
+                    const target = this._way.target;
+                    this._way.set(home ? width + shown : width - shown);
+                    this._way.target = target;
+                }
+            }
+        }
         actor.translation_x = shown - width;
-        actor.visible = shown > 0 || this._way.target > width;
+        // Less than 1 px in view at the end of a way out is out of view.
+        actor.visible = shown >= 1 || this._way.target > width;
         this._shadeWith(shown);
+        return shown < asked && !this._wayFree;
+    }
+
+    /**
+     * px of the cards that fit in view on their monitor in this frame,
+     * with the gap of the layout between them and the windows that keep
+     * clear of them.
+     *
+     * A window that enters or leaves fullscreen is drawn by the shell on
+     * its way for 250 ms, from when its client has drawn its new size, and
+     * stays as it was until then. The windows that make room for the cards
+     * are on their springs, and one of them waits for its client first
+     * (Tiling.freeLeft). Cards that came in on their spring alone were
+     * drawn over the edge of such a window for some frames.
+     */
+    _fits() {
+        const width = this._margin() + this._cardWidth();
+        const monitor = this.monitor;
+        if (!monitor)
+            return width;
+        const gap = this.config.values.layout.gap * scaleFactor();
+        let fits = this.tiling.freeLeft(monitor.index, width + gap - 1) - gap;
+        for (const actor of global.get_window_actors()) {
+            // The picture of the window as it was, which the shell moves
+            // to its new place and fades out.
+            const clone = actor.__animationInfo?.clone;
+            const win = actor.meta_window;
+            if (!clone || win.get_monitor() !== monitor.index)
+                continue;
+            const done = Main.wm._resizePending?.has(actor) ? 0 : 1 - clone.opacity / 255;
+            // The share of the cards' room that a window with its place
+            // under them has left by now: the cards go with that window.
+            const share = win.fullscreen ? 1 - done : done;
+            fits = Math.min(fits, Math.max(clone.x - monitor.x - gap, width * share));
+        }
+        return Math.max(0, Math.min(fits, width));
     }
 
     /**
@@ -9905,12 +9968,13 @@ export class Sidebar {
         if (!this._wayOn)
             return 0;
         const width = this._margin() + this._cardWidth();
-        const was = this._at === this._home
-            ? Math.max(0, Math.min(this._way.value - width, width)) : 0;
+        const actor = this.actor;
+        const was = this._at === this._home && actor.visible
+            ? Math.max(0, Math.min(width + actor.translation_x, width)) : 0;
         this._wayOn = false;
         this.tiling.animator?.remove(this._wayItem);
         this._way.set(this._way.target);
-        this._wayDraw();
+        this._wayDraw(true);
         return was;
     }
 
