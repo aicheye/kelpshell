@@ -5062,11 +5062,16 @@ export class Tiling {
      * times in one motion, measured with Ghostty at 144 Hz). A window that
      * gets narrower does not move right before it is narrower (applyFrame),
      * so no frame reaches past the monitor's edge.
+     *
+     * only: the index of the one monitor whose windows go with the cards,
+     * null for all of them.
      */
-    glideBegin(change, ready = null) {
+    glideBegin(change, ready = null, only = null) {
         this.glideEnd();
         const from = new Map();
         for (const tile of this.tiles.values()) {
+            if (only !== null && tile.strip?.monitor !== only)
+                continue;
             if (tile.placed && tile.target && tile._sized && !tile.fullscreen && !tile.grabbed) {
                 const glide = {
                     x: tile.x.value, w: tile.w.value, free: false,
@@ -5219,6 +5224,18 @@ export class Tiling {
      */
     roomChanged() {
         this.layoutAll(true);
+        this.fade?.sync();
+    }
+
+    /**
+     * As roomChanged(), for cards that are on their way to monitor: its
+     * windows go to their new places in step with the cards (glideStep),
+     * until glideEnd(). On their springs, a window at the right edge of
+     * its area waited for its client to draw it narrower before it moved,
+     * and the cards waited for that window.
+     */
+    roomGlide(monitor) {
+        this.glideBegin(() => {}, null, monitor);
         this.fade?.sync();
     }
 
