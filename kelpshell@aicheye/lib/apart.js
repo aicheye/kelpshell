@@ -8,8 +8,6 @@
 
 import St from 'gi://St';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-
 const APART = 24;   // px, the least distance between two parallel edges by default
 
 /**
@@ -76,7 +74,7 @@ export function apartRect(rect, rects, {xLo, xHi, yLo, yHi, apart = APART}) {
  */
 export function besidePlace(sidebar, width, height, anchor, {alignBottom = false} = {}) {
     const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-    const monitor = Main.layoutManager.primaryMonitor;
+    const monitor = sidebar.monitor;
     const {y: ay, height: ah} = anchor ?? {y: monitor.y + monitor.height, height: 0};
     const margin = sidebar.config.values.sidebar.margin * s;
     const left = sidebar.rightEdge + 8 * s;

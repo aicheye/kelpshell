@@ -671,7 +671,8 @@ class KelpPile extends St.Widget {
 
 /** The name of the file under the pointer. */
 class Tip {
-    constructor() {
+    constructor(sidebar) {
+        this._sidebar = sidebar;
         this.actor = new St.Label({style_class: 'kelp-tip', visible: false, opacity: 0});
         this.actor.clutter_text.ellipsize = Pango.EllipsizeMode.MIDDLE;
         // In the group of the shell's own actors, but not tracked as
@@ -686,7 +687,7 @@ class Tip {
      * its own file.
      */
     show(text, box) {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         if (!monitor)
             return;
         const s = scaleFactor();
@@ -797,7 +798,7 @@ class Fan {
     }
 
     open() {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         if (this.isOpen || !monitor)
             return;
         // The middle of the pile, taken before the grab, which closes the
@@ -899,7 +900,7 @@ class Fan {
         this._items = [];
         this._selected = -1;
 
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         const s = scaleFactor();
         const size = FAN_ICON * s, step = FAN_STEP * s, radius = FAN_RADIUS * s;
         const origin = this._origin;
@@ -1138,7 +1139,7 @@ export class DownloadsCard {
         this._pile.connect('notify::hover', () => this._syncSpread());
         this._pile.onLanded = () => this._syncLanded();
         this.actor = this._pile;
-        this._tip = new Tip();
+        this._tip = new Tip(sidebar);
         this._fan = new Fan(this);
         this.sync();
     }
