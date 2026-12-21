@@ -59,6 +59,16 @@ const COLLAPSE_STEP_FRAMES = 1.5;
 // slide into view (Sidebar._fits): a client that has not drawn its new size
 // by then is left behind.
 const ROOM_WAIT_MS = 500;
+// Cards that leave a monitor for another one go towards a place this many
+// times their width away, so they pass the edge of the monitor at speed.
+// Towards the other monitor at once, twice their width away, they were out
+// of view after 60 ms: three frames at 60 Hz, and none after one late frame.
+// Towards the edge itself, they came to a stop there before they went on.
+const EXIT_AIM = 1.2;
+// The most the cards' way goes on in one frame, in seconds. The shell draws
+// a late frame when a window enters or leaves fullscreen. With the whole
+// time of that frame the cards were out of view in it.
+const WAY_STEP_MAX = 0.02;
 // Of 255: the icon of a minimized window in the minimap.
 const MINIMIZED_OPACITY = 110;
 // A card that comes or goes takes this long, as a row of the minimap does.
@@ -9067,16 +9077,21 @@ export class Sidebar {
         this._wayOn = false;
         this._waySince = 0;    // when the way began, monotonic µs
         this._wayFree = false; // the cards have stopped waiting for windows, see _wayDraw
+        this._wayGoal = 0;     // where the way ends. Its spring aims short of it at first, see EXIT_AIM
+        // Where the way was when the windows of the monitor the cards come
+        // to started to go with them (Tiling.roomGlide), null otherwise.
+        this._wayGlide = null;
         this._wayItem = {
             tick: (dt, omega, zeta) => {
                 if (!this.actor || !this._wayOn)
                     return false;
-                this._way.step(dt, omega, zeta);
+                this._way.step(Math.min(dt, WAY_STEP_MAX), omega, zeta);
                 // At rest the cards still follow a window that keeps them
                 // back.
                 if (this._wayDraw() || !this._way.atRest)
                     return true;
                 this._wayOn = false;
+                this._glideStop();
                 return false;
             },
         };
@@ -9245,6 +9260,7 @@ export class Sidebar {
         this._peekStop();
         this._wayOn = false;
         this.tiling.animator?.remove(this._wayItem);
+        this._glideStop();
         this._hold(false);
         Main.layoutManager.disconnectObject(this);
         global.display.disconnectObject(this);
@@ -9559,6 +9575,8 @@ export class Sidebar {
         const fade = this.tiling.fade;
         const animator = this.tiling.animator;
         animator.remove(this._widthItem);
+        // The change of width has the windows go with the cards itself.
+        this._glideStop();
         // Stopped on the way, by a second press of the key: the windows
         // stay where they are drawn, as the cards do, until the next
         // animation takes both from there. On their springs they would go
@@ -9755,17 +9773,21 @@ export class Sidebar {
             this.tiling.animator.add(this._peekItem);
         }
         this.tiling.peekMoved();
-        if (this._awayIndex() !== away)
-            this.tiling.roomChanged();
         actor.remove_transition('translation-x');
         const animator = this.tiling.animator;
         // On the way between two monitors, see _wayItem.
         const under = this._wayOn;
         this._wayOn = false;
         animator?.remove(this._wayItem);
+        this._glideStop();
+        // The monitor other than the primary one whose windows leave room
+        // for the cards from now on.
+        const room = this._awayIndex();
         const move = home.index !== this._at;
         const width = -shift;
         if (!animate || !St.Settings.get().enable_animations || !animator?.enabled) {
+            if (room !== away)
+                this.tiling.roomChanged();
             if (move)
                 this._arrive();
             actor.translation_x = shown ? 0 : shift;
@@ -9780,13 +9802,30 @@ export class Sidebar {
         const leaving = this._way.value < width;
         const speed = under ? this._way.velocity : 0;
         this._way.set(move ? width - now : width + now);
-        this._way.target = shown ? 2 * width : width;
+        this._wayGoal = shown ? 2 * width : width;
+        this._way.target = move ? Math.min(this._wayGoal, EXIT_AIM * width) : this._wayGoal;
         this._way.velocity = leaving === move ? speed : -speed;
         this._wayOn = true;
         this._waySince = GLib.get_monotonic_time();
         this._wayFree = false;
+        if (room !== away && room >= 0 && shown) {
+            // The windows of the monitor the cards come to make room in
+            // step with them, from here to the end of the way.
+            this.tiling.roomGlide(room);
+            this._wayGlide = this._way.value;
+        } else if (room !== away) {
+            this.tiling.roomChanged();
+        }
         this._wayDraw();
         animator.add(this._wayItem);
+    }
+
+    /** The windows that went with the cards (_wayGlide) go on by themselves. */
+    _glideStop() {
+        if (this._wayGlide === null)
+            return;
+        this._wayGlide = null;
+        this.tiling.glideEnd();
     }
 
     /**
@@ -9801,8 +9840,15 @@ export class Sidebar {
         // A spring with animation.damping under 1 passes its target. The
         // cards do not pass their place.
         const at = Math.max(0, Math.min(this._way.value, 2 * width));
-        if (at >= width && this._at !== this._home)
+        if (at >= width && this._at !== this._home) {
             this._arrive();
+            // On from the edge of this monitor, at the speed they have.
+            this._way.target = this._wayGoal;
+        }
+        if (this._wayGlide !== null) {
+            const all = this._wayGoal - this._wayGlide;
+            this.tiling.glideStep(all > 0 ? Math.max(0, Math.min((at - this._wayGlide) / all, 1)) : 1);
+        }
         const home = this._at === this._home;
         const asked = home ? Math.max(0, at - width) : width - at;
         let shown = asked;
@@ -9973,8 +10019,9 @@ export class Sidebar {
             ? Math.max(0, Math.min(width + actor.translation_x, width)) : 0;
         this._wayOn = false;
         this.tiling.animator?.remove(this._wayItem);
-        this._way.set(this._way.target);
+        this._way.set(this._wayGoal);
         this._wayDraw(true);
+        this._glideStop();
         return was;
     }
 
