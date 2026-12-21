@@ -163,6 +163,11 @@ const FILL_INSET = 4;
 // that program's window.
 const EXPECT_WINDOW_MS = 10000;
 
+// How long after a drag ends a new window of the program it began in is
+// taken to be what was dropped. Firefox opens the window of a tab that was
+// dropped outside its window 0.23 s after the drop.
+const DROP_WINDOW_MS = 2000;
+
 // A window that is on no strip, moved or sized by a key (Floater):
 const FLOAT_ANSWER_MS = 400;        // its client has this long to take a new size
 const FLOAT_STEP = 0.05;            // of the width of the work area: one press of a move key
@@ -4366,6 +4371,8 @@ export class Tiling {
         this._holds = new Map();          // tile -> id of its HOLD_OPEN_MS timeout, see _holdStrip
         this._centred = new WeakSet(); // new floating windows already centred
         this._expected = null;         // {monitor, until}: where the launcher wants the next new window
+        this._dragPid = 0;             // process a drag between windows began in
+        this._dropped = null;          // {monitor, until, pid}: where that drag ended
         this._activeMonitor = -1;      // monitor of the last click or focus change
         this._switchedOn = -1;         // the active monitor when the workspace last changed
         this._touches = 0;             // fingers on a touchscreen
@@ -4538,6 +4545,8 @@ export class Tiling {
         }, this);
         global.stage.connectObject('event::touchpad',
             (_a, event) => this._onTouchpad(event), this);
+        global.display.get_selection().connectObject('owner-changed',
+            (_s, type, source) => this._onDragOwner(type, source), this);
     }
 
     /**
@@ -4580,6 +4589,7 @@ export class Tiling {
         global.workspace_manager.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         global.stage.disconnectObject(this);
+        global.display.get_selection().disconnectObject(this);
         for (const win of global.display.list_all_windows())
             win.disconnectObject(this);
         for (const win of [...this._recentring.keys()])
@@ -4665,6 +4675,8 @@ export class Tiling {
         this._closed = [];
         this._home.clear();
         this._expected = null;
+        this._dragPid = 0;
+        this._dropped = null;
         this._listeners.clear();
         this.focusTile = null;
     }
@@ -5676,17 +5688,53 @@ export class Tiling {
         this._expected = {monitor, until: GLib.get_monotonic_time() / 1000 + ms};
     }
 
-    /** Give a new window the monitor the launcher asked for, if it asked. */
+    /**
+     * A drag between windows began (source) or ended (null). A window that
+     * the program it began in opens right after the end is what was
+     * dropped: a browser tab let go outside its window. The program cannot
+     * place that window, so it opens on the monitor the drag ended on, and
+     * not on the active monitor, which is the one the drag began on.
+     */
+    _onDragOwner(type, source) {
+        if (type !== Meta.SelectionType.SELECTION_DND)
+            return;
+        if (source) {
+            // The press that began the drag gave its window the focus.
+            this._dragPid = global.display.focus_window?.get_pid() ?? 0;
+            return;
+        }
+        const [x, y] = global.get_pointer();
+        const monitor = global.display.get_monitor_index_for_rect(
+            new Mtk.Rectangle({x: Math.round(x), y: Math.round(y), width: 1, height: 1}));
+        this._dropped = monitor >= 0 ? {
+            monitor,
+            until: GLib.get_monotonic_time() / 1000 + DROP_WINDOW_MS,
+            pid: this._dragPid,
+        } : null;
+        this._dragPid = 0;
+    }
+
+    /**
+     * Give a new window its monitor: the one a drag ended on if the window
+     * is what was dropped, the launcher's if the launcher started it, else
+     * the active monitor.
+     */
     _claimExpected(win) {
         if (this._home.has(win))
             return;
         if (win.get_window_type() !== Meta.WindowType.NORMAL || win.get_transient_for())
             return;
-        // The launcher's monitor if it started this window, else the active
-        // monitor.
+        const now = GLib.get_monotonic_time() / 1000;
+        const d = this._dropped;
+        if (d && now <= d.until && d.monitor < global.display.get_n_monitors() &&
+            (d.pid <= 0 || d.pid === win.get_pid())) {
+            this._dropped = null;
+            this._home.set(win, d.monitor);
+            return;
+        }
         const e = this._expected;
         this._expected = null;
-        const expected = e && GLib.get_monotonic_time() / 1000 <= e.until &&
+        const expected = e && now <= e.until &&
             e.monitor < global.display.get_n_monitors();
         // Set even when the window is on that monitor now: Mutter can move a
         // new window to another monitor between its first configure and its
