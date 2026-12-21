@@ -679,6 +679,28 @@ function copiesIn(groups) {
  * are left out, so the result is where the actor rests, also while it is in
  * the middle of an open or close animation.
  */
+/**
+ * The x of the middle of what is drawn of a box on the stage, which goes
+ * from x to x + width. An actor above it can cut it: the sidebar's box is
+ * cut at the left edge of its monitor while it slides off that edge
+ * (SidebarBox in lib/sidebar.js). The middle of the whole box is then on
+ * the monitor next to it.
+ */
+function shownMiddle(actor, x, width) {
+    let x1 = x, x2 = x + width;
+    for (let a = actor; a && a !== global.stage; a = a.get_parent()) {
+        if (!a.has_clip)
+            continue;
+        const [from, , across] = a.get_clip();
+        const [ax] = a.get_transformed_position();
+        const [aw] = a.get_transformed_size();
+        const scale = a.width > 0 ? aw / a.width : 1;
+        x1 = Math.max(x1, ax + from * scale);
+        x2 = Math.min(x2, ax + (from + across) * scale);
+    }
+    return x2 > x1 ? (x1 + x2) / 2 : x + width / 2;
+}
+
 export function restingPosition(actor) {
     let x = 0, y = 0;
     for (let a = actor; a && a !== global.stage; a = a.get_parent()) {
@@ -1447,10 +1469,14 @@ export class Glass {
             const [width, height] = layer.get_transformed_size();
             if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height))
                 continue;
+            // The picture of the monitor on which the layer is drawn. A
+            // card that slides off the left edge of its monitor has its
+            // middle on the monitor next to it for half of the way, and
+            // showed the windows of that one.
             const pictures = layer.apart ? this._floats : this._pictures;
             const picture = layer.level > 0
                 ? this._fine[layer.level - 1]
-                : this._pictureAt(pictures, x + width / 2, y + height / 2) ?? pictures[0];
+                : this._pictureAt(pictures, shownMiddle(layer, x, width), y + height / 2) ?? pictures[0];
             // The scale on the stage: the card behind the media card is
             // drawn at 0.92 of its box.
             const boxWidth = layer.get_allocation_box().get_width();

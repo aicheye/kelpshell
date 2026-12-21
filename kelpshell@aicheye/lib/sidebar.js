@@ -81,29 +81,57 @@ function label(text, styleClass, props = {}) {
 // shadows off at the cards.
 const SidebarBox = GObject.registerClass(
 class KelpSidebarBox extends St.BoxLayout {
+    _init(params) {
+        super._init(params);
+        // The box slides off the left edge of its monitor by its
+        // translation. Another monitor can be there, and the cards are not
+        // drawn on that one: nothing is drawn left of the box's place.
+        this.connect('notify::translation-x', () => this._cut());
+    }
+
     /** edge: the x in the box's own units from which nothing is drawn, null for no cut. */
     setEdge(edge) {
         if (edge === (this._edge ?? null))
             return;
         this._edge = edge;
-        // The other three sides are not cut.
+        this._cut();
+    }
+
+    /** The x in the box's own units up to which nothing is drawn, null for no cut. */
+    get _start() {
+        return this.translation_x < 0 ? -this.translation_x : null;
+    }
+
+    _cut() {
+        const start = this._start, edge = this._edge ?? null;
+        // The other sides are not cut.
         const far = 65536;
-        if (edge === null)
+        if (start === null && edge === null) {
             this.remove_clip();
-        else
-            this.set_clip(-far, -far, far + edge, 2 * far);
+        } else {
+            const from = start ?? -far;
+            this.set_clip(from, -far, Math.max(0, (edge ?? far) - from), 2 * far);
+        }
         this.queue_redraw();
     }
 
     vfunc_get_paint_volume(volume) {
         if (!super.vfunc_get_paint_volume(volume))
             return false;
-        const edge = this._edge ?? null;
-        if (edge === null)
+        const start = this._start, edge = this._edge ?? null;
+        if (start === null && edge === null)
             return true;
-        const x = volume.get_origin().x;
-        if (x + volume.get_width() > edge)
-            volume.set_width(Math.max(0, edge - x));
+        const origin = volume.get_origin();
+        let x = origin.x, width = volume.get_width();
+        if (start !== null && x < start) {
+            width = Math.max(0, x + width - start);
+            x = start;
+            origin.x = x;
+            volume.set_origin(origin);
+        }
+        if (edge !== null && x + width > edge)
+            width = Math.max(0, edge - x);
+        volume.set_width(width);
         return true;
     }
 });
@@ -9705,30 +9733,40 @@ export class Sidebar {
         // and the cards go on from where they are drawn.
         actor.remove_transition('translation-x');
         const move = home.index !== this._at;
+        // The darkening and the blur of the windows under the cards leave
+        // a monitor and come to the other one with the cards. The
+        // overview has them away while it is open.
+        const fade = this._overviewAway ? null : this.tiling.fade;
+        const out = () => -Math.max(-shift, fade?.reach() ?? 0);
         if (!animate || !St.Settings.get().enable_animations) {
             if (move)
                 this._arrive();
             actor.translation_x = shown ? 0 : shift;
             actor.visible = shown;
+            fade?.slideTo(0);
             return;
         }
         const slide = {duration: FULLSCREEN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD};
         const come = () => {
             actor.show();
             actor.ease({translation_x: 0, ...slide});
+            fade?.slideTo(0, FULLSCREEN_MS);
         };
         if (move) {
             const arrive = () => {
                 this._arrive();
+                fade?.slideTo(out());
                 if (shown)
                     come();
                 else
                     actor.hide();
             };
-            if (actor.visible)
+            if (actor.visible) {
                 actor.ease({translation_x: shift, ...slide, onComplete: arrive});
-            else
+                fade?.slideTo(out(), FULLSCREEN_MS);
+            } else {
                 arrive();
+            }
         } else if (!shown) {
             actor.ease({translation_x: shift, ...slide, onComplete: () => actor.hide()});
         } else {
