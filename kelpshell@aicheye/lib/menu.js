@@ -192,7 +192,7 @@ export class SideMenu {
      * from anchor, not shown. null while it is open.
      */
     rehearse(anchor) {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         // Visible after a close for as long as it fades.
         if (this.isOpen || !monitor || !this._overlay || this._overlay.visible)
             return null;
@@ -339,7 +339,7 @@ export class SideMenu {
             return;
         }
         // The menu moves to its place for the page over the same time.
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         const target = monitor ? this._placeFor(this._box.width, to) : null;
         this._turning = true;
         this._box.remove_transition('y');
@@ -370,7 +370,7 @@ export class SideMenu {
     }
 
     open(anchor) {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         if (this.isOpen || !monitor)
             return;
         endRehearsal(this._overlay);
@@ -483,7 +483,7 @@ export class SideMenu {
 
     /** Next to the cards as the floating cards are, see besidePlace() in lib/apart.js. */
     _place() {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         if (!this._box || !this._anchor || !monitor || this._turning)
             return;
         const [, , width, height] = this._box.get_preferred_size();

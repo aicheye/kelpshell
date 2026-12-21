@@ -1734,9 +1734,13 @@ class Strip {
     get area() {
         const ws = this.workspace ?? global.workspace_manager.get_active_workspace();
         const area = ws.get_work_area_for_monitor(this.monitor);
-        // The sidebar's room before its strut has it, see Sidebar.reposition.
-        const ahead = this.wm.roomAhead?.monitor === this.monitor ? this.wm.roomAhead.px : 0;
-        const room = Math.max(this.wm.peekSink?.room(this.monitor) ?? 0, ahead);
+        // The sidebar's room before its strut has it, see Sidebar.reposition:
+        // on the monitor of the cards, and on every other one that keeps
+        // room for them.
+        const kept = this.wm.peekSink?.room(this.monitor) ?? 0;
+        const ahead = this.wm.roomAhead;
+        const room = ahead && (ahead.monitor === this.monitor || kept > 0)
+            ? Math.max(kept, ahead.px) : kept;
         const left = this.monitorRect.x + room;
         if (room <= 0 || area.x >= left)
             return area;
@@ -5177,6 +5181,23 @@ export class Tiling {
                 tile._followSize();
             this.animator.add(tile);
         }
+    }
+
+    /**
+     * The windows of a monitor other than the primary one leave room for
+     * the sidebar's cards, or take it back (peekSink.room). No work area
+     * changes with it: Mutter takes no strut at an edge of a monitor that
+     * has another monitor next to it. So the strips are laid out here.
+     */
+    roomChanged() {
+        this.layoutAll(true);
+        this.fade?.sync();
+    }
+
+    /** Index of the monitor the sidebar's cards are on. */
+    get sideMonitor() {
+        const at = this.peekSink?.at() ?? -1;
+        return at >= 0 ? at : Main.layoutManager.primaryIndex;
     }
 
     /**

@@ -438,8 +438,9 @@ export class EdgeFade {
     sync(force = false) {
         if (!this.actor)
             return;
-        const index = Main.layoutManager.primaryIndex;
-        const monitor = Main.layoutManager.primaryMonitor;
+        // The monitor the sidebar's cards are on.
+        const index = this._wm.sideMonitor;
+        const monitor = Main.layoutManager.monitors[index] ?? null;
         const manager = Main.layoutManager._bgManagers?.[index] ?? null;
         const source = manager?.backgroundActor ?? null;
         let band = null;
@@ -453,7 +454,9 @@ export class EdgeFade {
             const area = ws.get_work_area_for_monitor(index);
             const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
             const gap = this._wm.config.values.layout.gap * scale;
-            let room = area.x - monitor.x;
+            // The primary monitor has the sidebar's strut. On another
+            // one the windows leave the room with no strut.
+            let room = Math.max(area.x - monitor.x, this._wm.peekSink?.room(index) ?? 0);
             // The wallpaper drawn over the windows has a transition of its
             // own below. It keeps to the narrower width until the sidebar
             // has its width.

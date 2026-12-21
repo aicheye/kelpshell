@@ -6920,7 +6920,7 @@ class WindowMenu extends SideMenu {
      * the right or below, it opens to the left of or above the pointer.
      */
     _place() {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         if (!this._box || !this._point || !monitor)
             return;
         const s = scaleFactor();
@@ -7535,6 +7535,16 @@ class VolumeRow {
         this._osdShowAll = osd.showAll;
         const show = this._osdShow, showAll = this._osdShowAll;
         const row = this;
+        // With the cards on another monitor, a fullscreen window covers
+        // the primary one (Sidebar.away): the cards show the level, and
+        // GNOME's popup shows it over that window.
+        const overPrimary = (osdManager, icon, level) => {
+            if (!level)
+                return;
+            if (!String(icon?.to_string?.() ?? '').includes('muted'))
+                icon = row._kindIcon() ?? icon;
+            show.call(osdManager, icon, null, {[Main.layoutManager.primaryIndex]: level});
+        };
         // Its popup has the sidebar's speaker icon, as the AirPods, and no
         // device name.
         osd.show = function (icon, text, ...rest) {
@@ -7543,6 +7553,8 @@ class VolumeRow {
             if (isVolume(icon)) {
                 if (ownLevel()) {
                     row._keyAtEnd();
+                    if (sidebar.away)
+                        overPrimary(this, icon, Object.values(rest[0] ?? {})[0]);
                     return;
                 }
                 // The level of the popup, muted from the key that got to 0:
@@ -7559,6 +7571,8 @@ class VolumeRow {
             if (isVolume(icon)) {
                 if (ownLevel()) {
                     row._keyAtEnd();
+                    if (sidebar.away)
+                        overPrimary(this, icon, {level: rest[0], maxLevel: rest[1]});
                     return;
                 }
                 // The level of the popup, muted from the key that got to 0:
@@ -7822,9 +7836,9 @@ class VolumeRow {
         if (!changed)
             return;
         const place = this._levelPlace();
-        if (place && place !== true) {
+        if (place && place !== true)
             this._flyout.show(level, place);
-        } else if (place === null && this._sidebar.overFullscreen) {
+        if ((place === null && this._sidebar.overFullscreen) || (place !== null && this._sidebar.away)) {
             // A level set by the AirPods or an app: GNOME's popup, as for
             // a key.
             const icon = level <= 0 ? levelIcon(0) : this._kindIcon() ?? levelIcon(level);
@@ -8493,7 +8507,7 @@ class AirPodsPopup {
         const [, height] = this.actor.get_preferred_height(width);
         const fromX = this.actor.x;
         const s = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._sidebar.monitor;
         const margin = this._sidebar.config.values.sidebar.margin * s;
         // With the cards out of view (a fullscreen window, the overview),
         // in the lower left corner of the monitor, where they would be.
@@ -8928,6 +8942,11 @@ export class Sidebar {
         // fullscreen. They slide out and in here, see _syncFullscreen.
         Main.layoutManager.addChrome(this.actor, {affectsStruts: false, trackFullscreen: false});
         this._covered = false;
+        // Indices of the monitor the cards are drawn on and of the one they
+        // belong on, see _homeMonitor. They differ while the cards slide
+        // out of the first to come in on the second.
+        this._at = -1;
+        this._home = -1;
         this._peek = false;      // shown over a fullscreen window, see peekUpdate
         this._held = false;      // the compositor is kept from unredirecting
         // px of the cards' width shown over a fullscreen window. It follows
@@ -9114,13 +9133,17 @@ export class Sidebar {
         // a fullscreen window, shows the cards. They stay until a swipe or
         // a focus key the other way.
         this.tiling.peekSink = {
-            available: monitor => this._covered === true &&
-                monitor === Main.layoutManager.primaryMonitor?.index,
-            // px the work area of a monitor leaves for the cards.
+            available: monitor => this._covered === true && monitor === this._home,
+            // px the windows of a monitor leave for the cards.
             // The strut has no width while a fullscreen window hides the
             // cards (_placeStrut): this is the width it has without one.
-            room: monitor => this._strut &&
-                monitor === Main.layoutManager.primaryMonitor?.index ? this._strutWidth : 0,
+            // The primary monitor keeps the room while the cards are on
+            // another one, which has it for as long as they are there.
+            room: monitor => this._strut && monitor >= 0 &&
+                (monitor === Main.layoutManager.primaryIndex || monitor === this._awayIndex())
+                ? this._strutWidth : 0,
+            // Index of the monitor the cards are on.
+            at: () => this.monitor?.index ?? -1,
             amount: () => this._peek || this._peekFree
                 ? Math.max(0, Math.min(this._peekPos.value, this._margin() + this._cardWidth())) : 0,
             // px of the cards that can be shown: a pull stops there.
@@ -9285,7 +9308,7 @@ export class Sidebar {
 
     /** Whether a stage point is over the sidebar's column of cards. */
     _contains(x, y) {
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this.monitor;
         if (!monitor || (this._covered && !this._peek) || !this.actor.visible)
             return false;
         return x >= monitor.x && x < this.rightEdge &&
@@ -9391,10 +9414,68 @@ export class Sidebar {
         });
     }
 
-    reposition(animate) {
-        const monitor = Main.layoutManager.primaryMonitor;
+    /**
+     * The monitor the cards belong on: the primary one, or, while a
+     * fullscreen window covers that, another monitor with no fullscreen
+     * window. With every monitor covered it is the primary one, where a
+     * swipe shows the cards over the window.
+     */
+    _homeMonitor() {
+        const lm = Main.layoutManager;
+        const primary = lm.primaryMonitor;
+        if (!primary || !global.display.get_monitor_in_fullscreen(primary.index))
+            return primary ?? null;
+        return lm.monitors.find(m => m !== primary &&
+            !global.display.get_monitor_in_fullscreen(m.index)) ?? primary;
+    }
+
+    /** The monitor the cards are drawn on. */
+    get monitor() {
+        const lm = Main.layoutManager;
+        return lm.monitors[this._at] ?? lm.primaryMonitor;
+    }
+
+    /**
+     * Index of the monitor other than the primary one whose windows leave
+     * room for the cards, -1 for none: the one the cards belong on, or
+     * the one they have not left yet. Its windows make room before the
+     * cards come and take it back once they have gone.
+     */
+    _awayIndex() {
+        const primary = Main.layoutManager.primaryIndex;
+        if (this._home >= 0 && this._home !== primary)
+            return this._home;
+        return this._at !== primary ? this._at : -1;
+    }
+
+    /**
+     * The cards are out of view on the monitor they leave: they are put on
+     * the one they belong on, out of view at its left edge.
+     */
+    _arrive() {
+        const lm = Main.layoutManager;
+        const monitor = lm.monitors[this._home] ?? lm.primaryMonitor;
         if (!monitor || !this.actor)
             return;
+        const away = this._awayIndex();
+        this._at = monitor.index;
+        this.actor.set_position(monitor.x, monitor.y);
+        this.actor.height = monitor.height;
+        this.actor.translation_x = -(this._margin() + this._cardWidth());
+        this._airpodsPopup?.relocate();
+        if (this._awayIndex() !== away)
+            this.tiling.roomChanged();
+        else
+            this.tiling.fade?.sync();
+    }
+
+    reposition(animate) {
+        const monitor = this._homeMonitor();
+        if (!monitor || !this.actor)
+            return;
+        // At rest on the monitor they belong on, with no slide.
+        const away = this._awayIndex();
+        this._at = this._home = monitor.index;
         const c = this.config.values.sidebar;
         this._syncSystem();
         this._downloads.sync();
@@ -9463,13 +9544,10 @@ export class Sidebar {
                     // 112 px onto the next monitor, where Firefox drew its
                     // page at that monitor's scale, twice as large.
                     this.tiling.glideBegin(() => {
-                        if (grow) {
-                            this.tiling.roomAhead = {
-                                monitor: Main.layoutManager.primaryIndex, px: width,
-                            };
-                        } else {
+                        if (grow)
+                            this.tiling.roomAhead = {monitor: monitor.index, px: width};
+                        else
                             this._strutAt(width);
-                        }
                     }, () => {
                         if (this._widening !== a)
                             return;
@@ -9527,6 +9605,8 @@ export class Sidebar {
         // The transitions were removed above, and the width may have changed.
         this._covered = null;
         this._syncFullscreen(false);
+        if (this._awayIndex() !== away)
+            this.tiling.roomChanged();
     }
 
     /**
@@ -9572,14 +9652,21 @@ export class Sidebar {
      * sidebar's monitor, and back when it is not. The time is the shell's
      * own for a window that enters or leaves fullscreen, so the cards and
      * the window move together.
+     *
+     * A fullscreen window on the primary monitor sends the cards to
+     * another monitor that has none (_homeMonitor), and they return when
+     * it is gone. They slide off the left edge of the monitor they leave
+     * and then in from the left edge of the other one. The windows of a
+     * monitor they go to make room at once, so they have it when the
+     * cards come.
      */
     _syncFullscreen(animate) {
         const actor = this.actor;
-        const monitor = Main.layoutManager.primaryMonitor;
-        if (!actor || !monitor)
+        const home = this._homeMonitor();
+        if (!actor || !home)
             return;
-        const covered = global.display.get_monitor_in_fullscreen(monitor.index);
-        if (covered === this._covered)
+        const covered = global.display.get_monitor_in_fullscreen(home.index);
+        if (covered === this._covered && home.index === this._home)
             return;
         // reposition() asks again for the same state after a change of
         // width. Cards that a swipe had shown over the fullscreen window
@@ -9587,7 +9674,9 @@ export class Sidebar {
         const peek = this._covered === null && covered && this._peek;
         // px the cards had moved the windows over the fullscreen one by.
         const pushed = this._covered === true ? this.tiling.peekSink?.amount() ?? 0 : 0;
+        const away = this._awayIndex();
         this._covered = covered;
+        this._home = home.index;
         this._placeStrut();
         this._peek = peek;
         this._airpodsPopup?.relocate();
@@ -9610,26 +9699,40 @@ export class Sidebar {
             this.tiling.animator.add(this._peekItem);
         }
         this.tiling.peekMoved();
+        if (this._awayIndex() !== away)
+            this.tiling.roomChanged();
+        // A slide out that was on its way to another monitor ends here,
+        // and the cards go on from where they are drawn.
         actor.remove_transition('translation-x');
+        const move = home.index !== this._at;
         if (!animate || !St.Settings.get().enable_animations) {
+            if (move)
+                this._arrive();
             actor.translation_x = shown ? 0 : shift;
             actor.visible = shown;
             return;
         }
-        if (!shown) {
-            actor.ease({
-                translation_x: shift,
-                duration: FULLSCREEN_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-                onComplete: () => actor.hide(),
-            });
-        } else {
+        const slide = {duration: FULLSCREEN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD};
+        const come = () => {
             actor.show();
-            actor.ease({
-                translation_x: 0,
-                duration: FULLSCREEN_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            actor.ease({translation_x: 0, ...slide});
+        };
+        if (move) {
+            const arrive = () => {
+                this._arrive();
+                if (shown)
+                    come();
+                else
+                    actor.hide();
+            };
+            if (actor.visible)
+                actor.ease({translation_x: shift, ...slide, onComplete: arrive});
+            else
+                arrive();
+        } else if (!shown) {
+            actor.ease({translation_x: shift, ...slide, onComplete: () => actor.hide()});
+        } else {
+            come();
         }
     }
 
@@ -9661,6 +9764,7 @@ export class Sidebar {
         const actor = this.actor;
         if (!actor || !this._covered)
             return;
+        this._land();
         const width = this._margin() + this._cardWidth();
         this._peekStop();
         this._peek = true;
@@ -9703,6 +9807,7 @@ export class Sidebar {
         const actor = this.actor;
         if (!actor || !this._covered)
             return;
+        this._land();
         if (!this._peek)
             this._peekPos.set(0);
         this._peek = true;
@@ -9712,6 +9817,17 @@ export class Sidebar {
         this._peekDraw();
         actor.show();
         this._peekTo(this._margin() + this._cardWidth());
+    }
+
+    /**
+     * The cards are asked for over a fullscreen window while they still
+     * slide out of another monitor: they are on this one from here on.
+     */
+    _land() {
+        if (this._at === this._home)
+            return;
+        this.actor.remove_transition('translation-x');
+        this._arrive();
     }
 
     /** Send the shown width to target on the spring. */
@@ -9776,6 +9892,14 @@ export class Sidebar {
     /** Whether a fullscreen window covers the monitor of the cards. */
     get overFullscreen() {
         return this._covered === true;
+    }
+
+    /**
+     * Whether the cards belong on another monitor than the primary one,
+     * which a fullscreen window covers, see _homeMonitor.
+     */
+    get away() {
+        return this._home >= 0 && this._home !== Main.layoutManager.primaryIndex;
     }
 
     /** Whether the cards are in sight over a fullscreen window. */

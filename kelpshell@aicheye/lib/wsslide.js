@@ -38,7 +38,6 @@ import GObject from 'gi://GObject';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 const BLUR = 40;   // px, blur radius in the middle of a join
@@ -261,7 +260,7 @@ export function decorateSwitch(group, monitor, fade, glass = null) {
         vertical,
     });
 
-    const band = monitor.index === Main.layoutManager.primaryIndex ? fade?.band : null;
+    const band = monitor.index === fade?.band?.monitor ? fade.band : null;
     if (!band || !HAVE_SNIPPETS)
         return;
     const code = `cogl_color_out *= smoothstep(0.0, 1.0, cogl_tex_coord_in[0].s * ${(monitor.width / band.width).toFixed(4)});`;

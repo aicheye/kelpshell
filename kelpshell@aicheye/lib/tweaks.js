@@ -919,6 +919,7 @@ export class Tweaks {
         if (!bin || !this._bannerNear)
             return;
         this._bannerNear = false;
+        tray.clip_to_allocation = true;
         bin.translation_x = bin.translation_y = 0;
         tray.bannerAlignment =
             BANNER_ALIGN[this._config.values.notifications.bannerPosition] ?? Clutter.ActorAlign.END;
@@ -934,7 +935,7 @@ export class Tweaks {
         if (this._config.values.notifications.bannerPosition !== 'sidebar' || !bin || !banner)
             return null;
         const anchor = this.sidebar?.bannerAnchor();
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this.sidebar?.monitor;
         if (!anchor || !monitor)
             return null;
         if (anchor.pending)
@@ -986,6 +987,10 @@ export class Tweaks {
         // moves to the place of its new size.
         const fresh = !this._bannerNear;
         this._bannerNear = true;
+        // The tray is on the primary monitor and cuts what it draws to
+        // that. The cards can be on another monitor, and the banner with
+        // them (Sidebar._homeMonitor).
+        tray.clip_to_allocation = false;
         // It follows the card while it is shown, and the windows: once
         // they have moved to a new layout, it eases in or out from the edge
         // of a window that is now at the sidebar's edge or has left it.
