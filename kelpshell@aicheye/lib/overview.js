@@ -39,6 +39,7 @@
 // their places, where they are laid out, and are moved from there.
 
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -54,12 +55,15 @@ import {visibleRect} from './crop.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {HOVER_MS} from './motion.js';
+import {namedWorkspaces, workspaceName} from './wsnames.js';
 
 // Sizes, px before the scale factor.
 const OUTER = 24;              // from the edges of the monitor to the rows
 const ROW_GAP = 12;            // between two rows
 const ROW_PAD = 12;            // between the edge of a row and its windows
 const GUTTER = 40;             // at both sides of a row: the workspace number is in the left one
+const UNSEEN_ICON = 192;       // on the card of a window that has no picture yet, scaled with the window
+const NAMED_GUTTER = 108;      // the same while a workspace has a name, which is under its number
 const MIN_ROW = 140;           // the lowest a row gets; more rows than fit scroll
 const MAX_SCALE = 0.42;        // the largest a strip is drawn, of its real size
 const SLIDE = 48;              // a row comes in from this far above or below its place
@@ -710,7 +714,7 @@ export class Overview {
         // monitor, faded, each as wide as it was. ws null: any workspace.
         const minimizedOn = (monitor, ws) => global.display.list_all_windows()
             .filter(win => win.minimized && WINDOW_TYPES.has(win.get_window_type()) &&
-                !win.skip_taskbar && win.get_monitor() === monitor &&
+                !win.skip_taskbar && !this._tiling.dropdown?.is(win) && win.get_monitor() === monitor &&
                 (!ws || win.located_on_workspace(ws)) && win.get_compositor_private())
             .sort((a, b) => a.get_stable_sequence() - b.get_stable_sequence())
             .map(win => ({
@@ -769,7 +773,7 @@ export class Overview {
         return model.map(row => {
             const columns = row.columns.map(col => `${col.minimized ? 'm' : ''}${col.width}/${tiles(col)}`).join('|');
             const id = row.ws.monitor !== undefined ? `m${row.ws.monitor}` : this._tiling.workspaceId(row.ws);
-            return `${id}:${columns}`;
+            return `${id}:${columns}:${workspaceName(row.ws)}`;
         }).join(';');
     }
 
@@ -830,9 +834,10 @@ export class Overview {
         // made smaller: a window under the pointer grows into that room
         // and still stays apart from the next.
         const between = WINDOW_GAP * s;
+        const gutter = (namedWorkspaces().length > 0 ? NAMED_GUTTER : GUTTER) * s;
         const place = (row, rect, rowStripH) => {
-            const innerX = rect.x + GUTTER * s;
-            const innerW = Math.max(1, rect.w - 2 * GUTTER * s);
+            const innerX = rect.x + gutter;
+            const innerW = Math.max(1, rect.w - 2 * gutter);
             const innerH = rect.h - 2 * ROW_PAD * s;
             const widths = row.columns.reduce((sum, col) => sum + col.width, 0);
             const room = Math.max(1, innerW - Math.max(0, row.columns.length - 1) * between);
@@ -951,6 +956,9 @@ export class Overview {
             this._apply(node, node.now);
             // A monitor's row has no number: it has no workspaces.
             node.label.text = row.ws.monitor === undefined ? `${i + 1}` : '';
+            const name = workspaceName(row.ws);
+            node.name.text = name;
+            node.name.visible = !!name;
             if (row.ws === active)
                 node.actor.add_style_pseudo_class('checked');
             else
@@ -983,19 +991,24 @@ export class Overview {
                 x_expand: true,
                 y_expand: true,
             }));
-            actor._label = new St.Label({
-                style_class: 'kelp-overview-number',
+            actor._label = new St.Label({style_class: 'kelp-overview-number'});
+            actor._name = new St.Label({style_class: 'kelp-overview-name'});
+            const title = new St.BoxLayout({
+                orientation: Clutter.Orientation.VERTICAL,
+                style_class: 'kelp-overview-title',
                 x_expand: true,
                 y_expand: true,
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            actor.add_child(actor._label);
+            title.add_child(actor._label);
+            title.add_child(actor._name);
+            actor.add_child(title);
             this._rowLayer.add_child(actor);
         }
         actor.show();
         actor.remove_style_pseudo_class('drop');
-        const node = {kind: 'row', actor, ws, label: actor._label, columns: []};
+        const node = {kind: 'row', actor, ws, label: actor._label, name: actor._name, columns: []};
         actor._kelpNode = node;
         this._rows.set(ws, node);
         this._nodes.add(node);
@@ -1107,12 +1120,32 @@ export class Overview {
             box.add_effect(node.corners);
             this._shape(node);
         }
+        if (!source.get_first_child()?.width)
+            box.add_child(this._unseen(win, box));
         this._windowLayer.add_child(box);
         this._nodes.add(node);
         if (kind === 'thumb')
             this._thumbs.set(win, node);
         win.connectObject('unmanaging', () => this._queueSync(), box);
         return node;
+    }
+
+    /**
+     * What stands for a window that has not been on the screen yet: a card
+     * with the icon of its app. It opened on a workspace that was not
+     * shown, by a rule or at a login, and Mutter has no picture of it.
+     */
+    _unseen(win, box) {
+        const app = Shell.WindowTracker.get_default().get_window_app(win);
+        const card = new St.Bin({
+            style_class: 'kelp-overview-unseen',
+            child: new St.Icon({
+                gicon: app?.get_icon() ?? new Gio.ThemedIcon({name: 'application-x-executable'}),
+                icon_size: UNSEEN_ICON,
+            }),
+        });
+        card.add_constraint(new Clutter.BindConstraint({source: box, coordinate: Clutter.BindCoordinate.SIZE}));
+        return card;
     }
 
     /**

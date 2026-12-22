@@ -4,8 +4,10 @@
 // focus before it opened ("close window", "move to workspace 2"), apps
 // ("quit firefox", "kill steam"), the shell's quick settings toggles
 // ("wifi off", "toggle dark mode"), the volume and the brightness
-// ("volume 40", "brightness 60"), timers ("timer 10m tea"), and !bangs, a
-// search on a site ("!gh gnome shell").
+// ("volume 40", "brightness 60"), timers ("timer 10m tea"), names of
+// workspaces ("name workspace Music", then "music" goes there), the text or
+// a colour on the screen ("copy text", "pick colour"), and !bangs, a search
+// on a site ("!gh gnome shell").
 //
 // A typed verb that is whole ranks over every other result. Part of one
 // ("vol", "wif") gives a row like an app's, and a row that needs more
@@ -31,6 +33,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {durationSeconds, durationText, parseDuration, secondsText} from './answers.js';
 import {kept} from './kept.js';
+import {findWorkspace, namedWorkspaces, workspaceName, workspaceTitle} from './wsnames.js';
 
 // The score of a verb typed whole: over arithmetic (200) and apps.
 export const EXACT = 205;
@@ -104,6 +107,10 @@ const WINDOW_VERBS = [
         title: 'Center Window', words: 'center centre window', exact: /^cent(er|re)( window)?$/,
         icon: 'zoom-fit-best-symbolic', run: t => t.centerColumn(),
     },
+    {
+        title: 'Use as Drop-down Window', words: 'drop-down dropdown window', exact: /^(use as )?drop[- ]?down( window)?$/,
+        icon: 'go-bottom-symbolic', run: t => t.dropdown?.set(),
+    },
 ];
 
 // Timers that run, kept across a lock: {id, end, label, text}. end is in
@@ -153,9 +160,10 @@ export class Verbs {
     /**
      * launcher: for the window that had the focus (target), the monitor,
      * the tiling and opening addresses. match(query, text): the launcher's
-     * matchScore.
+     * matchScore. ext: the extension, for its screen tools.
      */
-    constructor(launcher, tiling, match) {
+    constructor(launcher, tiling, match, ext) {
+        this._ext = ext;
         this._launcher = launcher;
         this._tiling = tiling;
         this._match = match;
@@ -165,7 +173,7 @@ export class Verbs {
     destroy(lock = false) {
         if (!lock)
             stopTimers();
-        this._launcher = this._tiling = null;
+        this._launcher = this._tiling = this._ext = null;
     }
 
     /** The rows for the query: [{score, result}]. q is raw in lower case. */
@@ -173,8 +181,10 @@ export class Verbs {
         const out = [];
         const add = (score, result) => out.push({score, result});
         const t = q.replace(/\s+/g, ' ');
-        for (const fn of [this._window, this._workspace, this._apps, this._toggles,
-            this._volume, this._brightness, this._timer, this._screenshot]) {
+        // A name keeps its capitals.
+        this._raw = raw.trim().replace(/\s+/g, ' ');
+        for (const fn of [this._window, this._names, this._workspace, this._apps, this._toggles,
+            this._volume, this._brightness, this._timer, this._screenshot, this._tools]) {
             try {
                 fn.call(this, t, add);
             } catch (e) {
@@ -232,6 +242,76 @@ export class Verbs {
         }
     }
 
+    /**
+     * "name workspace Music", with no name to take it away; "music" or
+     * "go to music", and "move to music" for the window.
+     */
+    _names(q, add) {
+        const ws = global.workspace_manager.get_active_workspace();
+        const now = workspaceName(ws);
+        const m = /^(?:re)?name(?: this)?(?: workspace)(?: (?:to |as )?(.*))?$/i.exec(this._raw);
+        if (m?.[1]) {
+            add(EXACT, {
+                gicon: themed('document-edit-symbolic'),
+                title: `Name It “${m[1]}”`,
+                subtitle: workspaceTitle(ws),
+                kind: 'Workspace',
+                hint: 'Enter to name this workspace',
+                activate: () => this._tiling.nameWorkspace(ws, m[1]),
+            });
+            return;
+        }
+        const naming = m ? EXACT : this._partial(q, 'name rename workspace');
+        if (naming > 0) {
+            add(naming * (m ? 1 : 0.9), {
+                gicon: themed('document-edit-symbolic'),
+                title: now ? 'Rename Workspace…' : 'Name Workspace…',
+                subtitle: workspaceTitle(ws),
+                kind: 'Workspace',
+                hint: 'Enter, then the name',
+                fill: 'name workspace ',
+            });
+            if (now) {
+                add(naming * 0.85, {
+                    gicon: themed('edit-clear-symbolic'),
+                    title: 'Remove Workspace Name',
+                    subtitle: now,
+                    kind: 'Workspace',
+                    hint: 'Enter to take the name away',
+                    activate: () => this._tiling.nameWorkspace(ws, ''),
+                });
+            }
+        }
+        const win = this._target;
+        const move = /^(?:move|send|put)(?: (?:the )?window)?(?: to)? (.+)$/.exec(q);
+        const to = move && win ? findWorkspace(move[1]) : null;
+        if (to) {
+            add(EXACT, {
+                gicon: themed('go-jump-symbolic'),
+                title: `Move to ${workspaceName(to)}`,
+                subtitle: win.get_title() ?? '',
+                kind: 'Window',
+                hint: 'Enter to move the window',
+                activate: () => this._tiling.moveToWorkspace(to.index(), win),
+            });
+        }
+        const wanted = q.replace(/^(?:go to|switch to|workspace) /, '');
+        for (const {ws: other, name} of namedWorkspaces()) {
+            const exact = name.toLowerCase() === wanted;
+            const score = exact ? EXACT : this._partial(wanted, name.toLowerCase());
+            if (score <= 0 || other === ws)
+                continue;
+            add(score, {
+                gicon: themed('view-paged-symbolic'),
+                title: `Go to ${name}`,
+                subtitle: `Workspace ${other.index() + 1}`,
+                kind: 'Workspace',
+                hint: 'Enter to go there',
+                activate: () => this._tiling.gotoWorkspace(other.index()),
+            });
+        }
+    }
+
     _workspace(q, add) {
         const wm = global.workspace_manager;
         const n = wm.get_n_workspaces();
@@ -242,7 +322,7 @@ export class Verbs {
             if (index >= 0 && index < n) {
                 add(EXACT, {
                     gicon: themed('go-jump-symbolic'),
-                    title: `Move to Workspace ${index + 1}`,
+                    title: `Move to ${workspaceTitle(wm.get_workspace_by_index(index))}`,
                     subtitle: win.get_title() ?? '',
                     kind: 'Window',
                     hint: 'Enter to move the window',
@@ -257,7 +337,7 @@ export class Verbs {
             if (index >= 0 && index < n) {
                 add(EXACT, {
                     gicon: themed('view-paged-symbolic'),
-                    title: `Go to Workspace ${index + 1}`,
+                    title: `Go to ${workspaceTitle(wm.get_workspace_by_index(index))}`,
                     subtitle: `${plural(wm.get_workspace_by_index(index).list_windows()
                         .filter(w => !w.is_skip_taskbar()).length, 'window')}`,
                     kind: 'Workspace',
@@ -541,6 +621,33 @@ export class Verbs {
             hint: 'Enter to open the screenshot tool',
             activate: () => Screenshot.showScreenshotUI(),
         });
+    }
+
+    /** The text in an area and the colour of a pixel, see lib/screentools.js. */
+    _tools(q, add) {
+        const tools = this._ext.screenTools;
+        for (const {exact, words, ...row} of [
+            {
+                exact: /^((copy|grab|read) text( (from|on)( the)? screen)?|ocr)$/,
+                words: 'copy text screen ocr',
+                gicon: themed('edit-copy-symbolic'),
+                title: 'Copy Text from Screen',
+                hint: 'Enter, then select an area',
+                activate: () => tools.copyText(),
+            },
+            {
+                exact: /^((pick|copy|get)( a)? colou?r|colou?r( picker)?)$/,
+                words: 'pick colour color picker',
+                gicon: themed('color-select-symbolic'),
+                title: 'Pick a Colour',
+                hint: 'Enter, then click a pixel to copy its colour',
+                activate: () => tools.pickColour(),
+            },
+        ]) {
+            const score = exact.test(q) ? EXACT : this._partial(q, words);
+            if (score > 0)
+                add(score, {...row, subtitle: 'Screen', kind: 'Action'});
+        }
     }
 }
 

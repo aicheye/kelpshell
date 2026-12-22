@@ -27,14 +27,31 @@
 .kelp-overview-row:drop .kelp-overview-fill {
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
-.kelp-overview-number {
+.kelp-overview-title {
   padding-left: $space-6;
+}
+.kelp-overview-number {
   font-size: $text-title;
   font-weight: $weight-bold;
   color: $text-tertiary;
 }
-.kelp-overview-row:checked .kelp-overview-number {
+/* As wide as the room beside the windows (NAMED_GUTTER in lib/overview.js),
+   less the padding. */
+.kelp-overview-name {
+  width: 82px;
+  font-size: $text-small;
+  font-weight: $weight-bold;
+  color: $text-tertiary;
+}
+.kelp-overview-row:checked .kelp-overview-number,
+.kelp-overview-row:checked .kelp-overview-name {
   color: $text-strong;
+}
+/* In place of the picture of a window that has not been shown yet. */
+.kelp-overview-unseen {
+  border-radius: $radius-control;
+  border: $border solid $line;
+  background-color: $chip;
 }
 /* Close and minimize, in the top right corner of the window under the
    pointer: one chip with the two buttons on it. */

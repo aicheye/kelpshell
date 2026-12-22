@@ -36,6 +36,7 @@ import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
 import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
+import {findWorkspace, setWorkspaceName, workspaceName} from './wsnames.js';
 
 const MIN_COLUMN_WIDTH = 160;
 const MIN_PROPORTION = 0.1;
@@ -4350,6 +4351,8 @@ export class Tiling {
     enable() {
         this.tiles = new Map();
         this.strips = new Map();
+        this.dropdown ??= null;        // the Dropdown of lib/dropdown.js
+        this._ruled = new WeakSet();   // new windows sent where their rule says
         this.floating = new Set();     // floated by hand in this session
         this.floaters = new Map();     // window on no strip -> its Floater, while a key moves it
         // window -> the count of minimizes when it was minimized, so that
@@ -5261,7 +5264,7 @@ export class Tiling {
     // ---- which windows tile ----
 
     _shouldTile(win) {
-        if (win.is_override_redirect() || win.minimized || isHelper(win))
+        if (win.is_override_redirect() || win.minimized || isHelper(win) || this.dropdown?.is(win))
             return false;
         if (win.get_window_type() !== Meta.WindowType.NORMAL)
             return false;
@@ -5296,6 +5299,9 @@ export class Tiling {
         // A maximum size smaller than the work area: a fixed-size prompt.
         if (!win.can_maximize())
             return true;
+        const rule = this._rule(win)?.float;
+        if (typeof rule === 'boolean')
+            return rule;
         if (FLOAT_ROLES.has((win.get_role() ?? '').toLowerCase()))
             return true;
         const names = appNames(win);
@@ -5312,6 +5318,62 @@ export class Tiling {
         return false;
     }
 
+    /** The first of windows.rules that names the window, or null. */
+    _rule(win) {
+        const rules = this.config.values.windows.rules;
+        if (!Array.isArray(rules) || rules.length === 0)
+            return null;
+        const names = [...appNames(win), (win.get_title() ?? '').toLowerCase()];
+        return rules.find(rule => {
+            const match = String(rule?.match ?? '').toLowerCase();
+            return match && names.some(name => name.includes(match));
+        }) ?? null;
+    }
+
+    /** Send a new window to the workspace of its rule, once. */
+    _sendByRule(win) {
+        if (this._ruled.has(win) || !this._isNew(win) || win.is_on_all_workspaces() ||
+            win.get_window_type() !== Meta.WindowType.NORMAL || win.get_transient_for() ||
+            isHelper(win))
+            return;
+        this._ruled.add(win);
+        const ws = this._ruleWorkspace(this._rule(win)?.workspace, win);
+        if (ws && win.get_workspace() !== ws)
+            win.change_workspace(ws);
+    }
+
+    /**
+     * The workspace a rule asks for. With fewer workspaces than its number
+     * it is the last one. A name that none has goes to the empty workspace
+     * at the end. null: the rule names none.
+     */
+    _ruleWorkspace(wanted, win) {
+        const wm = global.workspace_manager;
+        const n = wm.get_n_workspaces();
+        if (Number.isInteger(wanted) && wanted > 0)
+            return wm.get_workspace_by_index(Math.min(wanted, n) - 1);
+        if (typeof wanted !== 'string' || !wanted.trim())
+            return null;
+        const found = findWorkspace(wanted);
+        if (found)
+            return found;
+        let ws = wm.get_workspace_by_index(n - 1);
+        if (workspaceName(ws) || ws.list_windows().some(w => w !== win && !w.is_on_all_workspaces())) {
+            if (!Meta.prefs_get_dynamic_workspaces())
+                return null;
+            ws = ensureWorkspace(n);
+        }
+        this.nameWorkspace(ws, wanted);
+        return ws;
+    }
+
+    /** Give a workspace a name (lib/wsnames.js), '' for none. */
+    nameWorkspace(ws, name) {
+        setWorkspaceName(ws, name);
+        this.session?.changed();
+        this._changed();
+    }
+
     /**
      * A new window that an automatic rule keeps out of the strip opens in
      * the middle of its monitor, where the launcher opens. Mutter would put
@@ -5325,7 +5387,8 @@ export class Tiling {
         this._centred.add(win);
         if (win.get_client_type() !== Meta.WindowClientType.WAYLAND ||
             win.get_window_type() !== Meta.WindowType.NORMAL || isHelper(win) ||
-            win.get_transient_for() || win.is_fullscreen() || !this._looksFloating(win))
+            win.get_transient_for() || win.is_fullscreen() || this.dropdown?.is(win) ||
+            !this._looksFloating(win))
             return;
         this._centre(win);
     }
@@ -5502,8 +5565,13 @@ export class Tiling {
         win.connectObject(
             'configure', (_w, config) => this._onConfigure(win, config),
             'shown', () => {
+                // One with no configure event, as every X11 window.
+                if (this._isNew(win))
+                    this.dropdown?.claim(win);
                 this._sendHome(win);
                 this._retile(win);
+                if (!this.tiles.has(win))
+                    this._sendByRule(win);
                 this._centreNew(win);
                 this._settleLater(win);
                 this._attach(win);
@@ -5551,6 +5619,12 @@ export class Tiling {
      */
     _onConfigure(win, config) {
         try {
+            if (config.get_is_initial() && this.dropdown?.claim(win)) {
+                const r = this.dropdown.openPlace;
+                config.set_position(r.x, r.y);
+                config.set_size(r.width, r.height);
+                return;
+            }
             if (!config.get_is_initial() || this.tiles.has(win) || !this._shouldTile(win))
                 return;
             if (config.get_is_fullscreen())
@@ -5912,6 +5986,8 @@ export class Tiling {
         const saved = this._isNew(win) ? this.session.claim(win) : null;
         if (saved)
             this._sendToSaved(win, saved);
+        else
+            this._sendByRule(win);
         const strip = this._stripFor(win);
         if (!strip)
             return null;
@@ -6008,11 +6084,14 @@ export class Tiling {
 
     /**
      * The width for a window that enters a strip with none given: the one it
-     * had the last time it was tiled, else the one stored for its app. null
+     * had the last time it was tiled, else the one of its rule
+     * (windows.rules), else the one stored for its app. null
      * gives layout.defaultWidth.
      */
     _rememberedWidth(win) {
-        return this._lastWidth.get(win) ?? this.widths.get(win);
+        const ruled = this._rule(win)?.width;
+        return this._lastWidth.get(win) ??
+            (typeof ruled === 'number' && ruled > 0 ? clamp(ruled, 0.1, 1) : this.widths.get(win));
     }
 
     /** A column's width was set by hand: keep it for the app and the session. */
@@ -6042,6 +6121,8 @@ export class Tiling {
         const ws = ensureWorkspace(index);
         if (win.get_workspace() !== ws)
             win.change_workspace(ws);
+        if (place.name && !workspaceName(ws))
+            this.nameWorkspace(ws, place.name);
     }
 
     /** The make, model and serial number of a monitor's screens, or null. */
@@ -7760,6 +7841,9 @@ export class Tiling {
             const win = actor.meta_window;
             if (!win || !tiling.animator.enabled)
                 return true;
+            // It comes down from the top, see _onMapped.
+            if (tiling._unmapped.has(win) && tiling.dropdown?.is(win))
+                return false;
             const tile = tiling.tiles.get(win);
             if (!tiling._unmapped.has(win))
                 return !tile?.opening && !tile?.arriving;
@@ -7791,6 +7875,8 @@ export class Tiling {
         tile?.open(this._wantOpen.delete(win));
         if (tile)
             this._releaseStrip(tile);
+        if (this.dropdown?.is(win))
+            this.dropdown.mapped();
     }
 
     /**
@@ -7878,7 +7964,7 @@ export class Tiling {
         // A window has neither class nor title until its client sets them.
         // A helper window is known by its class, so it is left out before
         // that too.
-        return !isHelper(w) && !!(w.get_wm_class() || w.get_title()) && !w.is_skip_taskbar() &&
+        return !isHelper(w) && !this.dropdown?.is(w) && !!(w.get_wm_class() || w.get_title()) && !w.is_skip_taskbar() &&
             (w.get_window_type() === Meta.WindowType.NORMAL ||
              (w.get_window_type() === Meta.WindowType.DIALOG && !w.get_transient_for()));
     }
@@ -9532,7 +9618,7 @@ export class Tiling {
         const workspace = global.workspace_manager.get_active_workspace();
         const win = workspace.list_windows()
             .filter(w => w.minimized && w.get_window_type() === Meta.WindowType.NORMAL &&
-                !w.skip_taskbar)
+                !w.skip_taskbar && !this.dropdown?.is(w))
             .sort((a, b) => ((this._minimizedAt.get(b) ?? 0) - (this._minimizedAt.get(a) ?? 0)) ||
                 b.get_user_time() - a.get_user_time())[0];
         if (win)
@@ -9555,6 +9641,7 @@ export class Tiling {
             // Only a window floated here was put above the others here.
             // Before it is lowered: that asks again whether it tiles.
             this.forced.add(win);
+            this.dropdown?.release(win);
             const lowered = [this.floating.delete(win), this.raised.delete(win)];
             if (lowered.includes(true) && win.is_above())
                 win.unmake_above();
@@ -9562,6 +9649,68 @@ export class Tiling {
             this._onFocus();
         }
         this.ring.sync();
+    }
+
+    // ---- for the drop-down window, lib/dropdown.js ----
+
+    /** The work area of the strip a monitor shows, and the gap. */
+    viewOf(monitor) {
+        const {area, gap} = this._stripOn(monitor);
+        return {area, gap};
+    }
+
+    /** Take a window off its strip, for good. */
+    keepOffStrip(win) {
+        this.forced.delete(win);
+        this.floating.add(win);
+        this._untrack(win);
+    }
+
+    /** Send a window on no strip to a place, on the springs. */
+    floatTo(win, rect) {
+        this._floatTo(win, rect);
+        this.ring.sync();
+    }
+
+    /** A window that was kept off the strip goes back to one. */
+    tileAgain(win) {
+        this.floating.delete(win);
+        this.forced.add(win);
+        this._retile(win);
+    }
+
+    /**
+     * A copy of a window over the stage, cut at the edges of its monitor:
+     * {clone, cut, sync}. sync() puts it where the window is drawn.
+     */
+    copyOf(win) {
+        const monitor = global.display.get_monitor_geometry(win.get_monitor());
+        const {clone, cut} = this._copyOn(win.get_compositor_private(), monitor);
+        const sync = () => {
+            const m = global.display.get_monitor_geometry(win.get_monitor());
+            cut.set_position(m.x, m.y);
+            cut.set_size(m.width, m.height);
+            const {x, y, k} = this._copyPlace(win, m);
+            clone.set_position(x, y);
+            clone.set_scale(k, k);
+        };
+        sync();
+        return {clone, cut, sync};
+    }
+
+    /** While a copy of a window moves, the window and its ring are not drawn. */
+    holdFlying(win, on) {
+        const actor = win.get_compositor_private();
+        if (actor) {
+            actor.remove_transition('opacity');
+            actor.opacity = on ? 0 : 255;
+        }
+        if (on) {
+            this._flying.add(win);
+            this.ring.sync();
+        } else {
+            this._landed(win);
+        }
     }
 
     closeWindow() {

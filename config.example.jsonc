@@ -66,7 +66,24 @@
     // off, and the numbers are its thickness in px.
     // "titlebar": true draws a title bar with the system's buttons above
     // the content. false leaves the window without one.
-    "crop": [{"match": "spotify", "top": 26, "right": 5, "bottom": 5, "left": 5, "titlebar": true}]
+    "crop": [{"match": "spotify", "top": 26, "right": 5, "bottom": 5, "left": 5, "titlebar": true}],
+    "rules": []              // how the windows of an app open, by a substring of its name, wm_class
+                             // or title. The first rule that matches a window counts, for example
+                             //   {"match": "slack", "workspace": "Chat", "width": 0.33},
+                             //   {"match": "pavucontrol", "float": true}
+                             // workspace: a number, or a name. A name that no workspace has is
+                             // given to the empty one at the end. width: a share of the view.
+                             // float: true never tiles, false always does
+  },
+
+  "dropdown": {
+    "command": "",           // what the drop-down window opens with. Empty: the terminal
+    "width": 0.6,            // share of the monitor's view
+    "height": 0.6
+  },
+
+  "copyText": {
+    "languages": "eng"       // of the text on the screen, by tesseract's names: "eng+fra"
   },
 
   "animation": {
@@ -233,6 +250,10 @@
     "emoji": ["<Super>period"],               // emoji, emoticons and symbols, in the same picker
     "terminal": ["<Super>Return"],
     "files": ["<Super>e"],
+    "drop-down": ["<Super>grave"],            // shows or hides one window over any workspace
+    "set-drop-down": ["<Super><Shift>grave"], // the focused window becomes that one, or an ordinary one again
+    "copy-text": ["<Super><Shift>x"],         // the text in an area of the screen. Needs tesseract
+    "pick-colour": ["<Super><Shift>c"],       // the colour of a pixel, as #rrggbb
     "toggle-sidebar": ["<Super>b"],
     "control-center": ["<Super>i"],           // Wi-Fi, Bluetooth, Focus, the sliders, power
     "today": ["<Super>n"],                    // the calendar, the clocks, the notifications

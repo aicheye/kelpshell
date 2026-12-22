@@ -693,7 +693,7 @@ export class Switcher {
 
     _start(binding) {
         const name = binding.get_name();
-        let windows = recentWindows();
+        let windows = recentWindows().filter(w => !this._tiling.dropdown?.is(w));
         if (name.startsWith('switch-group')) {
             const tracker = Shell.WindowTracker.get_default();
             const app = tracker.get_window_app(global.display.focus_window);

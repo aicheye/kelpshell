@@ -50,6 +50,7 @@ import {History} from './history.js';
 import {Picks} from './picks.js';
 import {easeSettled} from './settle.js';
 import {EXACT, Verbs, bangQuery, bangs} from './verbs.js';
+import {workspaceTitle} from './wsnames.js';
 import {endRehearsal} from './warm.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -205,7 +206,7 @@ export class Launcher {
                 this._search();
         };
         this._history.refresh();
-        this._verbs = new Verbs(this, this._tiling, matchScore);
+        this._verbs = new Verbs(this, this._tiling, matchScore, this._ext);
         this._picks = new Picks();
         this._rates = new Rates(() => {
             if (this.isOpen && currencyQuery(this._entry?.text ?? ''))
@@ -1058,7 +1059,7 @@ export class Launcher {
                 score, result: {
                     gicon: app?.get_icon() ?? new Gio.ThemedIcon({name: 'window-symbolic'}),
                     title,
-                    subtitle: [app?.get_name(), ws ? `Workspace ${ws.index() + 1}` : null]
+                    subtitle: [app?.get_name(), ws && !win.is_on_all_workspaces() ? workspaceTitle(ws) : null]
                     .filter(Boolean).join('  ·  '),
                     kind: 'Window',
                     hint: 'Enter to switch',
