@@ -45,7 +45,6 @@ import {discard} from './discard.js';
 import {picture} from './picture.js';
 import {Spring} from './spring.js';
 import {steadyLine} from './text.js';
-import {workspaceName} from './wsnames.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 const HORIZONTAL = Clutter.Orientation.HORIZONTAL;
@@ -1962,7 +1961,7 @@ class Minimap {
         const signature = JSON.stringify([
             model.map(ids), active,
             others.map(o => [o.monitor, ids(o.wins)]),
-            spaces.map(space => [this._tiling.workspaceId(space), workspaceName(space)]),
+            spaces.map(space => this._tiling.workspaceId(space)),
         ]);
         const focusId = focus?.get_id() ?? 0;
         return {n, active, focus, focusId, model, spaces, activeSpace, others, ids, signature};
@@ -1972,12 +1971,12 @@ class Minimap {
      * What a row that is kept from one rebuild to the next (_rebuild) has to
      * be the same in, or null for a row that is built again every time.
      */
-    _rowKey({n, active, focus, model, spaces, ids}, index) {
+    _rowKey({n, active, focus, model, ids}, index) {
         // The empty workspace at the end of dynamic workspaces.
         const spare = Meta.prefs_get_dynamic_workspaces() &&
             index === n - 1 && model[index].length === 0;
         return index === active || model[index].includes(focus) ? null
-            : JSON.stringify([this._collapsed, index, spare, ids(model[index]), workspaceName(spaces[index])]);
+            : JSON.stringify([this._collapsed, index, spare, ids(model[index])]);
     }
 
     _rebuild() {
@@ -2739,20 +2738,18 @@ class Minimap {
 
     /**
      * One workspace: its number, then the icons of its windows, side by side.
-     * A workspace with a name has it over the icons, next to the number.
      * The active workspace has larger icons at full opacity, and one line of
      * text under them: the title of the focused window, or of the window
      * under the pointer. Collapsed, every workspace is a column of icons.
      */
     _buildRow(index, wins, active, focus) {
         const grid = !this._collapsed;
-        const name = grid ? workspaceName(global.workspace_manager.get_workspace_by_index(index)) : '';
         const cells = this._cellBox();
         const box = new St.BoxLayout({style_class: 'kelp-ws-box', x_expand: true});
         if (grid) {
             box.add_child(new St.Label({
                 text: `${index + 1}`,
-                style_class: name ? 'kelp-ws-number kelp-ws-number-named' : 'kelp-ws-number',
+                style_class: 'kelp-ws-number',
                 y_align: Clutter.ActorAlign.START,
             }));
         }
@@ -2778,8 +2775,6 @@ class Minimap {
                 shown.share = 0;
             }
             const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
-            if (name)
-                column.add_child(label(name, 'kelp-ws-name', {x_expand: true}));
             column.add_child(cells);
             column.add_child(shown);
             box.add_child(column);
@@ -2824,10 +2819,8 @@ class Minimap {
         row._amount = row._built;
         row._cellBox = cells;
         row._number = grid ? box.first_child : null;
-        // Next to a name the number stays on its line.
-        row._numberDrop = name ? 0 : NUMBER_DROP;
         if (row._number && active)
-            row._number.translation_y = row._numberDrop * scaleFactor();
+            row._number.translation_y = NUMBER_DROP * scaleFactor();
         row._restCaption = restCaption;
         row._restReveal = restReveal;
         // The empty workspace at the end of dynamic workspaces stays there.
@@ -3112,7 +3105,7 @@ class Minimap {
         // NUMBER_REST (.kelp-ws-number), and lies NUMBER_DROP higher.
         row.add_style_pseudo_class('checked');
         row._number.opacity = Math.round(255 * (NUMBER_REST + (1 - NUMBER_REST) * amount));
-        row._number.translation_y = row._numberDrop * amount * k;
+        row._number.translation_y = NUMBER_DROP * amount * k;
         const reveal = row._reveal ?? row._restReveal;
         if (!reveal)
             return;

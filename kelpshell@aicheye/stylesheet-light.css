@@ -376,22 +376,6 @@
   color: #101114;
 }
 
-/* The name of a workspace, over its icons, and the number on its line. */
-.kelp-ws-name {
-  padding: 2px 4px 0;
-  font-size: 12px;
-  font-weight: 700;
-  color: rgba(0, 0, 0, 0.62);
-}
-
-.kelp-ws:checked .kelp-ws-name {
-  color: #101114;
-}
-
-.kelp-ws-number.kelp-ws-number-named {
-  margin-top: 2px;
-}
-
 /* The card of a secondary monitor has this mark where a workspace has its
    number, in the middle of the first line of icons. Margin and width
    together are the 16px of the number, so the window icons line up with
@@ -2374,27 +2358,14 @@
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
 
-.kelp-overview-title {
-  padding-left: 16px;
-}
-
 .kelp-overview-number {
+  padding-left: 16px;
   font-size: 15px;
   font-weight: 700;
   color: rgba(0, 0, 0, 0.42);
 }
 
-/* As wide as the room beside the windows (NAMED_GUTTER in lib/overview.js),
-   less the padding. */
-.kelp-overview-name {
-  width: 82px;
-  font-size: 12px;
-  font-weight: 700;
-  color: rgba(0, 0, 0, 0.42);
-}
-
-.kelp-overview-row:checked .kelp-overview-number,
-.kelp-overview-row:checked .kelp-overview-name {
+.kelp-overview-row:checked .kelp-overview-number {
   color: #101114;
 }
 
@@ -2806,6 +2777,53 @@
 /* A screen that is chosen is the one that is not darkened. */
 .kelp-shot .screenshot-ui-screen-selector:checked {
   border: 0 transparent;
+}
+
+/* ---------- text and colours from the screen ---------- */
+/* What is said next to the place on the screen. It lies on windows, so it is
+   a chip (style/_theme.scss). */
+.kelp-screen-chip {
+  spacing: 6px;
+  padding: 6px 12px;
+  border-radius: 99px;
+  font-size: 13px;
+  font-weight: 600;
+  font-feature-settings: "tnum";
+  color: #23252a;
+  background-color: rgba(232, 234, 238, 0.96);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+
+.kelp-screen-chip-icon {
+  icon-size: 14px;
+}
+
+.kelp-screen-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  border: 1px solid rgba(0, 0, 0, 0.22);
+}
+
+/* The edge of the area, over the darkened screen: white in both styles. */
+.kelp-screen-area {
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 7px; /* own: around an area of radius 6 */
+}
+
+/* A line of text that was read. */
+.kelp-screen-line {
+  border-radius: 4px; /* own: as high as a line of text */
+  background-color: st-transparentize(-st-accent-color, 0.62);
+}
+
+/* The ring of the loupe, around its picture. */
+.kelp-loupe {
+  border-radius: 99px;
+  background-color: rgba(232, 234, 238, 0.96);
+  border: 0;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
 }
 
 /* ---------- notifications: the banners, and the cards of Today ---------- */

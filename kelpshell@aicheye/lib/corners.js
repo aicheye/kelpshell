@@ -940,6 +940,16 @@ class KelpCornerEffect extends Clutter.OffscreenEffect {
 
 hookEffect(CornerEffect, EffectKind.WINDOW, () => CornerEffect.prototype._snippet());
 
+// The same on a picture that is not a window: no shade under the sidebar.
+export const CardCorners = GObject.registerClass(
+class KelpCardCorners extends CornerEffect {
+    get _shaded() {
+        return false;
+    }
+});
+
+hookEffect(CardCorners, EffectKind.CARD, () => CardCorners.prototype._snippet());
+
 // The child of a window actor that draws the client's surfaces. In Mutter 51
 // that is a MetaSurfaceContainerActorWayland for a Wayland window.
 export function surfaceOf(actor) {

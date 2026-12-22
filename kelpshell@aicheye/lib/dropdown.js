@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The drop-down window: one window that a key brings down from the top of
+// The drop-down terminal: one window that a key brings down from the top of
 // the monitor in use, over any workspace, and sends up again.
 //
-// The first press starts dropdown.command, the terminal by default, and
-// takes the window it opens. set-drop-down takes the focused window in its
-// place, a notes app for example, or puts the drop-down window back among
-// the others.
+// Ghostty runs as a process of its own for it, with no tabs, splits, second
+// window or title bar. It is started before the key is first pressed, as it
+// takes 0.7 s to open, and waits minimized. Any other dropdown.command is
+// started by the first press as it is, and the window it opens is taken.
 //
 // The window is on all workspaces, above the others and on no strip. Hidden,
 // it is minimized, so the focus goes to the window under it at the press. A
 // copy of it moves meanwhile: a minimized window is not drawn.
 
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GnomeDesktop from 'gi://GnomeDesktop?version=4.0';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -22,29 +24,87 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {kept} from './kept.js';
 
-const SLIDE_MS = 250;
+const SLIDE_MS = 160;
 // The longest the window of dropdown.command takes to open.
 const OPEN_MS = 10000;
+// From a login, and from the end of the last terminal, to the next one that
+// waits for the key.
+const LOGIN_MS = 4000;
+const AGAIN_MS = 1000;
 // The time an app gets to answer with a size, see _aim().
 const ANSWER_MS = 250;
 const AIM_MS = 1500;
 // After a disable that no enable follows, the window is an ordinary one.
 const RELEASE_MS = 1000;
 
-// win: the window, across a lock and a reload.
+// Across a lock and a reload. win: the window. pid: the process whose window
+// it will be, 0 for none. shown: whether the key has shown the window.
 const store = kept('dropdown', () => ({win: null, releaseId: 0}));
+store.pid ??= 0;
+store.shown ??= true;
+
+// What a terminal of one window has no use for.
+const GHOSTTY_ACTIONS = /^(new_tab|new_split|new_window|toggle_command_palette|toggle_tab_overview)\b/;
+const GHOSTTY_ARGS = [
+    '--gtk-single-instance=false',
+    '--quit-after-last-window-closed=true',
+    // The title bar has a button for tabs, and the menu has items for them.
+    '--window-decoration=none',
+    '--right-click-action=copy-or-paste',
+];
+
+function isGhostty(argv) {
+    return GLib.path_get_basename(argv[0] ?? '') === 'ghostty';
+}
+
+/** The arguments for a Ghostty of one terminal, its keys for more taken off. */
+async function ghosttyAlone([program, ...rest]) {
+    let keys = '';
+    try {
+        const list = Gio.Subprocess.new([program, '+list-keybinds'],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+        keys = await new Promise((resolve, reject) => {
+            list.communicate_utf8_async(null, null, (_p, result) => {
+                try {
+                    resolve(list.communicate_utf8_finish(result)[1]);
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+    } catch (e) {
+        console.warn(`kelpshell: the keys of Ghostty: ${e.message}`);
+    }
+    const unbind = keys.split('\n')
+        .map(line => /^keybind = (.+?)=([a-z_]+.*)$/.exec(line))
+        .filter(match => match && GHOSTTY_ACTIONS.test(match[2]))
+        .map(match => `--keybind=${match[1]}=unbind`);
+    return [program, ...GHOSTTY_ARGS, ...unbind, ...rest];
+}
+
+/** Run a program as the shell's Util.trySpawn does: its process id. */
+function spawn(argv, ended) {
+    const pid = Shell.util_spawn_async(null, argv,
+        global.create_app_launch_context(0, -1).get_environment(),
+        GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.DO_NOT_REAP_CHILD);
+    GnomeDesktop.start_systemd_scope(argv[0], pid, null, null, null, () => {});
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, () => ended(pid));
+    return pid;
+}
 
 function share(value, fallback) {
     return typeof value === 'number' && value > 0 ? Math.min(1, Math.max(0.2, value)) : fallback;
 }
 
 export class Dropdown {
-    /** command(): what opens the window. spawn(command): run it. */
-    constructor(config, tiling, command, spawn) {
+    /** command(): what opens the window. */
+    constructor(config, tiling, command) {
         this._config = config;
         this._tiling = tiling;
         this._command = command;
-        this._spawn = spawn;
+        this._readyId = 0;
+        this._starting = false;
+        this._wanted = false;  // the key was pressed for a window that is not there yet
         this._until = 0;       // ms: a new window can be the one, see claim()
         this._slide = null;    // {clone, cut} while a copy moves
         this._aimed = null;    // {monitor, until}, see _aim()
@@ -60,12 +120,15 @@ export class Dropdown {
         store.win = null;
         if (win && global.display.list_all_windows().includes(win))
             this._adopt(win);
+        else
+            this._readyLater(LOGIN_MS);
     }
 
     /** lock: the screen locks, and enable() runs again at the unlock. */
     disable(lock = false) {
         this._endSlide();
         this._dropAim();
+        this._dropReady();
         const win = store.win;
         win?.disconnectObject(this);
         this._tiling.dropdown = null;
@@ -74,7 +137,11 @@ export class Dropdown {
         store.releaseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELEASE_MS, () => {
             store.releaseId = 0;
             store.win = null;
-            if (global.display.list_all_windows().includes(win)) {
+            if (!global.display.list_all_windows().includes(win))
+                return GLib.SOURCE_REMOVE;
+            if (!store.shown) {
+                win.delete(global.get_current_time());
+            } else {
                 win.unmake_above();
                 win.unstick();
                 win.unminimize();
@@ -92,14 +159,17 @@ export class Dropdown {
         return !!win && store.win === win;
     }
 
+    /** Whether win is the drop-down window and has not been shown yet. */
+    waits(win) {
+        return this.is(win) && !store.shown;
+    }
+
     /** The key: show the window, give it the focus, or hide it. */
     toggle() {
         const win = store.win;
         if (!win) {
-            if (GLib.get_monotonic_time() / 1000 < this._until)
-                return;
-            this._until = GLib.get_monotonic_time() / 1000 + OPEN_MS;
-            this._spawn(this._command());
+            this._wanted = true;
+            this._run();
         } else if (win.minimized) {
             this._show();
         } else if (win.has_focus()) {
@@ -109,40 +179,56 @@ export class Dropdown {
         }
     }
 
-    /** The other key: the focused window is the drop-down one, or is no longer. */
-    set() {
-        const win = global.display.focus_window;
-        if (!win || win.get_window_type() !== Meta.WindowType.NORMAL || win.get_transient_for())
-            return;
-        if (this.is(win)) {
-            // Which takes it back with release().
-            this._tiling.toggleFloat();
-            return;
+    _argv() {
+        try {
+            return GLib.shell_parse_argv(this._command())[1];
+        } catch {
+            return [];
         }
-        const old = store.win;
-        if (old) {
-            this.release(old);
-            old.unminimize();
-            this._tiling.tileAgain(old);
-        }
-        this._until = 0;
-        if (win.is_fullscreen())
-            win.unmake_fullscreen();
-        this._adopt(win);
-        this._tiling.floatTo(win, this._place(this._tiling.activeMonitor));
-        this._aim(this._tiling.activeMonitor);
     }
 
-    /** win is an ordinary window again. The caller finds a place for it. */
-    release(win) {
-        if (!this.is(win))
+    /** Start the program, unless it is on its way. */
+    async _run() {
+        if (this._starting || GLib.get_monotonic_time() / 1000 < this._until)
             return;
-        this._endSlide();
-        this._dropAim();
-        win.disconnectObject(this);
-        store.win = null;
-        win.unmake_above();
-        win.unstick();
+        this._dropReady();
+        this._starting = true;
+        this._until = GLib.get_monotonic_time() / 1000 + OPEN_MS;
+        try {
+            const argv = this._argv();
+            const own = isGhostty(argv);
+            const pid = spawn(own ? await ghosttyAlone(argv) : argv, ended => {
+                if (store.pid === ended)
+                    store.pid = 0;
+                this._until = 0;
+            });
+            // Another program can hand the window to a process it has.
+            store.pid = own ? pid : 0;
+        } catch (e) {
+            this._until = 0;
+            this._wanted = false;
+            Main.notifyError('Kelpshell', `Could not run "${this._command()}": ${e.message}`);
+        } finally {
+            this._starting = false;
+        }
+    }
+
+    /** Have the terminal wait for the key, if the key is in use. */
+    _readyLater(ms) {
+        this._dropReady();
+        this._readyId = GLib.timeout_add(GLib.PRIORITY_LOW, ms, () => {
+            this._readyId = 0;
+            if (!store.win && !store.pid && isGhostty(this._argv()) &&
+                this._config.values.keybindings['drop-down']?.length > 0)
+                this._run();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _dropReady() {
+        if (this._readyId)
+            GLib.source_remove(this._readyId);
+        this._readyId = 0;
     }
 
     /**
@@ -152,12 +238,22 @@ export class Dropdown {
     claim(win) {
         if (this.is(win))
             return true;
-        if (store.win || GLib.get_monotonic_time() / 1000 >= this._until ||
-            win.get_window_type() !== Meta.WindowType.NORMAL || win.get_transient_for() ||
-            !this._opened(win))
+        if (store.win || win.get_window_type() !== Meta.WindowType.NORMAL || win.get_transient_for())
             return false;
+        if (store.pid) {
+            if (win.get_pid() !== store.pid)
+                return false;
+        } else if (!this._wanted || GLib.get_monotonic_time() / 1000 >= this._until || !this._opened(win)) {
+            return false;
+        }
         this._until = 0;
+        store.pid = 0;
+        store.shown = this._wanted;
         this._adopt(win);
+        // Not on the screen, and it does not take the focus.
+        if (!this._wanted)
+            win.minimize();
+        this._wanted = false;
         return true;
     }
 
@@ -168,13 +264,15 @@ export class Dropdown {
 
     /** The shell has mapped the new window. */
     mapped() {
+        if (store.win.minimized || this._slide)
+            return;
         this._move(this._tiling.activeMonitor);
         this._start(true);
     }
 
     /** Whether win is of the program that the command starts. */
     _opened(win) {
-        const program = GLib.path_get_basename(this._command().trim().split(/\s+/)[0]).toLowerCase();
+        const program = GLib.path_get_basename(this._argv()[0] ?? '').toLowerCase();
         const app = Shell.WindowTracker.get_default().get_window_app(win);
         const executable = app?.get_app_info()?.get_executable();
         if (executable && GLib.path_get_basename(executable).toLowerCase() === program)
@@ -196,6 +294,9 @@ export class Dropdown {
                 this._dropAim();
                 win.disconnectObject(this);
                 store.win = null;
+                // One that closed before it was shown is not started again.
+                if (store.shown)
+                    this._readyLater(AGAIN_MS);
             }, this);
     }
 
@@ -263,8 +364,9 @@ export class Dropdown {
             Main.wm.skipNextEffect(actor);
         win.unminimize();
         // Where it was left, but on the monitor in use.
-        if (win.get_monitor() !== monitor)
+        if (win.get_monitor() !== monitor || !store.shown)
             this._move(monitor);
+        store.shown = true;
         win.activate(global.get_current_time());
         this._start(true);
     }
@@ -312,8 +414,9 @@ export class Dropdown {
 
     /** px from the place of the copy to over the top of its monitor. */
     _way() {
+        // Not the height of the copy: that is 0 until it is laid out.
         const {clone} = this._slide;
-        return Math.max(1, clone.y + clone.height * clone.scale_y);
+        return Math.max(1, clone.y + store.win.get_buffer_rect().height * clone.scale_y);
     }
 
     _endSlide() {

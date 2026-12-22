@@ -189,7 +189,7 @@ function monitorMark(monitor, tone) {
 // The whole stage but one place, darkened: four rectangles around the
 // place. With a radius the place has round corners, as a window has: the
 // corners are darkened outside the curve (cornerPicture).
-const Surround = GObject.registerClass(
+export const Surround = GObject.registerClass(
 class KelpSurround extends Clutter.Actor {
     _init() {
         super._init();

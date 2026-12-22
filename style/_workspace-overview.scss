@@ -27,24 +27,13 @@
 .kelp-overview-row:drop .kelp-overview-fill {
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
-.kelp-overview-title {
-  padding-left: $space-6;
-}
 .kelp-overview-number {
+  padding-left: $space-6;
   font-size: $text-title;
   font-weight: $weight-bold;
   color: $text-tertiary;
 }
-/* As wide as the room beside the windows (NAMED_GUTTER in lib/overview.js),
-   less the padding. */
-.kelp-overview-name {
-  width: 82px;
-  font-size: $text-small;
-  font-weight: $weight-bold;
-  color: $text-tertiary;
-}
-.kelp-overview-row:checked .kelp-overview-number,
-.kelp-overview-row:checked .kelp-overview-name {
+.kelp-overview-row:checked .kelp-overview-number {
   color: $text-strong;
 }
 /* In place of the picture of a window that has not been shown yet. */

@@ -352,8 +352,7 @@ export default class Kelpshell extends Extension {
         this.decorations.onChanged(() => this._syncFrames());
 
         this.dropdown = new Dropdown(this.config, this.tiling,
-            () => this.config.values.dropdown.command || this._terminal(),
-            command => this._spawn(command));
+            () => this.config.values.dropdown.command || this._terminal());
         this.dropdown.enable();
         this.screenTools = new ScreenTools(this.config);
 
@@ -559,6 +558,7 @@ export default class Kelpshell extends Extension {
             },
             () => this.launcher?.disable(lock),
             () => this.dropdown?.disable(lock),
+            () => this.screenTools?.disable(),
             () => this.tiling?.disable(lock),
             () => setServes(null),
             () => this.scroll?.disable(),
@@ -688,7 +688,6 @@ export default class Kelpshell extends Extension {
             'terminal': {run: () => this._spawn(this._terminal())},
             'files': {run: () => this._spawn(this.config.values.commands.files)},
             'drop-down': {run: () => this.dropdown.toggle()},
-            'set-drop-down': {run: () => this.dropdown.set()},
             'copy-text': {run: () => this.screenTools.copyText()},
             'pick-colour': {run: () => this.screenTools.pickColour()},
             'launcher': {run: () => this.launcher.toggle(), modes: ANY | Shell.ActionMode.POPUP},

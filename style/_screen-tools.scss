@@ -1,0 +1,44 @@
+@use 'theme' as *;
+
+/* ---------- text and colours from the screen ---------- */
+
+/* What is said next to the place on the screen. It lies on windows, so it is
+   a chip (style/_theme.scss). */
+.kelp-screen-chip {
+  spacing: $space-3;
+  padding: $space-3 $space-5;
+  border-radius: $radius-pill;
+  font-size: $text-body;
+  font-weight: $chip-weight;
+  font-feature-settings: "tnum";
+  color: $text;
+  background-color: $chip;
+  border: $border solid $line;
+  box-shadow: $chip-shadow;
+}
+.kelp-screen-chip-icon {
+  icon-size: $icon-small;
+}
+.kelp-screen-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: $radius-pill;
+  border: $border solid $line-strong;
+}
+/* The edge of the area, over the darkened screen: white in both styles. */
+.kelp-screen-area {
+  border: $border solid rgba(255, 255, 255, 0.55);
+  border-radius: 7px; /* own: around an area of radius 6 */
+}
+/* A line of text that was read. */
+.kelp-screen-line {
+  border-radius: 4px; /* own: as high as a line of text */
+  background-color: st-transparentize(-st-accent-color, 0.62);
+}
+/* The ring of the loupe, around its picture. */
+.kelp-loupe {
+  border-radius: $radius-pill;
+  background-color: $chip;
+  border: 0;
+  box-shadow: 0 4px 16px pick(rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0.28));
+}

@@ -44,7 +44,7 @@ import {holdInPlace} from './castplace.js';
 import {isLight} from './config.js';
 import {visibleRect} from './crop.js';
 import {
-    CornerEffect, EffectKind, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail, hookEffect,
+    CardCorners, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail,
 } from './corners.js';
 import {easeSettled} from './settle.js';
 import {steadyLine} from './text.js';
@@ -129,16 +129,6 @@ function pictureOf(config, tiling, win) {
     }
     return content ? {content, width: shown.width, height: shown.height} : null;
 }
-
-// The round corners of a card and the outline of a window around them.
-const CardCorners = GObject.registerClass(
-class KelpSwitcherCorners extends CornerEffect {
-    get _shaded() {
-        return false;
-    }
-});
-
-hookEffect(CardCorners, EffectKind.CARD, () => CardCorners.prototype._snippet());
 
 const SwitcherList = GObject.registerClass({
     Signals: {
