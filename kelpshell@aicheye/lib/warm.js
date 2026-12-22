@@ -13,10 +13,11 @@
 // against 0, calendar 34 against 0 to 14, quick settings 49 against 0.
 //
 // Here each popup is shown once before that, for the two frames the work
-// takes, with a clip that has no area: nothing of it is drawn on the screen
-// (a screenshot taken meanwhile is the same as one taken before), and
-// nothing in it can be picked, so a click goes to the window under it. An
-// opacity of 0 would not do: an actor at 0 is not drawn at all. A
+// takes, with a clip of one pixel at an opacity of 1 of 255: nothing of it
+// can be seen, and a click anywhere else goes to the window under it. An
+// opacity of 0 would not do: an actor at 0 is not drawn at all. Nor would a
+// clip with no area: the buffers of the blur and of the fade were then made
+// at the first opening (the shortcuts 23 ms in one frame, 8 with this). A
 // Clutter.Clone of the hidden popup, which draws it without showing it, does
 // half of the work only: St computes the styles of what was added in an idle
 // callback, for widgets that are mapped, and a clone's source is mapped
@@ -283,6 +284,7 @@ export class Rehearsal {
                         actor.hide();
                     }
                     actor.remove_clip();
+                    actor.set_opacity_override(-1);
                 }
                 if (this._enabled)
                     this._later(PAUSE_MS, () => this._next());
@@ -292,7 +294,8 @@ export class Rehearsal {
             entry.destroyed = true;
             entry.end();
         }, this);
-        actor.set_clip(0, 0, 0, 0);
+        actor.set_clip(0, 0, 1, 1);
+        actor.set_opacity_override(1);
         actor.show();
         inner?.show();
         // A frame lays it out and draws it. St then computes the styles of
