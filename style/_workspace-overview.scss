@@ -9,13 +9,12 @@
 }
 /* A workspace: a tint over the wallpaper with a hairline round it, and
    its strip of windows in it. No material: its blur would show the real
-   windows under the overview. The active one has a stronger tint and line:
-   in the light style a whiter layer, as the rows at rest are white
-   ($fill-subtle), and black over them made the active row grey. */
+   windows under the overview. The active one has a stronger tint and line.
+   In the light style both are white layers: they lie on the wallpaper. */
 .kelp-overview-row {
   border-radius: $radius-panel;
   border: $border solid $line;
-  background-color: $fill-subtle;
+  background-color: pick($fill-subtle, rgba(255, 255, 255, 0.55));
 }
 .kelp-overview-row:checked {
   border-color: $line-strong;

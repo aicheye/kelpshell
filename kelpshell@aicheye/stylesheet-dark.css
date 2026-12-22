@@ -2204,7 +2204,7 @@
 
 .kelp-sheet-separator {
   height: 1px;
-  margin: 0 12px;
+  margin: 0 6px 0 12px;
   background-color: rgba(255, 255, 255, 0.1);
 }
 
@@ -2336,9 +2336,8 @@
 
 /* A workspace: a tint over the wallpaper with a hairline round it, and
    its strip of windows in it. No material: its blur would show the real
-   windows under the overview. The active one has a stronger tint and line:
-   in the light style a whiter layer, as the rows at rest are white
-   ($fill-subtle), and black over them made the active row grey. */
+   windows under the overview. The active one has a stronger tint and line.
+   In the light style both are white layers: they lie on the wallpaper. */
 .kelp-overview-row {
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -3008,6 +3007,12 @@
 .kelp-dialog.end-session-dialog,
 .kelp-dialog.run-dialog {
   width: 26em;
+}
+
+/* It has no buttons: their empty box and the spacing before it are the rest
+   of the room at the bottom. */
+.kelp-dialog.run-dialog {
+  padding-bottom: 4px;
 }
 
 .kelp-dialog .modal-dialog-content-box {

@@ -37,6 +37,11 @@
 .kelp-dialog.run-dialog {
   width: 26em;
 }
+/* It has no buttons: their empty box and the spacing before it are the rest
+   of the room at the bottom. */
+.kelp-dialog.run-dialog {
+  padding-bottom: $space-7 - $space-6 - $space-2;
+}
 .kelp-dialog .modal-dialog-content-box {
   padding-top: $space-3;
   spacing: $space-6;

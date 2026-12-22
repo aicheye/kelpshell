@@ -28,7 +28,7 @@
 }
 .kelp-ws:hover,
 .kelp-ws:focus {
-  background-color: $fill-row;
+  background-color: $fill-subtle;
 }
 .kelp-ws:checked {
   background-color: $fill-hover;
@@ -60,7 +60,7 @@
 }
 .collapsed .kelp-ws {
   border-radius: $radius-card-row-collapsed;
-  background-color: $fill-row;
+  background-color: $fill-subtle;
 }
 .collapsed .kelp-ws:hover,
 .collapsed .kelp-ws:focus {
@@ -71,7 +71,7 @@
 .collapsed .kelp-ws-list .kelp-ws:checked,
 .collapsed .kelp-ws-list .kelp-ws:checked:hover,
 .collapsed .kelp-ws-list .kelp-ws:checked:focus {
-  background-color: $fill-row;
+  background-color: $fill-subtle;
 }
 .kelp-ws-list .kelp-ws:checked,
 .kelp-ws-list .kelp-ws:checked:hover,

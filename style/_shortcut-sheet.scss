@@ -27,7 +27,7 @@
 }
 .kelp-sheet-separator {
   height: 1px;
-  margin: 0 $row-padding-x;
+  margin: 0 $space-3 0 $row-padding-x;   // from the label to the last key cap
   background-color: $line;
 }
 .kelp-sheet-separator-across {

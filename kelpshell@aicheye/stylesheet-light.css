@@ -1329,7 +1329,7 @@
 
 .kelp-tile {
   border-radius: 9px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-tile-main,
@@ -1458,7 +1458,7 @@
   width: 32px;
   height: 32px;
   border-radius: 99px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
   color: rgba(0, 0, 0, 0.8);
   transition-duration: 120ms;
 }
@@ -1669,7 +1669,7 @@
   padding: 2px;
   spacing: 2px;
   border-radius: 9px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-row-group .kelp-row {
@@ -2018,7 +2018,7 @@
 .kelp-picker-tabs {
   padding: 2px;
   border-radius: 9px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-picker-tab-row {
@@ -2118,7 +2118,7 @@
 
 .kelp-picker-section:hover {
   color: #23252a;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-picker-section:checked {
@@ -2194,7 +2194,7 @@
 /* A group of rows on a fill of its own, as the groups of a panel. */
 .kelp-sheet-group {
   border-radius: 9px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
   min-width: 320px;
 }
 
@@ -2204,7 +2204,7 @@
 
 .kelp-sheet-separator {
   height: 1px;
-  margin: 0 12px;
+  margin: 0 6px 0 12px;
   background-color: rgba(0, 0, 0, 0.1);
 }
 
@@ -2239,7 +2239,7 @@
   text-align: center;
   padding: 4px 6px;
   border-radius: 6px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-keycap-key {
@@ -2336,9 +2336,8 @@
 
 /* A workspace: a tint over the wallpaper with a hairline round it, and
    its strip of windows in it. No material: its blur would show the real
-   windows under the overview. The active one has a stronger tint and line:
-   in the light style a whiter layer, as the rows at rest are white
-   ($fill-subtle), and black over them made the active row grey. */
+   windows under the overview. The active one has a stronger tint and line.
+   In the light style both are white layers: they lie on the wallpaper. */
 .kelp-overview-row {
   border-radius: 20px;
   border: 1px solid rgba(0, 0, 0, 0.1);
@@ -2520,7 +2519,7 @@
 }
 
 .kelp-menu .popup-sub-menu {
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 /* Input source switcher. */
@@ -2634,7 +2633,7 @@
   padding: 4px;
   spacing: 4px;
   border-radius: 11px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-shot .screenshot-ui-shot-cast-button {
@@ -2804,7 +2803,7 @@
 .kelp-note {
   padding: 12px;
   border-radius: 9px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
   transition-duration: 120ms;
 }
 
@@ -2821,7 +2820,7 @@
 .kelp-note-under {
   height: 4px;
   border-radius: 0 0 6px 6px;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-note-under-1 {
@@ -2897,7 +2896,7 @@
   padding: 2px;
   border-radius: 99px;
   color: rgba(0, 0, 0, 0.62);
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-banner .message-header .message-close-button:hover,
@@ -3010,6 +3009,12 @@
   width: 26em;
 }
 
+/* It has no buttons: their empty box and the spacing before it are the rest
+   of the room at the bottom. */
+.kelp-dialog.run-dialog {
+  padding-bottom: 4px;
+}
+
 .kelp-dialog .modal-dialog-content-box {
   padding-top: 6px;
   spacing: 16px;
@@ -3076,7 +3081,7 @@
 
 .kelp-dialog .modal-dialog-button-box .modal-dialog-button:insensitive {
   color: rgba(0, 0, 0, 0.42);
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 /* A text field: the one of the launcher. The ring around the focused field
@@ -3094,7 +3099,7 @@
 
 .kelp-dialog StEntry:insensitive {
   color: rgba(0, 0, 0, 0.42);
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-dialog StEntry StLabel.hint-text {
@@ -3126,7 +3131,7 @@
 
 .kelp-dialog .prompt-dialog-info-label {
   color: rgba(0, 0, 0, 0.8);
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 /* The icon of the fingerprint reader, in the place of the password field
@@ -3178,7 +3183,7 @@
 
 .kelp-dialog .audio-selection-box .audio-selection-device:focus {
   color: #101114;
-  background-color: rgba(255, 255, 255, 0.55);
+  background-color: rgba(0, 0, 0, 0.05);
 }
 
 .kelp-dialog .audio-selection-box .audio-selection-device:hover,
