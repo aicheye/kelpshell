@@ -26,6 +26,10 @@ import {kept as keptStore} from './kept.js';
 
 // ms after a disable before the settings are put back.
 const RESTORE_WAIT_MS = 1000;
+// ms before each try to grab the shortcuts, from the one before it. Mutter
+// applies the settings changes from an idle and gnome-settings-daemon lets
+// go of its grabs later still: in a busy login, more than 2.5 s later.
+const GRAB_WAITS_MS = [80, 520, 1900, 2500, 5000, 10000];
 // The put back that waits, across a reload: {id}.
 const pending = keptStore('keybindingRestore', () => ({id: 0}));
 
@@ -122,17 +126,21 @@ export class Keybindings {
         this._overrideConflicts();
         global.display.connectObject('accelerator-activated',
             (_d, action) => this._grabs.get(action)?.run(), this);
-        // Mutter applies the settings changes from an idle; grab after it,
-        // then retry what failed (gnome-settings-daemon releases its grabs
-        // asynchronously).
-        this._later(80, () => this._grabAll());
-        this._later(600, () => this._grabAll());
-        this._later(2500, () => {
+        this._tryGrabs([...GRAB_WAITS_MS]);
+    }
+
+    /** Grab after the first of waits (ms), and what failed after the next. */
+    _tryGrabs(waits) {
+        this._later(waits.shift(), () => {
             this._grabAll();
-            if (this.failed.length) {
-                Main.notify('Kelpshell',
-                    `Shortcuts held by another extension or setting: ${this.failed.join(', ')}`);
+            if (!this.failed.length)
+                return;
+            if (waits.length) {
+                this._tryGrabs(waits);
+                return;
             }
+            Main.notify('Kelpshell',
+                `Shortcuts held by another extension or setting: ${this.failed.join(', ')}`);
         });
     }
 
