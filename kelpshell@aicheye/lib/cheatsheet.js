@@ -88,16 +88,26 @@ const COLUMNS = [
     ],
 ];
 
-// Under the columns, over their whole width: one group with its rows side
+// Under the columns, over their whole width: groups with their rows side
 // by side, so the three columns above have ten rows each.
-const STRIP = {
-    title: 'Panels', rows: [
-        {label: 'Sidebar', actions: ['toggle-sidebar']},
-        {label: 'Control Center', actions: ['control-center']},
-        {label: 'Today', actions: ['today']},
-        {label: 'Shortcuts', actions: ['shortcuts']},
-    ],
-};
+const STRIPS = [
+    {
+        title: 'Panels', rows: [
+            {label: 'Sidebar', actions: ['toggle-sidebar']},
+            {label: 'Control Center', actions: ['control-center']},
+            {label: 'Today', actions: ['today']},
+            {label: 'Shortcuts', actions: ['shortcuts']},
+        ],
+    },
+    {
+        title: 'Tools', rows: [
+            {label: 'Drop-down', actions: ['drop-down']},
+            {label: 'Set drop-down', actions: ['set-drop-down']},
+            {label: 'Copy text', actions: ['copy-text']},
+            {label: 'Pick colour', actions: ['pick-colour']},
+        ],
+    },
+];
 
 const MOD_LABELS = {
     super: 'Super', mod4: 'Super',
@@ -340,9 +350,11 @@ export class Cheatsheet {
                 columns.add_child(column);
         }
         this._surface.add_child(columns);
-        const strip = this._section(STRIP, Clutter.Orientation.HORIZONTAL);
-        if (strip)
-            this._surface.add_child(strip);
+        for (const group of STRIPS) {
+            const strip = this._section(group, Clutter.Orientation.HORIZONTAL);
+            if (strip)
+                this._surface.add_child(strip);
+        }
     }
 
     /**

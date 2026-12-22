@@ -376,6 +376,22 @@
   color: #ffffff;
 }
 
+/* The name of a workspace, over its icons, and the number on its line. */
+.kelp-ws-name {
+  padding: 2px 4px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.kelp-ws:checked .kelp-ws-name {
+  color: #ffffff;
+}
+
+.kelp-ws-number.kelp-ws-number-named {
+  margin-top: 2px;
+}
+
 /* The card of a secondary monitor has this mark where a workspace has its
    number, in the middle of the first line of icons. Margin and width
    together are the 16px of the number, so the window icons line up with
@@ -2358,15 +2374,35 @@
   background-color: st-transparentize(-st-accent-color, 0.7);
 }
 
-.kelp-overview-number {
+.kelp-overview-title {
   padding-left: 16px;
+}
+
+.kelp-overview-number {
   font-size: 15px;
   font-weight: 700;
   color: rgba(255, 255, 255, 0.42);
 }
 
-.kelp-overview-row:checked .kelp-overview-number {
+/* As wide as the room beside the windows (NAMED_GUTTER in lib/overview.js),
+   less the padding. */
+.kelp-overview-name {
+  width: 82px;
+  font-size: 12px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.kelp-overview-row:checked .kelp-overview-number,
+.kelp-overview-row:checked .kelp-overview-name {
   color: #ffffff;
+}
+
+/* In place of the picture of a window that has not been shown yet. */
+.kelp-overview-unseen {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(22, 24, 29, 0.94);
 }
 
 /* Close and minimize, in the top right corner of the window under the

@@ -54,14 +54,17 @@ const MOD_ALIASES = {
     shift: 'shift', meta: 'meta', hyper: 'hyper',
 };
 
-/** '<Super><Control>Left' and '<Primary><Super>left' both give 'ctrl+super+left'. */
+/**
+ * '<Super><Control>Left' and '<Primary><Super>left' both give
+ * 'ctrl+super+left'. Above_Tab is Mutter's name for the key of the grave.
+ */
 export function normalizeAccel(accel) {
     const mods = [];
     const key = String(accel).replace(/<([^>]+)>/g, (_m, mod) => {
         const m = mod.toLowerCase();
         mods.push(MOD_ALIASES[m] ?? m);
         return '';
-    }).trim().toLowerCase();
+    }).trim().toLowerCase().replace(/^above_tab$/, 'grave');
     if (!key)
         return '';
     return [...new Set(mods)].sort().concat(key).join('+');

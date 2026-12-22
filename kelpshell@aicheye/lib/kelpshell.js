@@ -40,6 +40,8 @@ import {Outputs} from './outputs.js';
 import {Privacy} from './privacy.js';
 import {AirPods} from './airpods.js';
 import {Shot} from './shot.js';
+import {Dropdown} from './dropdown.js';
+import {ScreenTools} from './screentools.js';
 import {X11Size} from './x11size.js';
 import {PowerSaver} from './saver.js';
 import {PaintDebug} from './paintdebug.js';
@@ -349,6 +351,12 @@ export default class Kelpshell extends Extension {
         });
         this.decorations.onChanged(() => this._syncFrames());
 
+        this.dropdown = new Dropdown(this.config, this.tiling,
+            () => this.config.values.dropdown.command || this._terminal(),
+            command => this._spawn(command));
+        this.dropdown.enable();
+        this.screenTools = new ScreenTools(this.config);
+
         this.launcher = new Launcher(this);
         this.launcher.enable();
         // The Super key opens the launcher in place of the overview. From a
@@ -550,6 +558,7 @@ export default class Kelpshell extends Extension {
                     this.tweaks.onSuper = null;
             },
             () => this.launcher?.disable(lock),
+            () => this.dropdown?.disable(lock),
             () => this.tiling?.disable(lock),
             () => setServes(null),
             () => this.scroll?.disable(),
@@ -575,7 +584,7 @@ export default class Kelpshell extends Extension {
         this._kept = kept;
         this.rehearsal = null;
         this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
-        this.overview = null;
+        this.overview = this.dropdown = this.screenTools = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
         this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.paintDebug = this.textPadding = this.heapTrim = null;
@@ -678,6 +687,10 @@ export default class Kelpshell extends Extension {
             ...ws,
             'terminal': {run: () => this._spawn(this._terminal())},
             'files': {run: () => this._spawn(this.config.values.commands.files)},
+            'drop-down': {run: () => this.dropdown.toggle()},
+            'set-drop-down': {run: () => this.dropdown.set()},
+            'copy-text': {run: () => this.screenTools.copyText()},
+            'pick-colour': {run: () => this.screenTools.pickColour()},
             'launcher': {run: () => this.launcher.toggle(), modes: ANY | Shell.ActionMode.POPUP},
             // The overview holds a grab: the key closes it in that mode.
             'overview': {

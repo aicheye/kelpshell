@@ -54,6 +54,19 @@ export const DEFAULTS = {
         // frame the client draws, cut off when the client cannot be told
         // to leave it out. titlebar: draw a title bar. See lib/crop.js.
         crop: [{match: 'spotify', top: 26, right: 5, bottom: 5, left: 5, titlebar: true}],
+        // How the windows of an app open, by a substring of its name, wm_class
+        // or title: {match: 'slack', workspace: 'Chat', width: 0.33, float: false}.
+        // The first rule that matches a window counts. workspace: a number,
+        // or a name, given to the empty workspace when none has it.
+        rules: [],
+    },
+    dropdown: {
+        command: '',          // what the drop-down window opens with; empty: the terminal
+        width: 0.6,           // share of the monitor's view
+        height: 0.6,
+    },
+    copyText: {
+        languages: 'eng',     // tesseract's names, joined with +: 'eng+fra'
     },
     animation: {
         stiffness: 800,       // spring stiffness; omega = sqrt(stiffness)
@@ -192,6 +205,11 @@ export const DEFAULTS = {
         'emoji': ['<Super>period'],
         'terminal': ['<Super>Return'],
         'files': ['<Super>e'],
+        'drop-down': ['<Super>grave'],
+        // The focused window becomes the drop-down one, or an ordinary one again.
+        'set-drop-down': ['<Super><Shift>grave'],
+        'copy-text': ['<Super><Shift>x'],
+        'pick-colour': ['<Super><Shift>c'],
         'toggle-sidebar': ['<Super>b'],
         'control-center': ['<Super>i'],
         'today': ['<Super>n'],
