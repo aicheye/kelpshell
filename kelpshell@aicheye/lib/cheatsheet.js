@@ -20,7 +20,8 @@ const VERTICAL = Clutter.Orientation.VERTICAL;
 // One list per column of the sheet. A row is a label and one or two actions.
 // Two actions share a row and, when they use the same modifiers, the caps
 // for those modifiers. 'range' is the first and last of a numbered run.
-// 'keys' is a fixed accelerator for a key the config does not set.
+// 'keys' is a fixed accelerator for a key the config does not set, shown
+// when none of the actions has a key.
 const COLUMNS = [
     [
         {
@@ -77,7 +78,7 @@ const COLUMNS = [
         },
         {
             title: 'Open', rows: [
-                {label: 'Launcher', actions: ['launcher']},
+                {label: 'Launcher', actions: ['launcher'], keys: ['Super_L']},
                 {label: 'Clipboard', actions: ['clipboard']},
                 {label: 'Emoji and symbols', actions: ['emoji']},
                 {label: 'Terminal', actions: ['terminal']},
@@ -116,6 +117,7 @@ const KEY_LABELS = {
     bracketleft: '[', bracketright: ']',
     slash: '/', backslash: '\\', question: '?',
     comma: ',', period: '.', semicolon: ';', apostrophe: "'", grave: '`',
+    super_l: 'Super',
 };
 
 /** '<Super><Control>Left' gives {mods: ['Super', 'Ctrl'], key: '←'}. */
@@ -273,6 +275,7 @@ export class Cheatsheet {
         this._box.remove_all_transitions();
         this._box.set_pivot_point(0.5, 0.5);
         this._box.set_scale(0.96 * fit, 0.96 * fit);
+        this._flatten(true);
         // Once the first frame is drawn, see settle.js.
         easeSettled(this._overlay, {
             opacity: 255,
@@ -284,6 +287,7 @@ export class Cheatsheet {
             scale_y: fit,
             duration: 180,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onComplete: () => this._flatten(false),
         });
     }
 
@@ -297,14 +301,27 @@ export class Cheatsheet {
         if (!animate) {
             this._overlay.opacity = 0;
             this._overlay.hide();
+            this._flatten(false);
             return;
         }
+        this._flatten(true);
         this._overlay.ease({
             opacity: 0,
             duration: 110,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            onComplete: () => this._overlay.hide(),
+            onComplete: () => {
+                this._overlay.hide();
+                this._flatten(false);
+            },
         });
+    }
+
+    /**
+     * Draw the rows into one picture while the sheet moves. The blur under
+     * them changes in every frame, and drew each of the key caps again.
+     */
+    _flatten(on) {
+        this._surface.offscreen_redirect = on ? Clutter.OffscreenRedirect.ALWAYS : 0;
     }
 
     // ---- content ----
@@ -375,15 +392,15 @@ export class Cheatsheet {
     _row({label, actions, range, keys}) {
         let combos;
         let join = null;
-        if (keys) {
-            combos = keys.map(parseAccel);
-        } else if (range) {
+        if (range) {
             combos = range.map(name => this._accel(name));
             if (combos.includes(null))
                 return null;
             join = '–';
         } else {
-            combos = actions.map(name => this._accel(name)).filter(Boolean);
+            combos = (actions ?? []).map(name => this._accel(name)).filter(Boolean);
+            if (combos.length === 0 && keys)
+                combos = keys.map(parseAccel);
         }
         if (combos.length === 0)
             return null;
