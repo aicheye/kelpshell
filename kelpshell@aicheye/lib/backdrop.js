@@ -542,8 +542,14 @@ class KelpShadowBin extends St.Widget {
             return;
         this._softSpec = spec;
         if (!this._soft) {
-            this._soft = new SoftShadow();
-            this.insert_child_below(this._soft, null);
+            const soft = this._soft = new SoftShadow();
+            // Destroyed with the bin, it goes before the glass layer, whose
+            // handler gives the layout the actors that are left.
+            soft.connect('destroy', () => {
+                if (this._soft === soft)
+                    this._soft = null;
+            });
+            this.insert_child_below(soft, null);
         }
         // Lengths from the theme are in stage pixels. One texture pixel is
         // one CSS pixel: the shadow has no detail that needs more.
