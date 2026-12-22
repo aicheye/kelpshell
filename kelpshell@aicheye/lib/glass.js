@@ -675,11 +675,6 @@ function copiesIn(groups) {
 }
 
 /**
- * Stage position of an actor from allocations only. Scale and translation
- * are left out, so the result is where the actor rests, also while it is in
- * the middle of an open or close animation.
- */
-/**
  * The x of the middle of what is drawn of a box on the stage, which goes
  * from x to x + width. An actor above it can cut it: the sidebar's box is
  * cut at the left edge of its monitor while it slides off that edge
@@ -701,6 +696,11 @@ function shownMiddle(actor, x, width) {
     return x2 > x1 ? (x1 + x2) / 2 : x + width / 2;
 }
 
+/**
+ * Stage position of an actor from allocations only. Scale and translation
+ * are left out, so the result is where the actor rests, also while it is in
+ * the middle of an open or close animation.
+ */
 export function restingPosition(actor) {
     let x = 0, y = 0;
     for (let a = actor; a && a !== global.stage; a = a.get_parent()) {
@@ -897,8 +897,10 @@ class KelpGlassLayer extends Clutter.Actor {
         this._shape();
     }
 
-    /** Show a picture (null for none) so that it lines up with the screen at stage (x, y). */
-    /** x, y: the layer's place on the stage. scale: its scale there. */
+    /**
+     * Show a picture (null for none) so that it lines up with the screen.
+     * x, y: the layer's place on the stage. scale: its scale there.
+     */
     place(picture, x, y, scale = 1) {
         if (picture !== this._picture) {
             this._view?.destroy();
