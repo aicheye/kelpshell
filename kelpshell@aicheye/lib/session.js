@@ -3,8 +3,8 @@
 // The strips across logins.
 //
 // While the session runs, the columns of every strip are written to
-// $XDG_STATE_HOME/kelpshell/session.json: per strip its monitor, its
-// workspace and the name of that (lib/wsnames.js), and per column its width and the apps of its windows, top to
+// $XDG_STATE_HOME/kelpshell/session.json: per strip its monitor and
+// workspace, and per column its width and the apps of its windows, top to
 // bottom. At the first enable() of a new shell process, which is a login,
 // the file is read, every app in it that has a desktop file and no window
 // yet is started once, and each new window of a saved app takes the place
@@ -23,7 +23,6 @@ import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
 import {kept} from './kept.js';
-import {workspaceName} from './wsnames.js';
 
 const SAVE_DELAY_MS = 2000;
 const QUIET_MS = 5000;
@@ -93,7 +92,6 @@ export class Session {
                     store.pending.push({
                         strip: s, column: c, row,
                         workspace: strip.workspace,
-                        name: typeof strip.name === 'string' ? strip.name : '',
                         spare: own,
                         connector: strip.connector,
                         key: strip.key ?? null,
@@ -161,7 +159,7 @@ export class Session {
 
     /**
      * The saved place for a new window, taken out of the list, or null:
-     * {workspace, name, spare, monitor, key, column, row, proportion, strip}.
+     * {workspace, spare, monitor, key, column, row, proportion, strip}.
      * workspace is an index or null for a strip of a monitor that shows
      * all workspaces, spare the workspace for such a strip's windows on a
      * monitor with workspaces, monitor an index or null when the screen is
@@ -188,7 +186,6 @@ export class Session {
             row: e.row,
             proportion: e.proportion,
             workspace: e.workspace,
-            name: e.name,
             spare: e.spare,
             key: e.key,
             monitor: monitor >= 0 ? monitor : null,
@@ -237,7 +234,6 @@ export class Session {
                 continue;
             strips.push({
                 workspace: strip.workspace ? strip.workspace.index() : null,
-                name: strip.workspace ? workspaceName(strip.workspace) : '',
                 connector: names[strip.monitor] ?? '',
                 key: this._tiling.monitorKey(strip.monitor),
                 columns,

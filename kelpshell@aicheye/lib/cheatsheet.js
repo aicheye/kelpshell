@@ -102,7 +102,6 @@ const STRIPS = [
     {
         title: 'Tools', rows: [
             {label: 'Drop-down', actions: ['drop-down']},
-            {label: 'Set drop-down', actions: ['set-drop-down']},
             {label: 'Copy text', actions: ['copy-text']},
             {label: 'Pick colour', actions: ['pick-colour']},
         ],

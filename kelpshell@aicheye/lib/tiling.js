@@ -36,7 +36,6 @@ import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
 import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
-import {findWorkspace, setWorkspaceName, workspaceName} from './wsnames.js';
 
 const MIN_COLUMN_WIDTH = 160;
 const MIN_PROPORTION = 0.1;
@@ -4461,8 +4460,9 @@ export class Tiling {
                 // "is ready". A window that a login puts back on its
                 // workspace was not asked for, so it gets no banner. This
                 // runs after the shell's handler, whose notification goes
-                // when the window stops asking.
-                if (this.tiles.get(win)?.saved && this._isNew(win))
+                // when the window stops asking. Nor does the terminal that
+                // waits for its key.
+                if ((this.tiles.get(win)?.saved && this._isNew(win)) || this.dropdown?.waits(win))
                     win.unset_demands_attention();
                 this._changed();
             },
@@ -5337,41 +5337,14 @@ export class Tiling {
             isHelper(win))
             return;
         this._ruled.add(win);
-        const ws = this._ruleWorkspace(this._rule(win)?.workspace, win);
-        if (ws && win.get_workspace() !== ws)
-            win.change_workspace(ws);
-    }
-
-    /**
-     * The workspace a rule asks for. With fewer workspaces than its number
-     * it is the last one. A name that none has goes to the empty workspace
-     * at the end. null: the rule names none.
-     */
-    _ruleWorkspace(wanted, win) {
+        const wanted = this._rule(win)?.workspace;
+        if (!Number.isInteger(wanted) || wanted < 1)
+            return;
+        // With fewer workspaces, the last one, which is empty.
         const wm = global.workspace_manager;
-        const n = wm.get_n_workspaces();
-        if (Number.isInteger(wanted) && wanted > 0)
-            return wm.get_workspace_by_index(Math.min(wanted, n) - 1);
-        if (typeof wanted !== 'string' || !wanted.trim())
-            return null;
-        const found = findWorkspace(wanted);
-        if (found)
-            return found;
-        let ws = wm.get_workspace_by_index(n - 1);
-        if (workspaceName(ws) || ws.list_windows().some(w => w !== win && !w.is_on_all_workspaces())) {
-            if (!Meta.prefs_get_dynamic_workspaces())
-                return null;
-            ws = ensureWorkspace(n);
-        }
-        this.nameWorkspace(ws, wanted);
-        return ws;
-    }
-
-    /** Give a workspace a name (lib/wsnames.js), '' for none. */
-    nameWorkspace(ws, name) {
-        setWorkspaceName(ws, name);
-        this.session?.changed();
-        this._changed();
+        const ws = wm.get_workspace_by_index(Math.min(wanted, wm.get_n_workspaces()) - 1);
+        if (win.get_workspace() !== ws)
+            win.change_workspace(ws);
     }
 
     /**
@@ -6121,8 +6094,6 @@ export class Tiling {
         const ws = ensureWorkspace(index);
         if (win.get_workspace() !== ws)
             win.change_workspace(ws);
-        if (place.name && !workspaceName(ws))
-            this.nameWorkspace(ws, place.name);
     }
 
     /** The make, model and serial number of a monitor's screens, or null. */
@@ -9627,7 +9598,7 @@ export class Tiling {
 
     toggleFloat() {
         const win = global.display.focus_window;
-        if (!win || win.get_window_type() !== Meta.WindowType.NORMAL)
+        if (!win || win.get_window_type() !== Meta.WindowType.NORMAL || this.dropdown?.is(win))
             return;
         if (this.tiles.has(win)) {
             const area = this.tiles.get(win).strip.area;
@@ -9641,7 +9612,6 @@ export class Tiling {
             // Only a window floated here was put above the others here.
             // Before it is lowered: that asks again whether it tiles.
             this.forced.add(win);
-            this.dropdown?.release(win);
             const lowered = [this.floating.delete(win), this.raised.delete(win)];
             if (lowered.includes(true) && win.is_above())
                 win.unmake_above();
@@ -9651,7 +9621,7 @@ export class Tiling {
         this.ring.sync();
     }
 
-    // ---- for the drop-down window, lib/dropdown.js ----
+    // ---- for the drop-down terminal, lib/dropdown.js ----
 
     /** The work area of the strip a monitor shows, and the gap. */
     viewOf(monitor) {
@@ -9664,19 +9634,6 @@ export class Tiling {
         this.forced.delete(win);
         this.floating.add(win);
         this._untrack(win);
-    }
-
-    /** Send a window on no strip to a place, on the springs. */
-    floatTo(win, rect) {
-        this._floatTo(win, rect);
-        this.ring.sync();
-    }
-
-    /** A window that was kept off the strip goes back to one. */
-    tileAgain(win) {
-        this.floating.delete(win);
-        this.forced.add(win);
-        this._retile(win);
     }
 
     /**

@@ -55,7 +55,6 @@ import {visibleRect} from './crop.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {HOVER_MS} from './motion.js';
-import {namedWorkspaces, workspaceName} from './wsnames.js';
 
 // Sizes, px before the scale factor.
 const OUTER = 24;              // from the edges of the monitor to the rows
@@ -63,7 +62,6 @@ const ROW_GAP = 12;            // between two rows
 const ROW_PAD = 12;            // between the edge of a row and its windows
 const GUTTER = 40;             // at both sides of a row: the workspace number is in the left one
 const UNSEEN_ICON = 192;       // on the card of a window that has no picture yet, scaled with the window
-const NAMED_GUTTER = 108;      // the same while a workspace has a name, which is under its number
 const MIN_ROW = 140;           // the lowest a row gets; more rows than fit scroll
 const MAX_SCALE = 0.42;        // the largest a strip is drawn, of its real size
 const SLIDE = 48;              // a row comes in from this far above or below its place
@@ -773,7 +771,7 @@ export class Overview {
         return model.map(row => {
             const columns = row.columns.map(col => `${col.minimized ? 'm' : ''}${col.width}/${tiles(col)}`).join('|');
             const id = row.ws.monitor !== undefined ? `m${row.ws.monitor}` : this._tiling.workspaceId(row.ws);
-            return `${id}:${columns}:${workspaceName(row.ws)}`;
+            return `${id}:${columns}`;
         }).join(';');
     }
 
@@ -834,10 +832,9 @@ export class Overview {
         // made smaller: a window under the pointer grows into that room
         // and still stays apart from the next.
         const between = WINDOW_GAP * s;
-        const gutter = (namedWorkspaces().length > 0 ? NAMED_GUTTER : GUTTER) * s;
         const place = (row, rect, rowStripH) => {
-            const innerX = rect.x + gutter;
-            const innerW = Math.max(1, rect.w - 2 * gutter);
+            const innerX = rect.x + GUTTER * s;
+            const innerW = Math.max(1, rect.w - 2 * GUTTER * s);
             const innerH = rect.h - 2 * ROW_PAD * s;
             const widths = row.columns.reduce((sum, col) => sum + col.width, 0);
             const room = Math.max(1, innerW - Math.max(0, row.columns.length - 1) * between);
@@ -956,9 +953,6 @@ export class Overview {
             this._apply(node, node.now);
             // A monitor's row has no number: it has no workspaces.
             node.label.text = row.ws.monitor === undefined ? `${i + 1}` : '';
-            const name = workspaceName(row.ws);
-            node.name.text = name;
-            node.name.visible = !!name;
             if (row.ws === active)
                 node.actor.add_style_pseudo_class('checked');
             else
@@ -991,24 +985,19 @@ export class Overview {
                 x_expand: true,
                 y_expand: true,
             }));
-            actor._label = new St.Label({style_class: 'kelp-overview-number'});
-            actor._name = new St.Label({style_class: 'kelp-overview-name'});
-            const title = new St.BoxLayout({
-                orientation: Clutter.Orientation.VERTICAL,
-                style_class: 'kelp-overview-title',
+            actor._label = new St.Label({
+                style_class: 'kelp-overview-number',
                 x_expand: true,
                 y_expand: true,
                 x_align: Clutter.ActorAlign.START,
                 y_align: Clutter.ActorAlign.CENTER,
             });
-            title.add_child(actor._label);
-            title.add_child(actor._name);
-            actor.add_child(title);
+            actor.add_child(actor._label);
             this._rowLayer.add_child(actor);
         }
         actor.show();
         actor.remove_style_pseudo_class('drop');
-        const node = {kind: 'row', actor, ws, label: actor._label, name: actor._name, columns: []};
+        const node = {kind: 'row', actor, ws, label: actor._label, columns: []};
         actor._kelpNode = node;
         this._rows.set(ws, node);
         this._nodes.add(node);

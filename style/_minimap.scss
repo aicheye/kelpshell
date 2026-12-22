@@ -124,19 +124,6 @@
 .kelp-ws:checked .kelp-ws-number {
   color: $text-strong;
 }
-/* The name of a workspace, over its icons, and the number on its line. */
-.kelp-ws-name {
-  padding: $space-1 $space-2 0;
-  font-size: $text-small;
-  font-weight: $weight-bold;
-  color: $text-secondary;
-}
-.kelp-ws:checked .kelp-ws-name {
-  color: $text-strong;
-}
-.kelp-ws-number.kelp-ws-number-named {
-  margin-top: $space-1;
-}
 /* The card of a secondary monitor has this mark where a workspace has its
    number, in the middle of the first line of icons. Margin and width
    together are the 16px of the number, so the window icons line up with

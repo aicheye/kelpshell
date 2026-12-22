@@ -32,15 +32,13 @@ Tap `Super` to search apps, windows, files and settings. The launcher also conve
   <img src="docs/screenshots/overview.png" width="49%" alt="The workspace overview with each workspace as a row of its columns">
 </p>
 
-A workspace can have a name: type `name workspace Music` in the launcher, and `music` takes you there from then on.
+### Drop-down terminal
 
-### Drop-down window
-
-<kbd>Super</kbd>+<kbd>`</kbd> brings a terminal down over any workspace and sends it up again. <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>`</kbd> gives that place to the focused window, such as a notes app.
+<kbd>Super</kbd>+<kbd>`</kbd> brings a terminal down over any workspace and sends it up again.
 
 ### Text and colours from the screen
 
-`Super+Shift+X` copies the text in an area you select, and `Super+Shift+C` copies the colour of a pixel. Reading text needs the `tesseract` package.
+`Super+Shift+X` copies the text in an area you select. `Super+Shift+C` opens a magnifier that copies the colour of a pixel: the arrow keys move it by one pixel, and the scroll wheel zooms. Reading text needs the `tesseract` package.
 
 ### Clipboard and emoji
 
