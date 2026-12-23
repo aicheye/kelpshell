@@ -603,6 +603,8 @@ export class LockScreen {
         if (!list)
             return;
         this._list = list;
+        // The bar lies over the margin of the list, so the cards stay in the middle.
+        this._dialog._notificationsBox._scrollView?.set({overlay_scrollbars: true});
         // One child per app with notifications, and one per media player.
         for (const child of list.get_children())
             this._backdrop.attach(child);
