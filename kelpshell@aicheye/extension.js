@@ -46,19 +46,35 @@ const IFACE = `<node>
 // import('./name.js').
 const LOCAL_IMPORT = /(from\s+|import\(\s*)'\.\/([\w-]+\.js)'/g;
 
+/** The files of _readLib() with a checksum in place of the text: name -> {sum, url}. */
+function sums(files) {
+    return new Map([...files].map(([name, {text, url}]) =>
+        [name, {sum: GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, text, -1), url}]));
+}
+
 export default class KelpshellLoader extends Extension {
     enable() {
-        this._main ??= new Kelpshell(this.metadata);
-        this._loaded ??= this._readLib(this.dir.get_child('lib').get_uri());
+        this._Kelpshell ??= Kelpshell;   // or the class of the last reload
+        this._main = new this._Kelpshell(this.metadata);
+        this._loaded ??= sums(this._readLib(this.dir.get_child('lib').get_uri()));
         this._main.enable();
         this._dbus = Gio.DBusExportedObject.wrapJSObject(IFACE, this);
         this._dbus.export(Gio.DBus.session, OBJECT_PATH);
     }
 
+    /**
+     * The session mode "unlock-dialog" of metadata.json is for the lock
+     * screen: Kelpshell draws its clock, wallpaper and password prompt, moves
+     * it in and out with the desktop, and keeps the strips of windows, the
+     * AirPods and the monitors' brightness going behind it. The session's
+     * parts, its key bindings with them, are taken down for that time by
+     * lib/kelpshell.js. No keyboard event is read there.
+     */
     disable() {
         this._dbus?.unexport();
         this._dbus = null;
         this._main?.disable();
+        this._main = null;
     }
 
     // D-Bus: dev.kelpshell.Dev.Reload, answered once the new code runs or
@@ -83,13 +99,13 @@ export default class KelpshellLoader extends Extension {
             // Only after the import: a module that does not load leaves the
             // running code as it is.
             const next = new KelpshellNew(this.metadata);
-            this._main.disable();
+            this._main.disable(true);
             this._reloadStylesheet();
             try {
                 next.enable();
             } catch (e) {
                 try {
-                    next.disable();
+                    next.disable(true);
                 } catch (e2) {
                     console.error(`kelpshell: reload: ${e2.message}`);
                 }
@@ -97,8 +113,10 @@ export default class KelpshellLoader extends Extension {
                 throw e;
             }
             this._main = next;
+            this._Kelpshell = KelpshellNew;
             this._loaded = this._next;
         } finally {
+            this._next = null;
             this._reloading = false;
         }
     }
@@ -128,8 +146,8 @@ export default class KelpshellLoader extends Extension {
      * and every file that imports one of them, however far down.
      */
     _toLoad(now) {
-        const load = new Set([...now].filter(([name, {text}]) =>
-            this._loaded.get(name)?.text !== text).map(([name]) => name));
+        const load = new Set([...sums(now)].filter(([name, {sum}]) =>
+            this._loaded.get(name)?.sum !== sum).map(([name]) => name));
         const imports = new Map([...now].map(([name, {text}]) =>
             [name, [...text.matchAll(LOCAL_IMPORT)].map(m => m[2])]));
         for (let grew = true; grew;) {
@@ -158,8 +176,8 @@ export default class KelpshellLoader extends Extension {
         const now = this._readLib(folderUri);
         const load = this._toLoad(now);
         const next = new Map();
-        for (const [name, file] of now)
-            next.set(name, load.has(name) ? file : {text: file.text, url: this._loaded.get(name).url});
+        for (const [name, file] of sums(now))
+            next.set(name, load.has(name) ? file : this._loaded.get(name));
         if (load.size > 0) {
             GLib.mkdir_with_parents(lib, 0o700);
             for (const name of load) {

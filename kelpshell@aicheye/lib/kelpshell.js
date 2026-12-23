@@ -8,6 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
+import {clearModules, dropLater} from './cleanup.js';
 import {Config} from './config.js';
 import {settleNow} from './settle.js';
 import {discardAll} from './discard.js';
@@ -141,7 +142,7 @@ export default class Kelpshell extends Extension {
         // the session.
         try {
             this.airpods = GLib.getenv('KELP_NO_BLUETOOTH') ? null
-                : new AirPods(() => (this.config ?? this.lockConfig)?.values.airpods);
+                : new AirPods(() => (this.config ?? this.lockConfig)?.values.airpods, this.path);
             this.airpods?.enable();
         } catch (e) {
             console.warn(`kelpshell: AirPods: ${e.message}`);
@@ -478,8 +479,9 @@ export default class Kelpshell extends Extension {
         }
     }
 
-    disable() {
-        // The shell is ending, see _end().
+    /** reload: new code takes over at once (extension.js), with what is kept for it. */
+    disable(reload = false) {
+        // The shell is ending, and _end() has stopped everything.
         if (this._ended)
             return;
         Main.layoutManager.uiGroup.disconnectObject(this);
@@ -513,6 +515,9 @@ export default class Kelpshell extends Extension {
         this.airpods = null;
         this.x11Size?.disable();
         this.x11Size = null;
+        dropLater();
+        if (!reload)
+            clearModules();
     }
 
     /**

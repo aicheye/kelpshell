@@ -52,6 +52,7 @@ import {adjustAnimationTime} from 'resource:///org/gnome/shell/misc/animationUti
 import {isLight} from './config.js';
 import {CornerEffect, CornerOverlay, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
 import {visibleRect} from './crop.js';
+import {debug} from './debug.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {HOVER_MS} from './motion.js';
@@ -310,14 +311,14 @@ export class Overview {
             return;
         const monitor = this._monitor();
         if (!monitor) {
-            console.log('kelpshell: overview: no monitor to open on');
+            debug('overview: no monitor to open on');
             return;
         }
         this._finishClose();
         endRehearsal(this._overlay);
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab) {
-            console.log('kelpshell: overview: no grab');
+            debug('overview: no grab');
             return;
         }
         this._grab = grab;

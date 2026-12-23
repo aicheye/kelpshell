@@ -75,8 +75,10 @@ export class StockStyle {
     disable() {
         this._injections.clear();
         Main.layoutManager.disconnectObject(this);
-        for (const undo of [...this._wrapped.values()])
+        for (const [box, undo] of [...this._wrapped]) {
+            box.disconnectObject(this);
             undo();
+        }
         this._wrapped.clear();
     }
 
@@ -142,15 +144,15 @@ export class StockStyle {
             box.remove_style_class_name('kelp-menu');
             under.destroy();
         };
-        parent.connect('destroy', () => {
+        box.connectObject('destroy', () => {
             this._wrapped.delete(box);
             under.destroy();
-        });
+        }, this);
         this._wrapped.set(box, undo);
     }
 
     _remember(box, undo) {
         this._wrapped.set(box, undo);
-        box.connect('destroy', () => this._wrapped.delete(box));
+        box.connectObject('destroy', () => this._wrapped.delete(box), this);
     }
 }

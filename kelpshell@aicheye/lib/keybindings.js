@@ -22,6 +22,7 @@ import Shell from 'gi://Shell';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onDisable} from './cleanup.js';
 import {kept as keptStore} from './kept.js';
 
 // ms after a disable before the settings are put back.
@@ -30,8 +31,19 @@ const RESTORE_WAIT_MS = 1000;
 // applies the settings changes from an idle and gnome-settings-daemon lets
 // go of its grabs later still: in a busy login, more than 2.5 s later.
 const GRAB_WAITS_MS = [80, 520, 1900, 2500, 5000, 10000];
-// The put back that waits, across a reload: {id}.
+// The put back that waits, across a reload: {id, restore}. It waits for the
+// enable that follows a lock or a reload; when none does, it is done at once.
 const pending = keptStore('keybindingRestore', () => ({id: 0}));
+
+function putBack() {
+    if (!pending.id)
+        return;
+    GLib.source_remove(pending.id);
+    pending.id = 0;
+    pending.restore?.();
+    pending.restore = null;
+}
+onDisable(putBack);
 
 const SCHEMAS = [
     'org.gnome.desktop.wm.keybindings',
@@ -159,9 +171,9 @@ export class Keybindings {
         this._grabs.clear();
         if (pending.id)
             GLib.source_remove(pending.id);
+        pending.restore = () => this._restoreOverrides();
         pending.id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RESTORE_WAIT_MS, () => {
-            pending.id = 0;
-            this._restoreOverrides();
+            putBack();
             return GLib.SOURCE_REMOVE;
         });
     }

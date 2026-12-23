@@ -17,6 +17,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {apartRect, windowRects} from './apart.js';
+import {later} from './cleanup.js';
+import {debug} from './debug.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
@@ -625,7 +627,7 @@ export class Tweaks {
                 hidden = false;
             };
             this._ending = {cover, black, showPointer, peeled, windows: windowsPeel};
-            console.log('kelpshell: session ending: the desktop peels away');
+            debug('session ending: the desktop peels away');
             global.stage.connectObject('child-added', (_stage, child) => {
                 if (child !== cover)
                     global.stage.set_child_above_sibling(cover, null);
@@ -642,10 +644,8 @@ export class Tweaks {
                 resolve();
                 return;
             }
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-                resolve();
-                return GLib.SOURCE_REMOVE;
-            });
+            // The end of the session waits for this.
+            later(ms, resolve, {flush: true});
         });
     }
 
@@ -658,7 +658,7 @@ export class Tweaks {
         this._ending = null;
         if (!ending)
             return;
-        console.log('kelpshell: session ending: the desktop comes back');
+        debug('session ending: the desktop comes back');
         const mode = Clutter.AnimationMode.EASE_OUT_CUBIC;
         for (const {actor, back} of ending.peeled)
             actor.ease({...back, duration: PEEL_MS, mode});
@@ -682,17 +682,9 @@ export class Tweaks {
         if (this._endingBackId)
             GLib.source_remove(this._endingBackId);
         this._endingBackId = 0;
-        // Disabled as the shell exits at the end of the session: the
-        // blurred wallpaper stays, so it is the last frame. It goes by itself if the shell
-        // runs on after all.
-        const ending = this._ending;
+        this._ending?.showPointer();
+        this._ending?.cover.destroy();
         this._ending = null;
-        if (ending) {
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {
-                ending.cover.destroy();
-                return GLib.SOURCE_REMOVE;
-            });
-        }
     }
 
     _endSessionOpening() {
@@ -745,14 +737,13 @@ export class Tweaks {
         entry.get_transformed_position = () => [0, 0];
         layout._runPostAllocation();
         // What waited goes on after this handler, before any idle.
-        GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+        later(0, () => {
             delete entry.get_transformed_position;
             this._stopOverviewOpening();
             controls.opacity = 255;
             entry.translation_y = 0;
             controls.dash.translation_y = 0;
-            return GLib.SOURCE_REMOVE;
-        });
+        }, {flush: true, priority: GLib.PRIORITY_HIGH});
     }
 
     _showOverviewGroup() {
