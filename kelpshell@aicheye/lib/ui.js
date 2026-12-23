@@ -14,6 +14,7 @@ import St from 'gi://St';
 
 import * as ShellSlider from 'resource:///org/gnome/shell/ui/slider.js';
 
+import {later} from './cleanup.js';
 import {easeSettled} from './settle.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -333,7 +334,7 @@ export function steadySlider(slider, {write, resync = null, onHold = null, every
     slider.held = false;
     let pressed = false;
     let settle = 0;
-    let later = 0;
+    let writeId = 0;
     const laters = global.compositor.get_laters();
     const hold = on => {
         if (on === pressed)
@@ -371,10 +372,7 @@ export function steadySlider(slider, {write, resync = null, onHold = null, every
     // A scroll or a key moves it with no press: held for that one move.
     const once = () => {
         hold(true);
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            hold(false);
-            return GLib.SOURCE_REMOVE;
-        });
+        later(0, () => hold(false));
         return Clutter.EVENT_PROPAGATE;
     };
     slider.connect('scroll-event', once);
@@ -402,10 +400,10 @@ export function steadySlider(slider, {write, resync = null, onHold = null, every
             });
             return;
         }
-        if (later)
+        if (writeId)
             return;
-        later = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
-            later = 0;
+        writeId = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            writeId = 0;
             writeNow();
             return GLib.SOURCE_REMOVE;
         });
@@ -414,10 +412,10 @@ export function steadySlider(slider, {write, resync = null, onHold = null, every
         if (timer)
             GLib.source_remove(timer);
         timer = 0;
-        if (later)
-            laters.remove(later);
+        if (writeId)
+            laters.remove(writeId);
         if (settle)
             GLib.source_remove(settle);
-        later = settle = 0;
+        writeId = settle = 0;
     });
 }

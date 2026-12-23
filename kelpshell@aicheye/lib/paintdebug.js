@@ -35,12 +35,12 @@ export class PaintDebug {
         this._file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), FILE]));
         try {
             this._monitor = this._file.monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._monitor.connect('changed', (_m, _f, _o, event) => {
+            this._monitor.connectObject('changed', (_m, _f, _o, event) => {
                 if (event === Gio.FileMonitorEvent.CHANGES_DONE_HINT ||
                     event === Gio.FileMonitorEvent.CREATED ||
                     event === Gio.FileMonitorEvent.DELETED)
                     this._read();
-            });
+            }, this);
         } catch (e) {
             console.warn(`kelpshell: paint debug: ${e.message}`);
         }
@@ -200,6 +200,7 @@ export class PaintDebug {
     }
 
     destroy() {
+        this._monitor?.disconnectObject(this);
         this._monitor?.cancel();
         this._monitor = null;
         this._trace(false);

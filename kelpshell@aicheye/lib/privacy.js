@@ -49,6 +49,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {holdInPlace} from './castplace.js';
+import {onDisable} from './cleanup.js';
 import {visibleRect} from './crop.js';
 
 const MARK_MS = 200;
@@ -87,6 +88,7 @@ class KelpOnScreen extends Clutter.Effect {
 });
 
 const contents = new Map();   // key -> St.ImageContent
+onDisable(() => contents.clear());
 
 /**
  * A picture of one colour whose alpha falls from `peak` to 0 over `size` px.

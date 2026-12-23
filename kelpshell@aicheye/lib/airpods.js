@@ -83,7 +83,9 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {aesDecrypt, aesEncrypt} from './aes.js';
+import {later} from './cleanup.js';
 import {DEFAULTS} from './config.js';
+import {debug} from './debug.js';
 
 export const AAP_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a';
 const PNP_UUID = '00001200-0000-1000-8000-00805f9b34fb';
@@ -461,74 +463,19 @@ const ADVERT_CONNECT_MS = 15000;
 const STUCK_MS = 8000;
 const STUCK_AGAIN_MS = 60000;
 
-// Starts the sound to the AirPods again, so that it comes from this
-// computer (EarPort's audio_route.c). $1: the address as in PipeWire's sink
-// names, $2: "output" (the sink is suspended for a moment, which brought
-// them back in about 0.4 s) or "streams" (what plays to them goes to a
-// muted sink for a moment, so nothing plays on the speakers meanwhile).
-const RESTART_SCRIPT = `sink=$(pactl list sinks short | awk -v p="bluez_output.$1." 'index($2, p) == 1 { print $1; exit }')
-[ -n "$sink" ] || exit 2
-restart_output() {
-  pactl suspend-sink "$sink" 1 && sleep 0.15 && pactl suspend-sink "$sink" 0 || exit 4
-  exit 0
-}
-[ "$2" = output ] && restart_output
-inputs=$(pactl list sink-inputs | awk -v s="$sink" '/^Sink Input #/ { id = substr($3, 2) } /^\\tSink: / { on = ($2 == s) } /^\\tCorked: no/ { if (on) print id }')
-[ -n "$inputs" ] || exit 3
-module=$(pactl load-module module-null-sink sink_name=kelpshell_handoff sink_properties=device.description=Kelpshell) || exit 4
-sleep 0.15
-for i in $inputs; do pactl move-sink-input "$i" kelpshell_handoff; done
-sleep 0.15
-for i in $inputs; do pactl move-sink-input "$i" "$sink"; done
-sleep 0.3
-pactl unload-module "$module"
-`;
-
-// Holds back or lets go the sound to the AirPods while another device has
-// them. $1: the address as in PipeWire's sink names, $2: "hold" or
-// "release". Pausing the players here is not enough: a browser tab or
-// Easy Effects keeps a stream open, PipeWire opens the AirPods' audio
-// again for it, and the AirPods come back to this computer and cut the
-// other device off. Held, everything that plays to them goes to a muted
-// sink; let go, it goes back to them (or to the default sink, if they left).
-const HOLD_SCRIPT = `held=kelpshell_held
-sink=$(pactl list sinks short | awk -v p="bluez_output.$1." 'index($2, p) == 1 { print $2; exit }')
-inputs_on() {
-  pactl list sink-inputs | awk -v s="$(pactl list sinks short | awk -v n="$1" '$2 == n { print $1 }')" '/^Sink Input #/ { id = substr($3, 2) } /^\tSink: / { if ($2 == s) print id }'
-}
-if [ "$2" = hold ]; then
-  [ -n "$sink" ] || exit 2
-  pactl list sinks short | awk '{ print $2 }' | grep -qx "$held" ||
-    pactl load-module module-null-sink sink_name=$held sink_properties=device.description=Kelpshell >/dev/null || exit 4
-  for i in $(inputs_on "$sink"); do pactl move-sink-input "$i" $held; done
-  exit 0
-fi
-to=\${sink:-@DEFAULT_SINK@}
-pactl list sinks short | awk '{ print $2 }' | grep -qx "$held" || exit 0
-for i in $(inputs_on $held); do pactl move-sink-input "$i" "$to"; done
-for m in $(pactl list modules short | awk -v h="sink_name=$held" 'index($0, h) { print $1 }'); do pactl unload-module "$m"; done
-`;
-
-// How many times closeStreams() waits for a read or a write to end.
-const CLOSE_TRIES = 50;
-
+// Every step of a connection, for finding out why AirPods went elsewhere.
 function log(message) {
-    console.log(`kelpshell: AirPods: ${message}`);
+    debug(`AirPods: ${message}`);
 }
 
 /**
  * Close the streams of a channel whose operations were cancelled. A stream
- * with a read or a write still pending refuses to close, and the cancelled
- * operation only ends when its callback has run, so this waits for that.
+ * with a read or a write still pending refuses to close, so the callback of
+ * that read or write calls this again.
  */
-function closeStreams(input, output, tries = CLOSE_TRIES) {
-    if ((input.has_pending() || output.has_pending()) && tries > 0) {
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            closeStreams(input, output, tries - 1);
-            return GLib.SOURCE_REMOVE;
-        });
+function closeStreams(input, output) {
+    if (input.has_pending() || output.has_pending() || input.is_closed())
         return;
-    }
     // The output first: the input owns the socket.
     for (const stream of [output, input]) {
         try {
@@ -1418,7 +1365,7 @@ class Pods {
     }
 
     _read() {
-        const input = this._input;
+        const input = this._input, output = this._output;
         // A SEQPACKET socket gives one message per read.
         input.read_bytes_async(4096, GLib.PRIORITY_DEFAULT, this._cancellable, (_s, result) => {
             let bytes;
@@ -1427,6 +1374,11 @@ class Pods {
             } catch (e) {
                 if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                     this.close(true);
+                closeStreams(input, output);
+                return;
+            }
+            if (this._input !== input) {
+                closeStreams(input, output);
                 return;
             }
             if (bytes.get_size() === 0) {
@@ -1454,7 +1406,7 @@ class Pods {
         if (this._writing || this._queue.length === 0 || !this._output)
             return;
         this._writing = true;
-        const output = this._output;
+        const input = this._input, output = this._output;
         output.write_bytes_async(this._queue.shift(), GLib.PRIORITY_DEFAULT, this._cancellable,
             (_s, result) => {
                 try {
@@ -1462,6 +1414,12 @@ class Pods {
                 } catch (e) {
                     if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                         console.warn(`kelpshell: AirPods ${this.name}: ${e.message}`);
+                    if (this._output !== output)
+                        closeStreams(input, output);
+                    return;
+                }
+                if (this._output !== output) {
+                    closeStreams(input, output);
                     return;
                 }
                 this._writing = false;
@@ -1814,7 +1772,9 @@ class Pods {
 
 export class AirPods {
     /** values(): the airpods part of the configuration, or null. */
-    constructor(values) {
+    /** values(): the airpods section of the config. path: the folder of the extension. */
+    constructor(values, path) {
+        this._audioProgram = GLib.build_filenamev([path, 'scripts', 'airpods-audio.js']);
         this._values = values;
         this._handlers = new Map();
         this._nextHandler = 1;
@@ -2707,10 +2667,7 @@ export class AirPods {
         // tries; 30 ms and 50 ms later it held in 10 of 10 (2026-12-13).
         if (force && now === level) {
             set(level > 0 ? level - 1 : level + 1, () => {
-                GLib.timeout_add(GLib.PRIORITY_DEFAULT, VOLUME_NUDGE_MS, () => {
-                    set(level);
-                    return GLib.SOURCE_REMOVE;
-                });
+                later(VOLUME_NUDGE_MS, () => set(level), {flush: true});
             });
         } else {
             set(level);
@@ -2744,10 +2701,9 @@ export class AirPods {
             this._makeOutput(pods);
             return;
         }
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, OUTPUT_WAIT_STEP_MS, () => {
+        later(OUTPUT_WAIT_STEP_MS, () => {
             if (pods.connected && !pods.keptOff)
                 this._outputWhenThere(pods, waited + OUTPUT_WAIT_STEP_MS);
-            return GLib.SOURCE_REMOVE;
         });
     }
 
@@ -2805,13 +2761,13 @@ export class AirPods {
         return true;
     }
 
-    /** Whether the sound to AirPods is being started again (RESTART_SCRIPT). */
+    /** Whether the sound to AirPods is being started again (scripts/airpods-audio.js). */
     get restarting() {
         return !!this._restarting;
     }
 
-    /** Start the sound to the AirPods again, see RESTART_SCRIPT. */
-    /** on: hold back the sound to the AirPods (HOLD_SCRIPT), or let it go. */
+    /** Start the sound to the AirPods again, see scripts/airpods-audio.js. */
+    /** on: hold back the sound to the AirPods (scripts/airpods-audio.js), or let it go. */
     holdAudio(pods, on) {
         const address = pods.address.replace(/:/g, '_');
         this._held ??= new Set();
@@ -2832,14 +2788,13 @@ export class AirPods {
         } else if (!on && this._heldVolume.has(address)) {
             const volume = this._heldVolume.get(address);
             this._heldVolume.delete(address);
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, HANDOFF_SETTLE_MS, () => {
+            later(HANDOFF_SETTLE_MS, () => {
                 const now = this._sinkOf(pods);
                 if (now && now.volume !== volume) {
                     now.volume = volume;
                     now.push_volume();
                 }
-                return GLib.SOURCE_REMOVE;
-            });
+            }, {flush: true});
         }
         // One at a time, in order: a release that ran before its hold
         // would leave the sound held.
@@ -2861,8 +2816,7 @@ export class AirPods {
             const launcher = new Gio.SubprocessLauncher({
                 flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
             });
-            launcher.setenv('LC_ALL', 'C', true);
-            launcher.spawnv(['sh', '-c', HOLD_SCRIPT, 'kelpshell-airpods', ...job]).wait_async(null, done);
+            launcher.spawnv(['gjs', '-m', this._audioProgram, ...job]).wait_async(null, done);
         } catch (e) {
             console.warn(`kelpshell: AirPods audio: ${e.message}`);
             done();
@@ -2880,9 +2834,7 @@ export class AirPods {
             const launcher = new Gio.SubprocessLauncher({
                 flags: Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_SILENCE,
             });
-            // pactl's output is read: not translated.
-            launcher.setenv('LC_ALL', 'C', true);
-            proc = launcher.spawnv(['sh', '-c', RESTART_SCRIPT, 'kelpshell-airpods',
+            proc = launcher.spawnv(['gjs', '-m', this._audioProgram,
                 pods.address.replace(/:/g, '_'), how]);
         } catch (e) {
             console.warn(`kelpshell: AirPods audio: ${e.message}`);
@@ -2894,10 +2846,7 @@ export class AirPods {
         // The sound to them stops for a moment after the script too.
         proc.wait_async(null, () => {
             this._restartRunning = false;
-            GLib.timeout_add(GLib.PRIORITY_DEFAULT, HANDOFF_LOST_MS, () => {
-                this._restarting--;
-                return GLib.SOURCE_REMOVE;
-            });
+            later(HANDOFF_LOST_MS, () => this._restarting--);
         });
     }
 

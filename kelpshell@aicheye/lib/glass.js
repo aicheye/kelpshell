@@ -92,6 +92,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {later, onDisable} from './cleanup.js';
 import {
     CornerEffect, EffectKind, HAVE_SNIPPETS, SHAPE_CODE, SHAPE_DECLARATIONS, bufferGeometry,
     effectIsNative, hookEffect, nativeShapes,
@@ -274,6 +275,9 @@ const CODE = `{
 ${SHAPE_CODE}`;
 
 let snippet = null;
+onDisable(() => {
+    blurSnippet = snippet = null;
+});
 
 const GlassEffect = GObject.registerClass(
 class KelpGlassEffect extends CornerEffect {
@@ -1002,10 +1006,10 @@ export class Glass {
         try {
             const file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), DUMP_FILE]));
             this._dumpMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._dumpMonitor.connect('changed', (_m, _f, _o, event) => {
+            this._dumpMonitor.connectObject('changed', (_m, _f, _o, event) => {
                 if (event === Gio.FileMonitorEvent.CREATED)
                     this._dump();
-            });
+            }, this);
         } catch (e) {
             console.warn(`kelpshell: glass dump: ${e.message}`);
         }
@@ -1038,6 +1042,7 @@ export class Glass {
     }
 
     disable() {
+        this._dumpMonitor?.disconnectObject(this);
         this._dumpMonitor?.cancel();
         this._dumpMonitor = null;
         Main.layoutManager.disconnectObject(this);
@@ -1342,12 +1347,8 @@ export class Glass {
         // A slide that is still in the set a moment after its group left
         // the stage is ended then.
         group.connect('notify::mapped', () => {
-            if (!group.mapped) {
-                GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
-                    this._pruneSlides();
-                    return GLib.SOURCE_REMOVE;
-                });
-            }
+            if (!group.mapped)
+                later(500, () => this._pruneSlides());
         });
     }
 

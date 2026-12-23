@@ -26,6 +26,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
+import {onDisable} from './cleanup.js';
 import {SideMenu} from './menu.js';
 import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderEnd, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
@@ -72,6 +73,7 @@ function symbolic(gicon) {
 }
 
 let theme_ = null;
+onDisable(() => (theme_ = null));
 function iconTheme() {
     theme_ ??= new St.IconTheme();
     return theme_;

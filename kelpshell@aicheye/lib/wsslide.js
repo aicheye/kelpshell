@@ -40,6 +40,8 @@ import St from 'gi://St';
 
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
+import {onDisable} from './cleanup.js';
+
 const BLUR = 40;   // px, blur radius in the middle of a join
 
 const HAVE_SNIPPETS = typeof Cogl.Snippet?.new === 'function' &&
@@ -48,6 +50,7 @@ const HAVE_SNIPPETS = typeof Cogl.Snippet?.new === 'function' &&
 // One snippet per shader text. Cogl compiles one program for all the
 // pipelines that hold the same snippet object.
 const snippets = new Map();
+onDisable(() => snippets.clear());
 
 /** Multiplies what an actor draws by the alpha a line of GLSL computes. */
 const MaskEffect = GObject.registerClass(

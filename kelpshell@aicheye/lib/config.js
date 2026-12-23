@@ -33,6 +33,9 @@ export function ringColor(config) {
     return isLight() ? ring.colorLight : ring.color;
 }
 
+// The problems of the file that were logged last.
+let reported = '';
+
 export class Config {
     constructor() {
         this._listeners = new Set();
@@ -51,7 +54,7 @@ export class Config {
         try {
             const file = Gio.File.new_for_path(this._dir);
             this._monitor = file.monitor_directory(Gio.FileMonitorFlags.NONE, null);
-            this._monitor.connect('changed', (_m, changed) => {
+            this._monitor.connectObject('changed', (_m, changed) => {
                 if (changed.get_basename() !== 'config.jsonc')
                     return;
                 if (this._reloadId)
@@ -63,7 +66,7 @@ export class Config {
                         fn();
                     return GLib.SOURCE_REMOVE;
                 });
-            });
+            }, this);
         } catch (e) {
             console.warn(`kelpshell: cannot watch ${this._dir}: ${e.message}`);
         }
@@ -73,6 +76,7 @@ export class Config {
         if (this._reloadId)
             GLib.source_remove(this._reloadId);
         this._reloadId = 0;
+        this._monitor?.disconnectObject(this);
         this._monitor?.cancel();
         this._monitor = null;
         this._listeners.clear();
@@ -103,9 +107,10 @@ export class Config {
         const {values, problems, unknown} = validate(user);
         this.values = values;
         this.problems = problems;
-        for (const problem of problems)
-            console.warn(`kelpshell: ${this.path}: ${problem}`);
-        if (unknown.length > 0)
-            console.warn(`kelpshell: ${this.path}: no such option: ${unknown.join(', ')}`);
+        // Once: every lock and unlock reads the file again.
+        const report = [...problems, ...unknown.map(name => `no such option: ${name}`)].join('; ');
+        if (report && report !== reported)
+            console.warn(`kelpshell: ${this.path}: ${report}`);
+        reported = report;
     }
 }
