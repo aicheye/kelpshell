@@ -175,7 +175,9 @@ class KelpScreenLayer extends Clutter.Actor {
         const [width, height] = global.stage.get_size();
         super._init({width, height});
         this._leaveId = 0;
+        this.gone = false;
         this.connect('destroy', () => {
+            this.gone = true;
             if (this._leaveId)
                 GLib.source_remove(this._leaveId);
             this._leaveId = 0;
@@ -185,6 +187,8 @@ class KelpScreenLayer extends Clutter.Actor {
 
     /** Fade out in ms from now, and go. */
     leave(ms = 0) {
+        if (this.gone)
+            return;
         this._leaveId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._leaveId = 0;
             this.ease({
@@ -391,11 +395,14 @@ export class ScreenTools {
     constructor(config) {
         this._config = config;
         this._busy = false;
+        this._stops = 0;       // calls of disable()
         this._cancel = null;   // ends the choice of a place without one
         this._layer = null;    // the Layer of the last use, until it has faded out
     }
 
+    /** Also in the middle of a use, which then ends without a result. */
     disable() {
+        this._stops++;
         this._cancel?.();
         this._forget();
     }
@@ -416,11 +423,17 @@ export class ScreenTools {
             return;
         this._busy = true;
         this._forget();
+        const stops = this._stops;
         let sheet = null;
         try {
             if (wait > 0)
                 await sleep(wait);
             sheet = await Sheet.take();
+            // The screen was locked while the picture was made.
+            if (stops !== this._stops) {
+                sheet.destroy();
+                return;
+            }
             let there = true;
             sheet.connect('destroy', () => (there = false));
             if (sheet.lay()) {
@@ -477,6 +490,8 @@ export class ScreenTools {
             layer.add_child(chip);
             let patience = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PATIENCE_MS, () => {
                 patience = 0;
+                if (layer.gone)
+                    return GLib.SOURCE_REMOVE;
                 const spinner = new Spinner(14);
                 spinner.play();
                 chip.say('Reading', spinner);
@@ -492,7 +507,7 @@ export class ScreenTools {
                 if (patience)
                     GLib.source_remove(patience);
             }
-            if (given)
+            if (given || layer.gone)
                 return false;
             if (lines.length === 0) {
                 chip.say('No text here', 'edit-find-symbolic');
@@ -607,7 +622,9 @@ export class ScreenTools {
                 swatch.style = `background-color: ${hex};`;
                 chip.say(hex, swatch);
             };
-            const picked = await this._choosePixel(sheet, loupe, chip, show);
+            const picked = await this._choosePixel(sheet, loupe, chip, show, () => layer.gone);
+            if (layer.gone)
+                return false;
             loupe.leave();
             if (picked) {
                 copy(hex);
@@ -618,7 +635,7 @@ export class ScreenTools {
     }
 
     /** Move the loupe until a click or Return (true) or Escape (false). */
-    _choosePixel(sheet, loupe, chip, show) {
+    _choosePixel(sheet, loupe, chip, show, gone) {
         sheet.set_cursor_type(Clutter.CursorType.NONE);
         return new Promise((resolve, reject) => {
             let at = null, reading = null, again = false, warped = null, over = false;
@@ -629,7 +646,7 @@ export class ScreenTools {
                     // One at a time: the last place counts.
                     // eslint-disable-next-line no-await-in-loop
                     const pixel = await sheet.cutOut(x, y, 1, 1);
-                    if (loupe.get_stage()) {
+                    if (!gone()) {
                         show(`#${[...pixel.get_pixels().slice(0, 3)]
                             .map(v => v.toString(16).padStart(2, '0')).join('')}`);
                     }

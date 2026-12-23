@@ -6,6 +6,7 @@
 
 import {readFileSync, readdirSync} from 'node:fs';
 import {registerHooks} from 'node:module';
+import {URL} from 'node:url';
 
 /** An object that has every property, and can be called, made and extended. */
 globalThis.__anything = () => new Proxy(class {}, {

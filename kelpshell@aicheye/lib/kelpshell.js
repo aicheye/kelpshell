@@ -49,10 +49,10 @@ import {PaintDebug} from './paintdebug.js';
 import {TextPadding} from './textpad.js';
 import {HeapTrim} from './heap.js';
 import {loadNative} from './native.js';
-import {kept} from './kept.js';
+import {kept as keptStore} from './kept.js';
 
 // The error of the config file that was shown last.
-const reported = kept('config', () => ({text: ''}));
+const reported = keptStore('config', () => ({text: ''}));
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 

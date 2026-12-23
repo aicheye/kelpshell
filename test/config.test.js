@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {URL} from 'node:url';
 
 import {DEFAULTS, merge, parseConfig} from '../kelpshell@aicheye/lib/defaults.js';
 import {validate} from '../kelpshell@aicheye/lib/validate.js';

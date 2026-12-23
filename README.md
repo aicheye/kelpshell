@@ -131,7 +131,7 @@ Kelpshell has no telemetry. It goes online by itself in two cases: the launcher 
 
 ## Development
 
-`dev/reload.sh` reloads the code in the running session, and `dev/headless.sh` runs it in a separate headless shell. `npm run lint` checks the code, `npm test` runs the unit tests, and `npm run css` builds the stylesheets. `dev/smoke.sh` starts a headless shell and checks that Kelpshell starts, tiles, opens its popups and gives GNOME's settings back.
+`dev/reload.sh` reloads the code in the running session, and `dev/headless.sh` runs it in a separate headless shell. `npm run lint` checks the code, `npm test` runs the unit tests, and `npm run css` builds the stylesheets. `dev/smoke.sh` starts a headless shell and checks that Kelpshell starts, tiles, runs every action and gives GNOME's settings back. In a container it also checks AirPods and the lock screen with the stand-ins in `dev/fakes`, as the CI does.
 
 For a release, set the same version in `package.json`, `package-lock.json` and `version-name` of `metadata.json`, then push a tag such as `v1.0.0`. The release workflow runs every check and attaches the packed extension, which has no native modules.
 

@@ -411,10 +411,11 @@ const FullHeight = GObject.registerClass({
 
     /** change() changes the height of the child. */
     easeOver(change) {
-        const width = this.width;
-        const animate = this.mapped && width > 0 && St.Settings.get().enable_animations;
+        // An actor that is not on the stage has no style to be measured with.
+        const width = this.mapped ? this.width : 0;
+        const animate = width > 0 && St.Settings.get().enable_animations;
         // The height it is drawn at, a tail that still runs included.
-        const before = this.height;
+        const before = animate ? this.height : 0;
         change();
         this.remove_transition('tail');
         if (!animate) {
