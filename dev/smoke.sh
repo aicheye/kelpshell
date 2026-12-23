@@ -250,12 +250,14 @@ check "it enables again, with the windows" "$ACTIVE && $TILED.length === 3"
 
 # Errors with a line of the extension in their stack or about actors, and its
 # own warnings, but for those of the config files above and of a machine with
-# no wallpaper.
+# no wallpaper. The shell's own workspace slide sets a "value" that is not a
+# number when workspaces are stacked, for the dots of the panel.
 errors="$(awk '
     function flush() { if (hit) printf "%s", block; block = ""; hit = 0 }
     /CRITICAL|WARNING|Shell-Message:|^\*\* / { flush(); bad = /CRITICAL/; warning = /WARNING/ }
     { block = block $0 "\n" }
-    bad && /kelpshell@aicheye|(St|Clutter|GObject)-CRITICAL/ { hit = 1 }
+    bad && /kelpshell@aicheye|(St|Clutter|GObject)-CRITICAL/ &&
+        !/"-?nan" of type .gdouble. .* property .value./ { hit = 1 }
     warning && /kelpshell: / && !/config\.jsonc|kelpshell: (backdrop|reload):/ { hit = 1 }
     END { flush() }' "$ROOT/shell.log")"
 if [[ -z "$errors" ]]; then
