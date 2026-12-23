@@ -45,27 +45,30 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin \
-            dbus dbus-daemon python3-dbusmock fonts-dejavu-core libgl1-mesa-dri libegl1 fuse3 procps
-      # A container has no logind, which the shell asks about the session.
+            dbus dbus-daemon python3-dbusmock python3-dbus python3-gi fonts-dejavu-core libgl1-mesa-dri libegl1 fuse3 procps
+      # A container has no logind, which the shell asks about the session,
+      # and no GDM and Bluetooth.
       - name: Start the system bus
         run: |
-          mkdir -p /run/dbus
+          mkdir -p /run/dbus /etc/dbus-1/system.d
+          cp dev/fakes/system.conf /etc/dbus-1/system.d/kelpshell-fakes.conf
           dbus-daemon --system --fork
           setsid python3 -m dbusmock --system --template logind > /tmp/logind.log 2>&1 &
+          setsid python3 dev/fakes/system.py > /tmp/fakes.log 2>&1 &
           useradd -m tester
           install -d -o tester -m 700 "/run/user/$(id -u tester)"
           chown -R tester .
       - name: Smoke test without the native modules
-        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) dev/smoke.sh'
+        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke.sh'
       - name: Smoke test with them
-        run: su tester -c 'dev/build-native.sh && XDG_RUNTIME_DIR=/run/user/$(id -u) dev/smoke.sh'
+        run: su tester -c 'dev/build-native.sh && XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke.sh'
 
   scripts:
     name: Shell scripts
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: shellcheck install.sh dev/*.sh
+      - run: shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 
   native:
     name: Native modules

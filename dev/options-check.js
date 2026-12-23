@@ -7,6 +7,7 @@
 
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {URL} from 'node:url';
 
 import {DEFAULTS, isPlainObject, stripJsonc} from '../kelpshell@aicheye/lib/defaults.js';
 import {LIMITS} from '../kelpshell@aicheye/lib/validate.js';

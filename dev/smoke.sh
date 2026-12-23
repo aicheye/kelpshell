@@ -7,7 +7,8 @@
 #   dev/smoke.sh
 #
 # Needs a system bus with logind, as every desktop has. For a container see
-# the "shell" job of .github/workflows/ci.yml.
+# the "shell" job of .github/workflows/ci.yml. There KELP_FAKES=1 also checks
+# AirPods and the lock screen, with the stand-ins of dev/fakes/system.py.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -51,7 +52,15 @@ settings() {
 }
 
 trap 'headless stop' EXIT
-headless start > /dev/null
+# With dev/fakes/system.py only.
+fake() {
+    gdbus call --system -d org.bluez -o /fake -m "org.kelpshell.Fake.$1" "${@:2}"
+}
+if [[ -n "${KELP_FAKES:-}" ]]; then
+    export KELP_BLUETOOTH=1
+    fake Reset > /dev/null
+fi
+PATH="$REPO/dev/fakes:$PATH" headless start 1920x1080 > /dev/null
 
 ACTIVE="Main.extensionManager.lookup('$UUID').state === 1"
 check "the extension is active" "$ACTIVE && kelp._userOn"
@@ -111,6 +120,105 @@ headless key Escape
 headless key Escape
 check "Escape closes it" "!kelp.launcher.isOpen"
 
+js "globalThis.__names = Object.keys(kelp._actions()).filter(n =>
+    !['blank-screen', 'close-window', 'terminal', 'files'].includes(n)); globalThis.__errors = []"
+# What one opens is closed before the next: a popup keeps the other keys off.
+js "globalThis.__close = () => {
+    kelp.screenTools.disable();
+    for (const p of ['cheatsheet', 'clipboard', 'overview', 'launcher'])
+        kelp[p].isOpen && kelp[p].toggle();
+    kelp.sidebar._today?.isOpen && kelp.sidebar.toggleToday();
+    kelp.sidebar._controls._center?.isOpen && kelp.sidebar.toggleControlCenter();
+}"
+for i in $(seq 0 "$(($(headless js "__names.length" | tr -dc 0-9) - 1))"); do
+    js "try { kelp._actions()[__names[$i]].run(); } catch (e) { __errors.push(__names[$i] + ': ' + e.message); }"
+    js "__close()"
+done
+check "every action runs" "__names.length > 50 && __errors.length === 0"
+check "and the windows are still there" "kelp.tiling.tiles.size === 3"
+check "with nothing left open" "Main.modalCount === 0"
+js "kelp.tiling.activeStrip().columns.length || global.workspace_manager.get_workspace_by_index(0).activate(0)"
+
+js "kelp.screenTools.pickColour()"
+check "the colour picker comes up" "Main.modalCount > 0 && kelp.screenTools._layer"
+js "kelp.screenTools.disable()"
+check "and goes when it is cut short" "Main.modalCount === 0 && !kelp.screenTools._busy"
+js "kelp.screenTools.pickColour(); kelp.screenTools.disable()"
+sleep 0.5
+check "also while it takes its picture" "Main.modalCount === 0 && !kelp.screenTools._busy && !kelp.screenTools._layer"
+
+# swipe PART FINGERS DX DY: a touchpad swipe of ten steps, to a part of Kelpshell.
+swipe() {
+    js "(() => {
+        const {EventType, TouchpadGesturePhase: P} = imports.gi.Clutter;
+        let time = global.get_current_time();
+        for (const phase of [P.BEGIN, ...Array(10).fill(P.UPDATE), P.END]) {
+            kelp.$1._onTouchpad({
+                type: () => EventType.TOUCHPAD_SWIPE, get_gesture_phase: () => phase,
+                get_touchpad_gesture_finger_count: () => $2, get_time: () => time += 10,
+                get_gesture_motion_delta_unaccelerated: () => [$3, $4],
+            });
+        }
+    })()"
+}
+js "kelp.tiling.focusColumn(-1); kelp.tiling.focusColumn(-1)"
+sleep 0.5
+js "globalThis.__f = global.display.focus_window"
+swipe tiling 3 -30 0
+check "a swipe sideways moves along the strip" "global.display.focus_window !== __f && !kelp.tiling._swipe"
+swipe launcher 4 0 -30
+check "a swipe up opens the launcher" "kelp.launcher.isOpen"
+swipe launcher 4 0 30
+check "a swipe down closes it" "!kelp.launcher.isOpen"
+
+check "the monitor's brightness is read" "kelp.displays.list[0]?.value === 0.6"
+js "kelp.displays.list[0].set(0.3)"
+sleep 1
+if grep -q "setvcp 10 30" "$ROOT/ddcutil.log"; then
+    echo "ok   and set"
+else
+    echo "FAIL and set"
+    FAILED=1
+fi
+
+if [[ -n "${KELP_FAKES:-}" ]]; then
+    pods='kelp.airpods.all[0]'
+    check "the paired AirPods are known" "$pods?.model.name === 'AirPods Pro 2' && !$pods.open"
+    js "$pods.connect()"
+    check "they connect, with battery and ears" "$pods.open && $pods.inEar === 2 &&
+        $pods.battery.left.level === 80 && $pods.battery.right.level === 70 && $pods.battery.case.charging"
+    js "$pods.setMode(4)"
+    check "the listening mode changes" "$pods.mode === 4 && $pods._sent.size === 0"
+    if [[ "$(fake Sent)" == *0400040009000d04000000* ]]; then
+        echo "ok   the AirPods were told"
+    else
+        echo "FAIL the AirPods were told"
+        FAILED=1
+    fi
+    for bad in 00 04000400 040004000400ff04 0400040031000201001000 0400040006 040004002e0001 0400040099ff; do
+        fake Send "$bad" > /dev/null
+    done
+    fake Send 0400040006000001 > /dev/null
+    check "short messages do no harm" "$pods.open && $pods.inEar === 1"
+    check "they give their keys" "kelp.airpods.keysOf($pods)?.irk"
+    fake Send 0400040006000202 > /dev/null
+    check "back in the case they disconnect" "!$pods.open && !$pods.connected"
+    fake Case true true > /dev/null
+    check "an open case is seen, with the battery" "$pods.advert?.lidOpen && $pods.advert.battery.left.level === 80 &&
+        $pods.advert.battery.case.level === 55"
+    sleep 1
+    fake Case true false > /dev/null
+    check "a bud taken out connects them" "$pods.open"
+
+    for _ in 1 2; do
+        js "Main.screenShield.lock(true)"
+        check "the screen locks" "Main.sessionMode.isLocked && kelp._lockOn && !kelp._userOn"
+        js "Main.screenShield.deactivate(true)"
+        check "and unlocks, with the windows" "!Main.sessionMode.isLocked && kelp._userOn && !kelp._lockOn &&
+            kelp.tiling.tiles.size === 3 && kelp.sidebar.actor.mapped && Main.modalCount === 0"
+    done
+fi
+
 mkdir -p "$(dirname "$CONFIG")"
 echo '{"sidebar": {"width": 240}, "layout": {"gap": 20}} // good' > "$CONFIG"
 check "a saved config applies" "kelp.config.values.sidebar.width === 240 && kelp.sidebar.actor.width > 240"
@@ -140,14 +248,15 @@ fi
 js "Main.extensionManager.enableExtension('$UUID')"
 check "it enables again, with the windows" "$ACTIVE && $TILED.length === 3"
 
-# Errors with a line of the extension in their stack, and its own warnings,
-# but for those of the config files above and of a machine with no wallpaper.
+# Errors with a line of the extension in their stack or about actors, and its
+# own warnings, but for those of the config files above and of a machine with
+# no wallpaper.
 errors="$(awk '
     function flush() { if (hit) printf "%s", block; block = ""; hit = 0 }
-    /CRITICAL|WARNING/ { flush(); open = 1; bad = /CRITICAL/ }
-    open { block = block $0 "\n" }
-    open && bad && /kelpshell@aicheye/ { hit = 1 }
-    /kelpshell: / && !/config\.jsonc|kelpshell: (backdrop|reload):/ { hit = 1 }
+    /CRITICAL|WARNING|Shell-Message:|^\*\* / { flush(); bad = /CRITICAL/; warning = /WARNING/ }
+    { block = block $0 "\n" }
+    bad && /kelpshell@aicheye|(St|Clutter|GObject)-CRITICAL/ { hit = 1 }
+    warning && /kelpshell: / && !/config\.jsonc|kelpshell: (backdrop|reload):/ { hit = 1 }
     END { flush() }' "$ROOT/shell.log")"
 if [[ -z "$errors" ]]; then
     echo "ok   no errors in the log"

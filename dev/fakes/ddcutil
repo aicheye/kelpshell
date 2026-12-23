@@ -1,0 +1,9 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A ddcutil with one monitor, the first of a headless shell, for
+# dev/smoke.sh. What it was called with is kept in $KELP_ROOT/ddcutil.log.
+echo "$*" >> "$KELP_ROOT/ddcutil.log"
+case " $* " in
+*" detect "*) printf 'Display 1\n   I2C bus:  /dev/i2c-4\n   DRM connector:  card1-Meta-0\n   Monitor: X:Y:Z\n' ;;
+*" getvcp "*) echo "VCP 10 C 60 100" ;;
+esac
