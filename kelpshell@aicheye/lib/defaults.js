@@ -85,6 +85,7 @@ export const DEFAULTS = {
         width: 640,
         maxResults: 8,        // apps, windows and actions; other rows come after these
         searchProviders: true,  // files, settings and the rest of Settings > Search
+        browserHistory: true,   // the pages Firefox ranks highest, read from its profile on this computer
         hotCorner: true,      // the pointer pushed into the top left corner opens it
         typeToOpen: true,     // a letter or a digit typed on a monitor with no window opens it
         webSearch: 'https://www.google.com/search?q=%s',  // %s is the query; '' turns it off
@@ -132,7 +133,7 @@ export const DEFAULTS = {
     },
     commands: {
         terminal: '',         // empty: first of ptyxis, kgx, gnome-terminal, ...
-        files: 'nautilus --new-window',
+        files: '',            // empty: the default file manager
     },
     gestures: {
         swipeScroll: true,    // three-finger horizontal swipe scrolls the strip
@@ -214,6 +215,7 @@ export const DEFAULTS = {
 /** Remove // and block comments and trailing commas, leaving strings intact. */
 export function stripJsonc(text) {
     let out = '';
+    let comma = -1;   // the place in out of a comma with only blanks after it, or -1
     let i = 0;
     const n = text.length;
     while (i < n) {
@@ -226,6 +228,7 @@ export function stripJsonc(text) {
                 j++;
             }
             out += text.slice(i, j + 1);
+            comma = -1;
             i = j + 1;
         } else if (c === '/' && text[i + 1] === '/') {
             while (i < n && text[i] !== '\n')
@@ -234,11 +237,26 @@ export function stripJsonc(text) {
             const end = text.indexOf('*/', i + 2);
             i = end < 0 ? n : end + 2;
         } else {
+            if (c === ',')
+                comma = out.length;
+            else if ((c === '}' || c === ']') && comma >= 0)
+                out = out.slice(0, comma) + out.slice(comma + 1);
+            if (c !== ',' && !/\s/.test(c))
+                comma = -1;
             out += c;
             i++;
         }
     }
-    return out.replace(/,(\s*[}\]])/g, '$1');
+    return out;
+}
+
+/** The object in the text of a config file. An empty file, or one of comments only, is {}. */
+export function parseConfig(text) {
+    const json = stripJsonc(text).trim();
+    const user = json ? JSON.parse(json) : {};
+    if (!isPlainObject(user))
+        throw new SyntaxError('The file is not an object');
+    return user;
 }
 
 export function isPlainObject(v) {
@@ -255,7 +273,7 @@ export function merge(base, over) {
             result[key] = isPlainObject(b) ? merge(b, {}) : b;
         else if (isPlainObject(b) && isPlainObject(o))
             result[key] = merge(b, o);
-        else if (typeof o === typeof b && Array.isArray(o) === Array.isArray(b))
+        else if (!isPlainObject(b) && o !== null && typeof o === typeof b && Array.isArray(o) === Array.isArray(b))
             result[key] = o;
         else
             result[key] = isPlainObject(b) ? merge(b, {}) : b;

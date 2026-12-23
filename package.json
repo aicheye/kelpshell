@@ -8,6 +8,7 @@
   "scripts": {
     "lint": "eslint . && python3 dev/style-check.py && node dev/options-check.js",
     "lint:fix": "eslint --fix .",
+    "test": "node --import ./test/shell.js --test --test-reporter=spec 'test/*.test.js'",
     "css": "sass --no-source-map --style=expanded style/dark.scss:kelpshell@aicheye/stylesheet-dark.css style/light.scss:kelpshell@aicheye/stylesheet-light.css"
   },
   "devDependencies": {

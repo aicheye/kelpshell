@@ -57,7 +57,7 @@ export class History {
     constructor() {
         // [{url, title, host, rank}], most visited first.
         this.pages = [];
-        this._readAt = 0;
+        this._readAt = -Infinity;
         this._reading = null;
         this.onRead = null;
     }
@@ -95,9 +95,16 @@ export class History {
         });
     }
 
-    destroy() {
+    /** Drop the pages. The next refresh() reads them again at once. */
+    forget() {
         this._reading?.cancel();
         this._reading = null;
+        this._readAt = -Infinity;
+        this.pages = [];
+    }
+
+    destroy() {
+        this.forget();
         this.onRead = null;
     }
 }

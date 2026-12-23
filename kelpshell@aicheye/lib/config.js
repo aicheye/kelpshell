@@ -9,7 +9,8 @@ import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {DEFAULTS, merge, stripJsonc} from './defaults.js';
+import {DEFAULTS, merge, parseConfig} from './defaults.js';
+import {validate} from './validate.js';
 
 export {DEFAULTS};
 
@@ -38,7 +39,8 @@ export class Config {
         this._dir = GLib.build_filenamev([GLib.get_user_config_dir(), 'kelpshell']);
         this.path = GLib.build_filenamev([this._dir, 'config.jsonc']);
         this.values = merge(DEFAULTS, {});
-        this.error = null;
+        this.error = null;      // why the file could not be read
+        this.problems = [];     // the values of it that are not used as written
     }
 
     enable() {
@@ -83,11 +85,12 @@ export class Config {
     /** Read the file. A file that does not parse keeps the previous values. */
     _load() {
         this.error = null;
+        this.problems = [];
         let user = {};
         try {
             const [ok, bytes] = GLib.file_get_contents(this.path);
             if (ok)
-                user = JSON.parse(stripJsonc(new TextDecoder().decode(bytes)));
+                user = parseConfig(new TextDecoder().decode(bytes));
         } catch (e) {
             if (e.matches?.(GLib.FileError, GLib.FileError.NOENT)) {
                 user = {};
@@ -97,6 +100,12 @@ export class Config {
                 return;
             }
         }
-        this.values = merge(DEFAULTS, user);
+        const {values, problems, unknown} = validate(user);
+        this.values = values;
+        this.problems = problems;
+        for (const problem of problems)
+            console.warn(`kelpshell: ${this.path}: ${problem}`);
+        if (unknown.length > 0)
+            console.warn(`kelpshell: ${this.path}: no such option: ${unknown.join(', ')}`);
     }
 }

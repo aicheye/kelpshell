@@ -98,15 +98,42 @@ cd kelpshell
 gnome-extensions enable kelpshell@aicheye
 ```
 
-Log out and back in after the install. `./install.sh --uninstall` removes it and restores GNOME's own settings.
+Log out and back in before you enable it: a Wayland session only finds new extensions at login. The extension is linked to this folder, so keep the folder where it is.
+
+`install.sh` builds the native modules when `gcc`, `pkg-config` and the GLib headers are there (`gcc glib2-devel` on Fedora, `gcc pkg-config libglib2.0-dev` on Ubuntu). Kelpshell works without them, but drawing and scrolling are less smooth. Run the script again after an upgrade of GNOME.
+
+Two extras are off unless you ask for them:
+
+| Option | What it does |
+| --- | --- |
+| `--airpods-pictures` | Downloads Apple's pictures of AirPods and Beats for their battery card. |
+| `--a2dp-only` | Keeps every Bluetooth headset out of the hands-free profile. Calls sound better, but the microphone of the headset is never used. |
+
+`./install.sh --uninstall` removes the links and keeps your config file. GNOME's own settings come back when the extension is disabled.
+
+### Optional programs
+
+| Program | Used for |
+| --- | --- |
+| `tesseract` | Copying text from the screen |
+| `ddcutil` | The brightness of external monitors |
+| `python3` | Searching the Firefox history in the launcher |
 
 ## Configuration
 
 Every option is in the settings window: open it from GNOME's Extensions app, or with `gnome-extensions prefs kelpshell@aicheye`. It writes to `~/.config/kelpshell/config.jsonc` and keeps your comments. You can also edit that file yourself, and it applies when you save it. [config.example.jsonc](config.example.jsonc) lists every option. `windows.rules` sets the workspace, the width or the floating state an app opens with.
 
+A value that is not valid is reported in a notification and replaced: a number by the nearest one allowed, anything else by the default. While the file cannot be read at all, the last good values stay.
+
+## Privacy
+
+Kelpshell has no telemetry. It goes online by itself in two cases: the launcher asks open.er-api.com for exchange rates when you type a conversion between currencies, and the media card loads the cover a player gives as a web address. The launcher also searches the Firefox history on your computer, which `launcher.browserHistory` turns off.
+
 ## Development
 
-`dev/reload.sh` reloads the code in the running session, and `dev/headless.sh` runs it in a separate headless shell. `npm run lint` checks the code and `npm run css` builds the stylesheets.
+`dev/reload.sh` reloads the code in the running session, and `dev/headless.sh` runs it in a separate headless shell. `npm run lint` checks the code, `npm test` runs the unit tests, and `npm run css` builds the stylesheets. `dev/smoke.sh` starts a headless shell and checks that Kelpshell starts, tiles, opens its popups and gives GNOME's settings back.
+
+For a release, set the same version in `package.json`, `package-lock.json` and `version-name` of `metadata.json`, then push a tag such as `v1.0.0`. The release workflow runs every check and attaches the packed extension, which has no native modules.
 
 ## License
 
