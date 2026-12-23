@@ -100,7 +100,7 @@ for name in "${names[@]}"; do
     # Older models have HEIC textures, which Blender cannot read: they are
     # given to it as PNGs of the same names.
     textures="$WORK/textures/$name"
-    if unzip -Z1 "$model" | grep -q '\.heic$'; then
+    if unzip -Z1 "$model" | grep '\.heic$' > /dev/null; then
         mkdir -p "$textures"
         unzip -o -q -j -d "$textures" "$model" '*.heic'
         for heic in "$textures"/*.heic; do

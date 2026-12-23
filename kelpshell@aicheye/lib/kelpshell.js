@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
@@ -48,6 +49,10 @@ import {PaintDebug} from './paintdebug.js';
 import {TextPadding} from './textpad.js';
 import {HeapTrim} from './heap.js';
 import {loadNative} from './native.js';
+import {kept} from './kept.js';
+
+// The error of the config file that was shown last.
+const reported = kept('config', () => ({text: ''}));
 
 const ANY = Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
 
@@ -591,8 +596,12 @@ export default class Kelpshell extends Extension {
     }
 
     _reportConfigError() {
-        if (this.config.error)
-            Main.notifyError('Kelpshell', `config.jsonc: ${this.config.error}`);
+        const {error, problems} = this.config;
+        // The reload of an unlock, or of another option, says nothing again.
+        const text = error ?? problems.join('\n');
+        if (text && text !== reported.text)
+            Main.notifyError('Kelpshell', `config.jsonc: ${text}`);
+        reported.text = text;
     }
 
     _reload() {
@@ -635,11 +644,28 @@ export default class Kelpshell extends Extension {
         if (configured)
             return configured;
         for (const name of ['ptyxis --new-window', 'kgx', 'gnome-terminal', 'ghostty',
-            'kitty', 'alacritty', 'foot', 'xterm']) {
+            'kitty', 'alacritty', 'foot', 'wezterm', 'konsole', 'xterm']) {
             if (GLib.find_program_in_path(name.split(' ')[0]))
                 return name;
         }
         return 'xterm';
+    }
+
+    /** A new window of the file manager. */
+    _files() {
+        const configured = this.config.values.commands.files;
+        const app = configured ? null : Gio.AppInfo.get_default_for_type('inode/directory', true);
+        // Files goes to a window it has, unless told to open another.
+        if (configured || !app || app.get_id() === 'org.gnome.Nautilus.desktop') {
+            this._spawn(configured || 'nautilus --new-window');
+            return;
+        }
+        try {
+            app.launch([Gio.File.new_for_path(GLib.get_home_dir())],
+                global.create_app_launch_context(0, -1));
+        } catch (e) {
+            Main.notifyError('Kelpshell', `Could not open ${app.get_name()}: ${e.message}`);
+        }
     }
 
     _actions() {
@@ -686,7 +712,7 @@ export default class Kelpshell extends Extension {
             'move-to-workspace-down': {run: () => t.moveToWorkspaceBy(1)},
             ...ws,
             'terminal': {run: () => this._spawn(this._terminal())},
-            'files': {run: () => this._spawn(this.config.values.commands.files)},
+            'files': {run: () => this._files()},
             'drop-down': {run: () => this.dropdown.toggle()},
             'copy-text': {run: () => this.screenTools.copyText()},
             'pick-colour': {run: () => this.screenTools.pickColour()},

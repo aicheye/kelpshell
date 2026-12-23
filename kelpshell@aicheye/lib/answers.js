@@ -27,10 +27,21 @@ const FUNCTIONS = {
 };
 const CONSTANTS = {pi: Math.PI, e: Math.E};
 
+/**
+ * The numbers of a text with a point for the decimals and nothing between
+ * the thousands. A comma before three digits is between thousands ("1,000",
+ * "1,234.5"), and any other is a decimal comma ("1,5", "0,125").
+ */
+export function plainNumbers(text) {
+    return text
+        .replace(/(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])/g, n => n.replace(/,/g, ''))
+        .replace(/,/g, '.');
+}
+
 export function evaluate(expression) {
-    const tokens = expression.toLowerCase().replace(/,/g, '.')
-        .match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[a-z]+|[-+*/%^()]/g);
-    if (!tokens || tokens.join('') !== expression.toLowerCase().replace(/,/g, '.').replace(/\s+/g, ''))
+    const plain = plainNumbers(expression.toLowerCase());
+    const tokens = plain.match(/\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[a-z]+|[-+*/%^()]/g);
+    if (!tokens || tokens.join('') !== plain.replace(/\s+/g, ''))
         return null;
     let pos = 0;
     const peek = () => tokens[pos];
@@ -51,9 +62,9 @@ export function evaluate(expression) {
         if (t === '+')
             return power();
         if (/^[a-z]+$/.test(t)) {
-            if (t in CONSTANTS)
+            if (Object.hasOwn(CONSTANTS, t))
                 return CONSTANTS[t];
-            if (t in FUNCTIONS && peek() === '(') {
+            if (Object.hasOwn(FUNCTIONS, t) && peek() === '(') {
                 take();
                 const v = sum();
                 if (take() !== ')')
@@ -235,17 +246,17 @@ function fromKelvin(value, name) {
 
 /** An amount: a number or arithmetic, null for neither. */
 function amountOf(text) {
-    const t = text.trim();
+    const t = plainNumbers(text.trim());
     if (!t)
         return null;
-    if (/^[-+]?(\d+[.,]?\d*|[.,]\d+)(e[+-]?\d+)?$/i.test(t))
-        return Number(t.replace(',', '.'));
+    if (/^[-+]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t))
+        return Number(t);
     return /\d/.test(t) ? evaluate(t) : null;
 }
 
 // "5 km in mi", "70f to c", "3gb in mb"; the amount can be arithmetic.
 const CONVERT_RE = /^(.*\d[\d.,)]*)\s*([^\d\s(][^]*?)\s+(?:in|to|as|into|->|=)\s+([^\d][^]*?)$/i;
-const BARE_RE = /^([-+]?(?:\d+[.,]?\d*|[.,]\d+))\s*([^\d\s][^]*)$/i;
+const BARE_RE = /^([-+]?(?:\d[\d,]*\.?\d*|[.,]\d+))\s*([^\d\s][^]*)$/i;
 
 function unitText(value, unit) {
     const text = formatNumber(value, 7);
@@ -305,7 +316,7 @@ const CURRENCY_WORDS = {
 
 function currencyOf(text) {
     const t = text.trim().toLowerCase();
-    if (t in CURRENCY_WORDS)
+    if (Object.hasOwn(CURRENCY_WORDS, t))
         return CURRENCY_WORDS[t];
     const code = t.toUpperCase();
     return CURRENCIES.has(code) ? code : null;
@@ -325,7 +336,7 @@ export function currencyQuery(raw) {
     const to = currencyOf(m[4]);
     if (!from || !to)
         return null;
-    const amount = m[2] ? Number(m[2].replace(/,(\d{3})/g, '$1').replace(',', '.')) : 1;
+    const amount = m[2] ? Number(plainNumbers(m[2])) : 1;
     return Number.isFinite(amount) ? {amount, from, to} : null;
 }
 
@@ -600,7 +611,7 @@ function parseDate(text, now = GLib.DateTime.new_now_local()) {
             return {dt: date.dt.add_hours(Number(m[4])).add_minutes(Number(m[5])), timed: true};
         return date;
     }
-    if (t in HOLIDAYS)
+    if (Object.hasOwn(HOLIDAYS, t))
         return next(...HOLIDAYS[t]);
     t = t.replace(/,/g, '').replace(/(\d)(st|nd|rd|th)\b/g, '$1');
     const month = word => {
@@ -940,7 +951,7 @@ export function timeAnswer(raw) {
     }
 
     // A date by itself: "dec 25", "2027-01-01", "tomorrow".
-    if (/\d/.test(t) || ['tomorrow', 'yesterday'].includes(t) || t in HOLIDAYS) {
+    if (/\d/.test(t) || ['tomorrow', 'yesterday'].includes(t) || Object.hasOwn(HOLIDAYS, t)) {
         const point = parseDate(t, now);
         if (point) {
             const days = daysBetween(now, point.dt);

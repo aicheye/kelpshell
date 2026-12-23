@@ -9,7 +9,7 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {DEFAULTS, isPlainObject, merge, stripJsonc} from '../lib/defaults.js';
+import {DEFAULTS, merge, parseConfig} from '../lib/defaults.js';
 import {edit} from './jsonc.js';
 
 // ms the changes are collected for before the file is written: a number
@@ -20,13 +20,6 @@ const READ_WAIT_MS = 150;
 
 function valueAt(values, path) {
     return path.reduce((v, key) => v?.[key], values);
-}
-
-function read(text) {
-    const user = text.trim() ? JSON.parse(stripJsonc(text).trim() || '{}') : {};
-    if (!isPlainObject(user))
-        throw new SyntaxError('The file is not an object');
-    return user;
 }
 
 export class Store {
@@ -110,7 +103,7 @@ export class Store {
     }
 
     _take(text) {
-        this._user = read(text);
+        this._user = parseConfig(text);
         this._text = text;
         this.values = merge(DEFAULTS, this._user);
     }
@@ -125,7 +118,7 @@ export class Store {
                 if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
                     throw e;
             }
-            read(text);
+            parseConfig(text);
             for (const [path, value] of this._changes)
                 text = edit(text, path, value);
             this._take(text);

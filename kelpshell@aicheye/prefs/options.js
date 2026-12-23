@@ -189,6 +189,7 @@ export const PAGES = [
                         min: 1, max: 30, step: 1, digits: 0, subtitle: 'Most apps, windows and actions shown',
                     }],
                     ['launcher.searchProviders', 'Search providers', 'bool', {subtitle: 'Files, settings and the rest of Settings > Search'}],
+                    ['launcher.browserHistory', 'Browser history', 'bool', {subtitle: 'The pages Firefox ranks highest, read on this computer'}],
                     ['launcher.hotCorner', 'Hot corner', 'bool', {subtitle: 'The pointer in the top left corner opens the launcher'}],
                     ['launcher.typeToOpen', 'Type to open', 'bool', {subtitle: 'A letter typed on a monitor with no window opens it'}],
                     ['launcher.webSearch', 'Web search address, %s is the query (empty: off)', 'text', {check: isAddress}],
@@ -205,14 +206,14 @@ export const PAGES = [
             {
                 title: 'Drop-down window', rows: [
                     ['dropdown.command', 'Command (empty: the terminal)', 'text'],
-                    ['dropdown.width', 'Width', 'number', share({min: 0.1, subtitle: 'Share of the view'})],
-                    ['dropdown.height', 'Height', 'number', share({min: 0.1, subtitle: 'Share of the view'})],
+                    ['dropdown.width', 'Width', 'number', share({min: 0.2, subtitle: 'Share of the view'})],
+                    ['dropdown.height', 'Height', 'number', share({min: 0.2, subtitle: 'Share of the view'})],
                 ],
             },
             {
                 title: 'Commands', rows: [
                     ['commands.terminal', 'Terminal (empty: the first one installed)', 'text'],
-                    ['commands.files', 'Files', 'text'],
+                    ['commands.files', 'Files (empty: the default file manager)', 'text'],
                     ['copyText.languages', 'Languages of copied text, by tesseract’s names (eng+fra)', 'text'],
                 ],
             },

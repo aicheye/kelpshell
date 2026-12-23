@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,6 +21,44 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm test
+
+  shell:
+    name: GNOME Shell 51
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The first Ubuntu with GNOME 51.
+    container: ubuntu:26.10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install GNOME Shell
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin \
+            dbus dbus-daemon python3-dbusmock fonts-dejavu-core libgl1-mesa-dri libegl1 fuse3 procps
+      # A container has no logind, which the shell asks about the session.
+      - name: Start the system bus
+        run: |
+          mkdir -p /run/dbus
+          dbus-daemon --system --fork
+          setsid python3 -m dbusmock --system --template logind > /tmp/logind.log 2>&1 &
+          useradd -m tester
+          install -d -o tester -m 700 "/run/user/$(id -u tester)"
+          chown -R tester .
+      - name: Smoke test without the native modules
+        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) dev/smoke.sh'
+      - name: Smoke test with them
+        run: su tester -c 'dev/build-native.sh && XDG_RUNTIME_DIR=/run/user/$(id -u) dev/smoke.sh'
 
   scripts:
     name: Shell scripts
