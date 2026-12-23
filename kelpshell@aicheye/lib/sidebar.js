@@ -6159,9 +6159,8 @@ class ControlsCard {
         // In the middle of the group, for the collapsed sidebar, where the
         // time is under the icon and wider than it.
         icon.x_align = Clutter.ActorAlign.CENTER;
-        // e29a98f moved it 1/16 of its size left while charging, and the
-        // shell's icon kept that across reloads of kelpshell after the
-        // revert.
+        // The icon is the shell's own, and keeps an offset it was given
+        // across reloads of kelpshell.
         icon.translation_x = 0;
         this._batteryBox.insert_child_at_index(icon, 0);
         this._batteryFallback.hide();
