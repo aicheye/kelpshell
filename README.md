@@ -102,7 +102,7 @@ Log out and back in after the install. `./install.sh --uninstall` removes it and
 
 ## Configuration
 
-The settings live in `~/.config/kelpshell/config.jsonc` and apply when you save it. [config.example.jsonc](config.example.jsonc) lists every option. `windows.rules` sets the workspace, the width or the floating state an app opens with.
+Every option is in the settings window: open it from GNOME's Extensions app, or with `gnome-extensions prefs kelpshell@aicheye`. It writes to `~/.config/kelpshell/config.jsonc` and keeps your comments. You can also edit that file yourself, and it applies when you save it. [config.example.jsonc](config.example.jsonc) lists every option. `windows.rules` sets the workspace, the width or the floating state an app opens with.
 
 ## Development
 
