@@ -3558,11 +3558,39 @@
   color: rgba(255, 255, 255, 0.85);
 }
 
-/* One card per app with notifications, and one per media player. */
+/* One card per app with notifications, and one per media player. The space
+   over and under them is outside the scrolled part, which cuts them where
+   the fade ends. */
+.kelp-lock #unlockDialogNotifications {
+  padding: 12px 0;
+}
+
 .kelp-lock .unlock-dialog-notifications-container {
   width: 340px;
   spacing: 8px;
-  margin: 12px;
+  margin: 0 12px;
+}
+
+/* The password page can leave less room than the cards need. The list then
+   scrolls, and fades out on a side with more of it. */
+.kelp-lock #unlockDialogNotifications StScrollView {
+  -st-vfade-offset: 40px; /* own: a third of a media card */
+}
+
+/* As the scroll bars of the picker. */
+.kelp-lock #unlockDialogNotifications StScrollBar {
+  min-width: 4px;
+}
+
+.kelp-lock #unlockDialogNotifications StScrollBar > .vhandle {
+  border: 0 solid transparent;
+  border-radius: 2px;
+  background-color: rgba(255, 255, 255, 0.25);
+}
+
+.kelp-lock #unlockDialogNotifications StScrollBar > .vhandle:hover,
+.kelp-lock #unlockDialogNotifications StScrollBar > .vhandle:active {
+  background-color: rgba(255, 255, 255, 0.45);
 }
 
 .kelp-lock .unlock-dialog-notifications-container .message,
