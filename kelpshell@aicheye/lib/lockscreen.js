@@ -96,6 +96,20 @@ function wallConfig(config) {
     };
 }
 
+// Texts of the login service that take two lines under the entry, and what is
+// shown for them. It sends them in the language of the system.
+const SHORT_MESSAGES = {
+    'Sorry, password authentication didn’t work. Please try again.': 'Wrong password',
+    'You reached the maximum password authentication attempts, please try another method': 'Too many attempts',
+    'You reached the maximum fingerprint authentication attempts, please try another method': 'Too many attempts',
+};
+
+function shortMessage(message) {
+    const long = Object.keys(SHORT_MESSAGES)
+        .find(text => message === text || message === GLib.dgettext('gdm', text));
+    return long ? SHORT_MESSAGES[long] : message;
+}
+
 /**
  * Ask for the type of the fingerprint reader, at login.
  *
@@ -548,6 +562,12 @@ export class LockScreen {
                 this._methodIcon?.retrace();
             Object.getPrototypeOf(verifier)._queueMessage.call(verifier, args);
         };
+        // Before the shell drops the same message from the queue, by its text.
+        const priority = verifier._queuePriorityMessage;
+        if (typeof priority === 'function') {
+            verifier._queuePriorityMessage = args =>
+                priority.call(verifier, {...args, message: shortMessage(args.message)});
+        }
         const id = prompt.connect('verification-complete', () => {
             try {
                 const queue = verifier._messageQueue ?? [];
@@ -559,6 +579,7 @@ export class LockScreen {
         });
         undo.push(() => {
             delete verifier._queueMessage;
+            delete verifier._queuePriorityMessage;
             prompt.disconnect(id);
         });
     }
