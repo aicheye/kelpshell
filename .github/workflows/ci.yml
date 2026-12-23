@@ -55,6 +55,9 @@ jobs:
           dbus-daemon --system --fork
           setsid python3 -m dbusmock --system --template logind > /tmp/logind.log 2>&1 &
           setsid python3 dev/fakes/system.py > /tmp/fakes.log 2>&1 &
+          # The smoke test calls them at once, so they have to be on the bus.
+          gdbus wait --system --timeout 30 org.freedesktop.login1 || { cat /tmp/logind.log; exit 1; }
+          gdbus wait --system --timeout 30 org.bluez || { cat /tmp/fakes.log; exit 1; }
           useradd -m tester
           install -d -o tester -m 700 "/run/user/$(id -u tester)"
           chown -R tester .
