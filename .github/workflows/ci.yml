@@ -54,18 +54,33 @@ jobs:
         native: [with, without]
     # The first Ubuntu with GNOME 51.
     container: ubuntu:26.10
+    env:
+      PACKAGES: >-
+        gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin
+        dbus dbus-daemon python3-dbusmock python3-dbus python3-gi fonts-dejavu-core
+        libgl1-mesa-dri libegl1 fuse3 procps
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
-      # From the mirror next to GitHub's runners: the packages are 435 MB.
+      # 435 MB of packages, which take 40 to 90 s to download. The key is the
+      # list of them with their versions. docker-clean deletes them once they
+      # are installed.
+      - name: Find packages
+        id: packages
+        run: |
+          rm /etc/apt/apt.conf.d/docker-clean
+          apt-get update
+          echo "hash=$(apt-get install --print-uris -qq --no-install-recommends $PACKAGES | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache packages
+        uses: actions/cache@v5
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-${{ runner.arch }}-${{ steps.packages.outputs.hash }}
+          restore-keys: apt-${{ runner.arch }}-
       - name: Install GNOME Shell
         run: |
-          sed -i -E 's#http://(archive|security)\.ubuntu\.com#http://azure.archive.ubuntu.com#' \
-            /etc/apt/sources.list.d/ubuntu.sources
-          apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin \
-            dbus dbus-daemon python3-dbusmock python3-dbus python3-gi fonts-dejavu-core libgl1-mesa-dri libegl1 fuse3 procps
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PACKAGES
+          apt-get autoclean
       # A container has no logind, which the shell asks about the session,
       # and no GDM and Bluetooth.
       - name: Start system bus
