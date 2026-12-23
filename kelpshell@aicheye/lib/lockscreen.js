@@ -33,6 +33,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+import {AuthServices} from 'resource:///org/gnome/shell/gdm/authServices.js';
 import {MessageType} from 'resource:///org/gnome/shell/gdm/userVerifier.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -156,6 +157,8 @@ export class LockScreen {
         this._backdrop = backdrop;
         this._dialog = null;
         this._writing = false;
+        this._byFinger = false;     // the reader gave the match, not a password
+        this._unhookMatch = null;
         this._wall = null;
         this._blinks = new Set();
         // prompt -> what gives it back as the shell made it, see disable().
@@ -174,6 +177,7 @@ export class LockScreen {
             ['wallpaper', () => this._addScrim()],
             ['clock', () => this._styleClock()],
             ['prompt', () => this._hookPrompt()],
+            ['match', () => this._hookMatch()],
             ['keys', () => this._hookKeys()],
             ['notifications', () => this._hookNotifications()],
         ]) {
@@ -190,6 +194,7 @@ export class LockScreen {
      * it has: on an unlock it is still on the screen while it moves away.
      */
     disable(strip) {
+        this._unhookMatch?.();
         const dialog = this._dialog;
         this._dialog = null;
         if (!dialog)
@@ -235,11 +240,12 @@ export class LockScreen {
     }
 
     /**
-     * An unlock is about to happen: the fingerprint shows the match.
-     * Returns the ms it takes, which the unlock waits (lib/lockmotion.js).
+     * An unlock is about to happen: the fingerprint shows the match, if a
+     * finger made it. Returns the ms it takes, which the unlock waits
+     * (lib/lockmotion.js).
      */
     confirmUnlock() {
-        return this._methodIcon?.succeed() ?? 0;
+        return this._byFinger ? this._methodIcon?.succeed() ?? 0 : 0;
     }
 
     /** After a change of the config. */
@@ -481,6 +487,30 @@ export class LockScreen {
             this._methodIcon?.setShown(false);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    /**
+     * Which service let the user in. The prompt's verification-complete does
+     * not say, so it is read one step before, where the shell still has the
+     * name. After a password the fingerprint fades out as the entry does.
+     */
+    _hookMatch() {
+        const proto = AuthServices.prototype;
+        const complete = proto._onVerificationComplete;
+        if (typeof complete !== 'function')
+            return;
+        this._byFinger = false;
+        const lock = this;
+        proto._onVerificationComplete = function (serviceName, ...rest) {
+            lock._byFinger = serviceName === 'gdm-fingerprint';
+            if (!lock._byFinger)
+                lock._methodIcon?.setShown(false);
+            return complete.call(this, serviceName, ...rest);
+        };
+        this._unhookMatch = () => {
+            proto._onVerificationComplete = complete;
+            this._unhookMatch = null;
+        };
     }
 
     /**
