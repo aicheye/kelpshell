@@ -6,5 +6,5 @@
   "shell-version": ["51"],
   "session-modes": ["user", "unlock-dialog"],
   "version": 1,
-  "version-name": "1.0.0"
+  "version-name": "0.1.0"
 }
