@@ -192,7 +192,6 @@ export class LockScreen {
             ['clock', () => this._styleClock()],
             ['prompt', () => this._hookPrompt()],
             ['match', () => this._hookMatch()],
-            ['keys', () => this._hookKeys()],
             ['notifications', () => this._hookNotifications()],
         ]) {
             try {
@@ -240,7 +239,6 @@ export class LockScreen {
                     }
                 }
             }
-            delete dialog._onKeyPress;
             // Setting the text again drops the markup.
             for (const label of [this._time, this._date])
                 label?.clutter_text.set_text(label.text);
@@ -609,42 +607,6 @@ export class LockScreen {
             line.set_height(0);
             undo.push(() => line.set_height(-1));
         }
-    }
-
-    // ---- keys ----
-
-    /**
-     * A key pressed on the clock page shows the prompt, and the shell
-     * types that key into the entry when it prints something. That is
-     * right for the first letter of a password typed at the clock. A
-     * space prints something too, so Space to get past the clock leaves a
-     * space in the entry, shown as one dot. That space is taken out again.
-     *
-     * The shell calls this._onKeyPress() by name each time, so the one of
-     * this dialog can be put in front of its own.
-     */
-    _hookKeys() {
-        const dialog = this._dialog;
-        if (typeof dialog._onKeyPress !== 'function')
-            return;
-        dialog._onKeyPress = () => {
-            let atClock = false;
-            try {
-                atClock = dialog._activePage !== dialog._promptBox && !dialog._promptBox?.visible;
-            } catch {
-            }
-            const result = Object.getPrototypeOf(dialog)._onKeyPress.call(dialog);
-            try {
-                if (atClock && dialog._keyController.get_key()[1] === Clutter.KEY_space) {
-                    const entry = dialog._authPrompt?._entry;
-                    if (entry?.text === ' ')
-                        entry.text = '';
-                }
-            } catch (e) {
-                console.warn(`kelpshell: lock screen, space: ${e.message}`);
-            }
-            return result;
-        };
     }
 
     // ---- notifications ----
