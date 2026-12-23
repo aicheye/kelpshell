@@ -1,6 +1,6 @@
 name: Release
 
-# A tag such as v1.0.0 makes a release with the packed extension, once every
+# A tag such as v0.1.0 makes a release with the packed extension, once every
 # check has passed.
 on:
   push:
