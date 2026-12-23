@@ -7,7 +7,7 @@
 #   dev/smoke.sh
 #
 # Needs a system bus with logind, as every desktop has. For a container see
-# the "shell" job of .github/workflows/ci.yml. There KELP_FAKES=1 also checks
+# the "smoke-test" job of .github/workflows/ci.yml. There KELP_FAKES=1 also checks
 # AirPods and the lock screen, with the stand-ins of dev/fakes/system.py.
 set -euo pipefail
 
