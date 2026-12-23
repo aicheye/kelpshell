@@ -23,17 +23,27 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+for tool in gcc pkg-config gnome-shell; do
+    command -v "$tool" > /dev/null || { echo "$tool is missing" >&2; exit 1; }
+done
+pkg-config --exists gio-2.0 || { echo "the GLib headers are missing" >&2; exit 1; }
 VERSION="$(gnome-shell --version | grep -o '[0-9]\+' | head -1)"
 OUT="$REPO/kelpshell@aicheye/native/$VERSION"
 
+# Built beside the old modules, which stay as they are when one does not build.
 mkdir -p "$OUT"
+WORK="$(mktemp -d "$OUT/.build.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
 # -z now: every function is looked up when a module is loaded. A shell
 # without one of them then refuses the module, and does not stop at the first
 # call of that function.
-for name in decorations drag scroll x11size capture text heap opaque shapes layout; do
+for source in "$REPO"/native/*.c; do
     # shellcheck disable=SC2046
     gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,now \
         $(pkg-config --cflags gio-2.0) \
-        -o "$OUT/libkelp-$name.so" "$REPO/native/$name.c"
-    echo "$OUT/libkelp-$name.so"
+        -o "$WORK/libkelp-$(basename "$source" .c).so" "$source"
+done
+for module in "$WORK"/*.so; do
+    mv -f "$module" "$OUT/"
+    echo "$OUT/$(basename "$module")"
 done

@@ -48,7 +48,10 @@ const DETECT_DELAY_MS = 3000;
 // A call of ddcutil that has not ended by then is stopped.
 const CALL_TIMEOUT_MS = 10000;
 
-/** Run ddcutil with args; done(stdout or null). Returns the cancellable. */
+/**
+ * Run ddcutil with args; done(stdout or null) is called later, never
+ * before this returns. Returns the cancellable.
+ */
 function ddcutil(program, args, done) {
     const cancellable = new Gio.Cancellable();
     let proc;
@@ -59,7 +62,10 @@ function ddcutil(program, args, done) {
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
     } catch (e) {
         console.warn(`kelpshell: ddcutil ${args.join(' ')}: ${e.message}`);
-        done(null);
+        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            done(null);
+            return GLib.SOURCE_REMOVE;
+        });
         return cancellable;
     }
     const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CALL_TIMEOUT_MS, () => {
@@ -348,6 +354,9 @@ export class Displays {
     }
 
     _detect() {
+        // Control Center asks for this too, also where ddcutil is not installed.
+        if (!this.program)
+            return;
         this._detecting?.cancel();
         const cancellable = ddcutil(this.program, ['detect', '--terse'], out => {
             if (this._detecting !== cancellable)

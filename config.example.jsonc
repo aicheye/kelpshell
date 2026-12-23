@@ -1,8 +1,10 @@
 // Kelpshell configuration.
 //
-// Copy to ~/.config/kelpshell/config.jsonc and edit. The file is watched, so
-// saving it applies the change. Every key is optional: anything left out keeps
-// the default shown here. Comments and trailing commas are allowed.
+// Every option with its default. Copy the ones you want to change to
+// ~/.config/kelpshell/config.jsonc: anything left out keeps the default shown
+// here, also when a later version changes it. The file is watched, so saving
+// it applies the change. Comments and trailing commas are allowed. A value
+// that is not valid is reported in a notification and not used.
 {
   "sidebar": {
     "width": 164,            // px, card width when expanded
@@ -57,7 +59,7 @@
     "outline": true,         // a one pixel outline on every window, light in the dark style
                              // and dark in the light one, so a window has an edge on
                              // a wallpaper or a window of its own colour
-    "unfocusedScale": 0.98,  // a tiled window without focus is drawn this much smaller, in
+    "unfocusedScale": 0.99,  // a tiled window without focus is drawn this much smaller, in
                              // place. 1 turns it off
     // A Chromium app on Wayland draws its own blue title bar and border,
     // because GNOME gives it none. Each rule names the windows whose
@@ -122,6 +124,8 @@
     "width": 640,
     "maxResults": 8,            // apps, windows and actions; other rows come after these
     "searchProviders": true,    // files, settings and the rest of Settings > Search
+    "browserHistory": true,     // the pages Firefox ranks highest, read from its profile on this
+                                // computer. Nothing is sent anywhere
     "hotCorner": true,          // the pointer pushed into the top left corner opens the launcher
     "typeToOpen": true,         // a letter or a digit typed on a monitor with no window opens
                                 // the launcher with that character in the search field
@@ -135,6 +139,13 @@
     "bannerPosition": "sidebar"   // next to the notification card, or "left", "center" or "right" at the top
   },
 
+  "powerSaver": {
+    "liveBlur": false,    // in the power saver profile the cards keep blurring the windows
+                          // under them (theme.liveBlur)
+    "animationTime": 0.6  // in that profile animations take this share of their time. 1 = as
+                          // long as always
+  },
+
   "privacy": {
     "marks": true         // a glow along the edges of a monitor, a line around an area and
                           // an outline on a window while it is recorded or shared. They are
@@ -143,7 +154,7 @@
 
   "lock": {
     "onLidClose": true    // closing the lid locks at once when the laptop's panel is the
-                          // only display, also when no suspend follows (see README)
+                          // only display, also when no suspend follows
   },
 
   "sound": {
@@ -165,18 +176,21 @@
     "caseOpen": true,           // AirPods whose case opens nearby connect at once when no
                                 // other device uses them (an LE scan runs while none is
                                 // connected)
-    "maxColor": ""              // AirPods Max picture: "midnight", "starlight", "blue",
+    "maxColor": "",             // AirPods Max picture: "midnight", "starlight", "blue",
                                 // "purple", "orange"; Lightning: "spacegray", "silver",
                                 // "skyblue", "pink", "green". Empty: the first
+    "color": ""                 // Beats picture: a colour of the model, such as "black" or
+                                // "ivory". Empty: the first
   },
 
   "commands": {
     "terminal": "",             // empty: the first installed of ptyxis, kgx, gnome-terminal, ...
-    "files": "nautilus --new-window"
+    "files": ""                 // empty: the default file manager
   },
 
   "gestures": {
     "swipeScroll": true,        // three-finger horizontal swipe scrolls the strip
+    "launcherSwipe": true,      // four-finger swipe up opens the launcher, down closes it
     "sensitivity": 1            // 1: a swipe of 1200 touchpad units scrolls one view width.
                                 // 2 scrolls twice as far for the same swipe
   },

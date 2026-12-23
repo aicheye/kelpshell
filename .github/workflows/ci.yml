@@ -4,53 +4,145 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
+# A push to a pull request stops the run of the push before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
-    name: ESLint
+    name: Lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run lint
+      - name: Install dependencies
+        run: npm ci
+      - name: Run linter
+        run: npm run lint
 
-  scripts:
-    name: Shell scripts
+  unit-test:
+    name: Unit test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - run: shellcheck install.sh dev/*.sh
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Run unit tests
+        run: npm test
 
-  native:
+  smoke-test:
+    name: Smoke test (${{ matrix.native }} native modules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        native: [with, without]
+    # The first Ubuntu with GNOME 51.
+    container: ubuntu:26.10
+    env:
+      PACKAGES: >-
+        gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin
+        dbus dbus-daemon python3-dbusmock python3-dbus python3-gi fonts-dejavu-core
+        libgl1-mesa-dri libegl1 fuse3 procps
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      # 435 MB of packages, which take 40 to 90 s to download. The key is the
+      # list of them with their versions. docker-clean deletes them once they
+      # are installed.
+      - name: Find packages
+        id: packages
+        run: |
+          rm /etc/apt/apt.conf.d/docker-clean
+          apt-get update
+          echo "hash=$(apt-get install --print-uris -qq --no-install-recommends $PACKAGES | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Cache packages
+        uses: actions/cache@v5
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-${{ runner.arch }}-${{ steps.packages.outputs.hash }}
+          restore-keys: apt-${{ runner.arch }}-
+      - name: Install GNOME Shell
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PACKAGES
+          apt-get autoclean
+      # A container has no logind, which the shell asks about the session,
+      # and no GDM and Bluetooth.
+      - name: Start system bus
+        run: |
+          mkdir -p /run/dbus /etc/dbus-1/system.d
+          cp dev/fakes/system.conf /etc/dbus-1/system.d/kelpshell-fakes.conf
+          dbus-daemon --system --fork
+          setsid python3 -m dbusmock --system --template logind > /tmp/logind.log 2>&1 &
+          setsid python3 dev/fakes/system.py > /tmp/fakes.log 2>&1 &
+          # The smoke test calls them at once, so they have to be on the bus.
+          gdbus wait --system --timeout 30 org.freedesktop.login1 || { cat /tmp/logind.log; exit 1; }
+          gdbus wait --system --timeout 30 org.bluez || { cat /tmp/fakes.log; exit 1; }
+          useradd -m tester
+          install -d -o tester -m 700 "/run/user/$(id -u tester)"
+          chown -R tester .
+      - name: Build native modules
+        if: matrix.native == 'with'
+        run: su tester -c 'dev/build-native.sh'
+      - name: Run smoke test
+        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke.sh'
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Run ShellCheck
+        run: shellcheck install.sh dev/*.sh dev/fakes/ddcutil
+
+  native-modules:
     name: Native modules
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev
       # Compiled, not linked: the modules call Mutter functions that only a
       # running GNOME Shell provides.
-      - run: |
+      - name: Compile native modules
+        run: |
           for source in native/*.c; do
             gcc -c -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Werror \
               $(pkg-config --cflags gio-2.0) -o /dev/null "$source"
           done
 
-  stylesheet:
+  stylesheets:
     name: Stylesheets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - name: Check out repository
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm ci
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build stylesheets
+        run: npm run css
       # The committed stylesheets are what style/ makes.
-      - run: npm run css
-      - run: git diff --exit-code kelpshell@aicheye/stylesheet-dark.css kelpshell@aicheye/stylesheet-light.css
+      - name: Compare with committed stylesheets
+        run: git diff --exit-code kelpshell@aicheye/stylesheet-dark.css kelpshell@aicheye/stylesheet-light.css

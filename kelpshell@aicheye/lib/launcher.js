@@ -204,7 +204,7 @@ export class Launcher {
             if (this.isOpen && this._entry?.text.trim())
                 this._search();
         };
-        this._history.refresh();
+        this._readHistory();
         this._verbs = new Verbs(this, this._tiling, matchScore, this._ext);
         this._picks = new Picks();
         this._rates = new Rates(() => {
@@ -391,7 +391,7 @@ export class Launcher {
         if (!monitor)
             return false;
         endRehearsal(this._overlay);
-        this._history.refresh();
+        this._readHistory();
         this.target = global.display.focus_window;
         const grab = Main.pushModal(this._overlay, {actionMode: Shell.ActionMode.POPUP});
         if (!grab)
@@ -1266,6 +1266,14 @@ export class Launcher {
                 fill: `!${n} `,
             }));
         return rows.slice(0, this._config.values.launcher.maxResults + 4);
+    }
+
+    /** Read the browser history again when it is old, or forget it with launcher.browserHistory off. */
+    _readHistory() {
+        if (this._config.values.launcher.browserHistory)
+            this._history.refresh();
+        else
+            this._history.forget();
     }
 
     /**

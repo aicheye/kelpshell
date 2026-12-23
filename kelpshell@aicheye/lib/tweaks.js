@@ -726,11 +726,42 @@ export class Tweaks {
             actor?.remove_all_transitions();
     }
 
+    /**
+     * The shell starts the animation once the overview has been laid out.
+     * An overview that closed before the first frame, as on a machine that
+     * draws slowly or finds the extension quickly, is hidden and never laid
+     * out: the shell then waited for good, with the session grey and its
+     * input blocked. The wait is ended here, and the parts it starts, which
+     * nothing shows, are stopped and put where they end.
+     */
+    _endOverviewWait() {
+        const controls = Main.overview._overview?.controls;
+        const layout = controls?.layout_manager;
+        if (!layout?._postAllocationCallbacks?.length)
+            return;
+        // The animation of the search entry starts from its place on the
+        // screen, which is not a number for an actor never laid out.
+        const entry = controls._searchEntryBin;
+        entry.get_transformed_position = () => [0, 0];
+        layout._runPostAllocation();
+        // What waited goes on after this handler, before any idle.
+        GLib.idle_add(GLib.PRIORITY_HIGH, () => {
+            delete entry.get_transformed_position;
+            this._stopOverviewOpening();
+            controls.opacity = 255;
+            entry.translation_y = 0;
+            controls.dash.translation_y = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
     _showOverviewGroup() {
         Main.overview.disconnectObject(this);
         Main.layoutManager.overviewGroup.opacity = 255;
-        if (Main.layoutManager._startingUp)
+        if (Main.layoutManager._startingUp) {
             this._stopOverviewOpening();
+            this._endOverviewWait();
+        }
     }
 
     _restoreStartupOverview() {

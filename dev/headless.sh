@@ -6,6 +6,7 @@
 #   dev/headless.sh start [WxH] [WxH]   start the shell (second size: a second monitor)
 #   dev/headless.sh stop                stop it
 #   dev/headless.sh run CMD...          run a program inside it, e.g. run gnome-calculator
+#   dev/headless.sh exec CMD...         the same, and wait for it with its output
 #   dev/headless.sh js 'EXPR'           evaluate JavaScript in the shell; `kelp` is the extension
 #   dev/headless.sh shot FILE.png       save a screenshot
 #   dev/headless.sh key KEY...          press a key combo, e.g. key Super_L Left
@@ -59,7 +60,7 @@ session_pids() {
         [[ "$p" == "$$" || "$p" == "$BASHPID" ]] && continue
         [[ -O "/proc/$p" ]] || continue
         { tr '\0' '\n' < "/proc/$p/environ"; } 2>/dev/null \
-            | grep -qx "XDG_RUNTIME_DIR=.*/${NAME//./\\.}/run" && echo "$p"
+            | grep -x "XDG_RUNTIME_DIR=.*/${NAME//./\\.}/run" > /dev/null && echo "$p"
     done
     return 0
 }
@@ -139,6 +140,11 @@ run)
     shift
     setsid "$@" > /dev/null 2>&1 &
     ;;
+exec)
+    client_env
+    shift
+    exec "$@"
+    ;;
 js)
     client_env
     shell_eval "$2"
@@ -164,7 +170,7 @@ log)
     grep -n "JS ERROR\|kelpshell\|Gjs-CRITICAL\|St-WARNING" -A8 "$ROOT/shell.log" | grep -v "dbus-daemon" || echo "no extension errors"
     ;;
 *)
-    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

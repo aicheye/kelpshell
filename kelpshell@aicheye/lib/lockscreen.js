@@ -33,6 +33,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+import {AuthServices} from 'resource:///org/gnome/shell/gdm/authServices.js';
 import {MessageType} from 'resource:///org/gnome/shell/gdm/userVerifier.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -93,6 +94,20 @@ function wallConfig(config) {
             };
         },
     };
+}
+
+// Texts of the login service that take two lines under the entry, and what is
+// shown for them. It sends them in the language of the system.
+const SHORT_MESSAGES = {
+    'Sorry, password authentication didn’t work. Please try again.': 'Wrong password',
+    'You reached the maximum password authentication attempts, please try another method': 'Too many attempts',
+    'You reached the maximum fingerprint authentication attempts, please try another method': 'Too many attempts',
+};
+
+function shortMessage(message) {
+    const long = Object.keys(SHORT_MESSAGES)
+        .find(text => message === text || message === GLib.dgettext('gdm', text));
+    return long ? SHORT_MESSAGES[long] : message;
 }
 
 /**
@@ -156,6 +171,8 @@ export class LockScreen {
         this._backdrop = backdrop;
         this._dialog = null;
         this._writing = false;
+        this._byFinger = false;     // the reader gave the match, not a password
+        this._unhookMatch = null;
         this._wall = null;
         this._blinks = new Set();
         // prompt -> what gives it back as the shell made it, see disable().
@@ -174,6 +191,7 @@ export class LockScreen {
             ['wallpaper', () => this._addScrim()],
             ['clock', () => this._styleClock()],
             ['prompt', () => this._hookPrompt()],
+            ['match', () => this._hookMatch()],
             ['keys', () => this._hookKeys()],
             ['notifications', () => this._hookNotifications()],
         ]) {
@@ -190,6 +208,7 @@ export class LockScreen {
      * it has: on an unlock it is still on the screen while it moves away.
      */
     disable(strip) {
+        this._unhookMatch?.();
         const dialog = this._dialog;
         this._dialog = null;
         if (!dialog)
@@ -235,11 +254,12 @@ export class LockScreen {
     }
 
     /**
-     * An unlock is about to happen: the fingerprint shows the match.
-     * Returns the ms it takes, which the unlock waits (lib/lockmotion.js).
+     * An unlock is about to happen: the fingerprint shows the match, if a
+     * finger made it. Returns the ms it takes, which the unlock waits
+     * (lib/lockmotion.js).
      */
     confirmUnlock() {
-        return this._methodIcon?.succeed() ?? 0;
+        return this._byFinger ? this._methodIcon?.succeed() ?? 0 : 0;
     }
 
     /** After a change of the config. */
@@ -484,6 +504,30 @@ export class LockScreen {
     }
 
     /**
+     * Which service let the user in. The prompt's verification-complete does
+     * not say, so it is read one step before, where the shell still has the
+     * name. After a password the fingerprint fades out as the entry does.
+     */
+    _hookMatch() {
+        const proto = AuthServices.prototype;
+        const complete = proto._onVerificationComplete;
+        if (typeof complete !== 'function')
+            return;
+        this._byFinger = false;
+        const lock = this;
+        proto._onVerificationComplete = function (serviceName, ...rest) {
+            lock._byFinger = serviceName === 'gdm-fingerprint';
+            if (!lock._byFinger)
+                lock._methodIcon?.setShown(false);
+            return complete.call(this, serviceName, ...rest);
+        };
+        this._unhookMatch = () => {
+            proto._onVerificationComplete = complete;
+            this._unhookMatch = null;
+        };
+    }
+
+    /**
      * The shell (gdm/userVerifier.js) puts the messages of the login
      * service in a queue, gives each at least two seconds on the screen,
      * and waits for the end of the queue before it sends a password and
@@ -518,6 +562,12 @@ export class LockScreen {
                 this._methodIcon?.retrace();
             Object.getPrototypeOf(verifier)._queueMessage.call(verifier, args);
         };
+        // Before the shell drops the same message from the queue, by its text.
+        const priority = verifier._queuePriorityMessage;
+        if (typeof priority === 'function') {
+            verifier._queuePriorityMessage = args =>
+                priority.call(verifier, {...args, message: shortMessage(args.message)});
+        }
         const id = prompt.connect('verification-complete', () => {
             try {
                 const queue = verifier._messageQueue ?? [];
@@ -529,6 +579,7 @@ export class LockScreen {
         });
         undo.push(() => {
             delete verifier._queueMessage;
+            delete verifier._queuePriorityMessage;
             prompt.disconnect(id);
         });
     }
@@ -603,6 +654,8 @@ export class LockScreen {
         if (!list)
             return;
         this._list = list;
+        // The bar lies over the margin of the list, so the cards stay in the middle.
+        this._dialog._notificationsBox._scrollView?.set({overlay_scrollbars: true});
         // One child per app with notifications, and one per media player.
         for (const child of list.get_children())
             this._backdrop.attach(child);

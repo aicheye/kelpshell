@@ -44,7 +44,7 @@ js() { headless js "$1" | sed -E "s/^\(true, '\"?//; s/\"?'\)$//"; }
 shell_pid() {
     local p
     for p in $(pgrep -x gnome-shell); do
-        if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=.*/$NAME/run"; then
+        if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -x "XDG_RUNTIME_DIR=.*/$NAME/run" > /dev/null; then
             echo "$p"
             return
         fi
