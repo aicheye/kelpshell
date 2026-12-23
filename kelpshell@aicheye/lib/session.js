@@ -22,6 +22,7 @@
 import GLib from 'gi://GLib';
 import Shell from 'gi://Shell';
 
+import {onDisable} from './cleanup.js';
 import {kept} from './kept.js';
 
 const SAVE_DELAY_MS = 2000;
@@ -34,6 +35,7 @@ const LAUNCH_DELAY_MS = 1000;
 // One object per shell process: `login` is true until the first enable()
 // has read the file. A lock or a reload of the code keeps it.
 const store = kept('session', () => ({login: true, pending: [], until: 0}));
+onDisable(() => (store.pending = []));
 
 const now = () => GLib.get_monotonic_time() / 1000;
 

@@ -22,6 +22,7 @@ import St from 'gi://St';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {cancelLater, later} from './cleanup.js';
 import {CardCorners} from './corners.js';
 import {Surround} from './privacy.js';
 
@@ -65,10 +66,7 @@ const ARROWS = new Map([
 ]);
 
 const sleep = ms => new Promise(resolve => {
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-        resolve();
-        return GLib.SOURCE_REMOVE;
-    });
+    later(ms, resolve);
 });
 
 function copy(text) {
@@ -81,12 +79,14 @@ function monitorAt(x, y) {
         primaryMonitor;
 }
 
-/** Run a program with bytes as its input: its output as text. */
-function run(argv, input) {
+/** Run a program with bytes as its input: its output as text. Cancelled, it is ended. */
+function run(argv, input, cancellable) {
     const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDIN_PIPE |
         Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
     return new Promise((resolve, reject) => {
-        proc.communicate_async(input, null, (_p, result) => {
+        proc.communicate_async(input, cancellable, (_p, result) => {
+            if (cancellable.is_cancelled())
+                proc.force_exit();
             try {
                 const [, out, err] = proc.communicate_finish(result);
                 const text = bytes => new TextDecoder().decode(bytes?.toArray() ?? new Uint8Array());
@@ -397,6 +397,7 @@ export class ScreenTools {
         this._busy = false;
         this._stops = 0;       // calls of disable()
         this._cancel = null;   // ends the choice of a place without one
+        this._reading = null;  // Gio.Cancellable of the program that reads text
         this._layer = null;    // the Layer of the last use, until it has faded out
     }
 
@@ -404,6 +405,7 @@ export class ScreenTools {
     disable() {
         this._stops++;
         this._cancel?.();
+        this._reading?.cancel();
         this._forget();
     }
 
@@ -449,7 +451,8 @@ export class ScreenTools {
         } catch (e) {
             sheet?.destroy();
             this._forget();
-            Main.notifyError('Kelpshell', e.message);
+            if (stops === this._stops)
+                Main.notifyError('Kelpshell', e.message);
         } finally {
             this._busy = false;
         }
@@ -488,24 +491,21 @@ export class ScreenTools {
             this._cancel = () => (given = true);
             const chip = new Chip();
             layer.add_child(chip);
-            let patience = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PATIENCE_MS, () => {
-                patience = 0;
+            const patience = later(PATIENCE_MS, () => {
                 if (layer.gone)
-                    return GLib.SOURCE_REMOVE;
+                    return;
                 const spinner = new Spinner(14);
                 spinner.play();
                 chip.say('Reading', spinner);
                 chip.beside(area);
                 chip.appear();
-                return GLib.SOURCE_REMOVE;
             });
             let lines;
             try {
                 lines = await this._read(sheet, area);
             } finally {
                 this._cancel = null;
-                if (patience)
-                    GLib.source_remove(patience);
+                cancelLater(patience);
             }
             if (given || layer.gone)
                 return false;
@@ -589,8 +589,9 @@ export class ScreenTools {
         const png = await toPng(picture);
         const languages = String(this._config.values.copyText.languages);
         const args = /^[A-Za-z0-9_/+]+$/.test(languages) ? ['-l', languages] : [];
+        const reading = this._reading = new Gio.Cancellable();
         const pass = async mode => linesOf(
-            await run(['tesseract', 'stdin', 'stdout', ...args, '--psm', mode, 'tsv'], png));
+            await run(['tesseract', 'stdin', 'stdout', ...args, '--psm', mode, 'tsv'], png, reading));
         // 3: find the blocks of text. It finds none in a few short words,
         // which 6 reads as one block.
         let lines = await pass('3');

@@ -21,6 +21,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onDisable} from './cleanup.js';
 import {kept as keptStore} from './kept.js';
 import {SideMenu} from './menu.js';
 import {SLIDE} from './motion.js';
@@ -110,6 +111,10 @@ function overlaps(event, begin, end) {
 // The events of the months seen, across opens and reloads: {events, months},
 // events by id, months the keys (year * 12 + month) of the months loaded.
 const seen = keptStore('todayEvents', () => ({events: new Map(), months: new Set()}));
+onDisable(() => {
+    seen.events.clear();
+    seen.months.clear();
+});
 
 function monthKey(month) {
     return month.getFullYear() * 12 + month.getMonth();

@@ -17,6 +17,8 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Soup from 'gi://Soup?version=3.0';
 
+import {onDisable} from './cleanup.js';
+
 // ---- arithmetic ----
 
 // + - * / % ^, parentheses, and a few functions and constants.
@@ -548,6 +550,7 @@ function addDuration(dt, parts, sign) {
 }
 
 let interface_ = null;
+onDisable(() => (interface_ = null));
 function clock24() {
     interface_ ??= new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
     return interface_.get_string('clock-format') !== '12h';
@@ -678,6 +681,7 @@ const ZONE_NAMES = {
 // Names of ZONE_NAMES written in capitals.
 const ABBREVIATIONS = new Set(Object.keys(ZONE_NAMES).filter(n => n.length <= 4 && n !== 'rio'));
 let zones = null;
+onDisable(() => (zones = null));
 
 function zoneTable() {
     if (zones)

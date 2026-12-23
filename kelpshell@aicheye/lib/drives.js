@@ -11,6 +11,8 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ShellMountOperation} from 'resource:///org/gnome/shell/ui/shellMountOperation.js';
 
+import {later} from './cleanup.js';
+
 // gvfs mounts of a phone or a camera, which have no drive.
 const DEVICE_SCHEMES = new Set(['mtp', 'gphoto2', 'afc']);
 
@@ -94,10 +96,7 @@ export class Drives {
                     !e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                     console.warn(`kelpshell: could not mount ${volume.get_name()}: ${e.message}`);
             }
-            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, AUTORUN_S, () => {
-                volume.allowAutorun = false;
-                return GLib.SOURCE_REMOVE;
-            });
+            later(AUTORUN_S * 1000, () => (volume.allowAutorun = false), {flush: true});
         });
     }
 

@@ -23,9 +23,9 @@
 // cursor.
 //
 // Text and images are kept, the newest first. An entry that is copied again
-// moves to the top. Nothing is written to disk: the list lasts as long as
-// the shell process, and it is kept across the lock screen, which takes
-// this part of the extension down.
+// moves to the top. Nothing is written to disk: the list lasts until the
+// extension is disabled, and it is kept across the lock screen, which
+// takes this part of the extension down.
 //
 // What a password manager copies is left out. Such a program marks its
 // selection with the type x-kde-passwordManagerHint.
@@ -98,6 +98,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 
 import {CaretBar} from './caret.js';
+import {onDisable} from './cleanup.js';
 import {GlyphGrid, Glyphs, PAGES, SECTION_ICONS} from './glyphs.js';
 import {KineticScroll} from './kinetic.js';
 import {picture} from './picture.js';
@@ -162,6 +163,7 @@ const TERMINALS = ['ghostty', 'kitty', 'alacritty', 'foot', 'wezterm', 'ptyxis',
 
 // Kept across disable and enable.
 const clipStore = kept('clipboard', () => ({saved: []}));
+onDisable(() => (clipStore.saved = []));
 
 // What tells two entries apart. For an image it is a checksum of its data.
 function textKey(text) {

@@ -68,6 +68,7 @@ import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import St from 'gi://St';
 
+import {onDisable} from './cleanup.js';
 import {isLight} from './config.js';
 import {cropOf, drawnFrame, isCropped} from './crop.js';
 import {nativeObject} from './native.js';
@@ -337,6 +338,9 @@ let whitePixel = null;
 // A mask that cuts nothing, for a window that goes back to the effect:
 // set_mask_texture takes no null from JavaScript.
 let fullMask = null;
+onDisable(() => {
+    snippet = lookupSnippet = maskSnippet = overlaySnippet = whitePixel = fullMask = null;
+});
 
 // The masks windows have, by their size and shape, with the number of
 // windows that have each: windows of the same size share one. Six windows

@@ -22,6 +22,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {onDisable} from './cleanup.js';
 import {kept} from './kept.js';
 
 const SLIDE_MS = 160;
@@ -42,6 +43,31 @@ const RELEASE_MS = 1000;
 const store = kept('dropdown', () => ({win: null, releaseId: 0}));
 store.pid ??= 0;
 store.shown ??= true;
+store.watches ??= new Set();   // the waits for programs to end, source ids
+
+/** The window as an ordinary one, or closed if the key has never shown it. */
+function release() {
+    if (store.releaseId)
+        GLib.source_remove(store.releaseId);
+    store.releaseId = 0;
+    const win = store.win;
+    store.win = null;
+    if (!win || !global.display.list_all_windows().includes(win))
+        return;
+    if (store.shown) {
+        win.unmake_above();
+        win.unstick();
+        win.unminimize();
+    } else {
+        win.delete(global.get_current_time());
+    }
+}
+onDisable(() => {
+    release();
+    store.watches.forEach(id => GLib.source_remove(id));
+    store.watches.clear();
+    store.pid = 0;
+});
 
 // What a terminal of one window has no use for.
 const GHOSTTY_ACTIONS = /^(new_tab|new_split|new_window|toggle_command_palette|toggle_tab_overview)\b/;
@@ -88,7 +114,11 @@ function spawn(argv, ended) {
         global.create_app_launch_context(0, -1).get_environment(),
         GLib.SpawnFlags.SEARCH_PATH | GLib.SpawnFlags.DO_NOT_REAP_CHILD);
     GnomeDesktop.start_systemd_scope(argv[0], pid, null, null, null, () => {});
-    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, () => ended(pid));
+    const id = GLib.child_watch_add(GLib.PRIORITY_DEFAULT, pid, () => {
+        store.watches.delete(id);
+        ended(pid);
+    });
+    store.watches.add(id);
     return pid;
 }
 
@@ -135,17 +165,7 @@ export class Dropdown {
         if (!win || lock)
             return;
         store.releaseId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, RELEASE_MS, () => {
-            store.releaseId = 0;
-            store.win = null;
-            if (!global.display.list_all_windows().includes(win))
-                return GLib.SOURCE_REMOVE;
-            if (!store.shown) {
-                win.delete(global.get_current_time());
-            } else {
-                win.unmake_above();
-                win.unstick();
-                win.unminimize();
-            }
+            release();
             return GLib.SOURCE_REMOVE;
         });
     }

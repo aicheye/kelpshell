@@ -38,6 +38,8 @@ import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {cancelLater, later} from './cleanup.js';
+
 const PROGRAM = 'ddcutil';
 const BRIGHTNESS = '10';
 // The options of a call to one monitor, see the top of this file.
@@ -62,19 +64,15 @@ function ddcutil(program, args, done) {
             Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
     } catch (e) {
         console.warn(`kelpshell: ddcutil ${args.join(' ')}: ${e.message}`);
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            done(null);
-            return GLib.SOURCE_REMOVE;
-        });
+        later(0, () => done(null));
         return cancellable;
     }
-    const timeout = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CALL_TIMEOUT_MS, () => {
+    const timeout = later(CALL_TIMEOUT_MS, () => {
         cancellable.cancel();
         proc.force_exit();
-        return GLib.SOURCE_REMOVE;
     });
     proc.communicate_utf8_async(null, cancellable, (_p, result) => {
-        GLib.source_remove(timeout);
+        cancelLater(timeout);
         let out = null;
         try {
             const [, text] = proc.communicate_utf8_finish(result);

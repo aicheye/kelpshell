@@ -51,14 +51,15 @@ export class Decorations {
         this._load();
         this._file = Gio.File.new_for_path(GLib.build_filenamev([this._dir, 'decorated']));
         this._monitor = this._file.monitor_file(Gio.FileMonitorFlags.NONE, null);
-        this._monitor.connect('changed', () => {
+        this._monitor.connectObject('changed', () => {
             if (this._read())
                 this._listeners.forEach(fn => fn());
-        });
+        }, this);
         this._read();
     }
 
     disable() {
+        this._monitor?.disconnectObject(this);
         this._monitor?.cancel();
         this._monitor = null;
         // No rules: the module serves no new client.

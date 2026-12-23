@@ -3894,7 +3894,9 @@ class MediaCard {
         this._detailsId = 0;
         this._head.connect('notify::hover', () => this._syncDetails(this._head));
 
-        this._source = new Mpris.MprisSource();
+        // The one of GNOME's own message list: a source cannot be ended.
+        this._source = Main.panel.statusArea.dateMenu?._messageList?._messageView?._mediaSource ??
+            new Mpris.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
         this._leaving = new Map();   // player that left -> timeout id, see _players()
         this._positions = new Map();   // player -> {position, length, at}, see _knownPosition()
@@ -8009,10 +8011,7 @@ class VolumeRow {
     _endMiss(reset = true) {
         const timeline = this._missTimeline;
         this._missTimeline = null;
-        if (timeline) {
-            timeline.stop();
-            timeline.run_dispose();
-        }
+        timeline?.stop();
         this._icon.style = null;
         this._flyout.bar.style = null;
         this._flyout.fill.style = null;

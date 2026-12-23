@@ -1207,7 +1207,7 @@ export class DownloadsCard {
             }
             try {
                 this._monitor = this.dir.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
-                this._monitor.connect('changed', () => this._scanSoon());
+                this._monitor.connectObject('changed', () => this._scanSoon(), this);
             } catch (e) {
                 console.warn(`kelpshell: downloads: ${e.message}`);
             }
@@ -1221,6 +1221,7 @@ export class DownloadsCard {
         if (this._scanId)
             GLib.source_remove(this._scanId);
         this._scanId = 0;
+        this._monitor?.disconnectObject(this);
         this._monitor?.cancel();
         this._monitor = null;
     }
