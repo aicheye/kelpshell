@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   checks:
+    name: Checks
     uses: ./.github/workflows/ci.yml
 
   release:
@@ -20,10 +21,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - name: The tag is the version of the extension
+      - name: Check out repository
+        uses: actions/checkout@v5
+      # The tag has to be the version of the extension.
+      - name: Check version
         run: test "$GITHUB_REF_NAME" = "v$(jq -r '."version-name"' kelpshell@aicheye/metadata.json)"
-      - run: dev/pack.sh
-      - run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes ./*.shell-extension.zip
+      - name: Pack extension
+        run: dev/pack.sh
+      - name: Create release
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes ./*.shell-extension.zip
         env:
           GH_TOKEN: ${{ github.token }}
