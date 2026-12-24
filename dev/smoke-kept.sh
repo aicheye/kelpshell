@@ -35,19 +35,51 @@ check "the windows come to rest" "$REST"
 # animations are slowed down for more frames.
 js "kelp.tiling.moveToWorkspace(1)"
 check "a window is on the second workspace" "$TILES.filter(t => t.strip.workspace?.index() === 1).length === 1 && $REST"
-check "the workspace card is at rest" "kelp.sidebar._minimap._rows.tail === 0 &&
-    kelp.sidebar._minimap._rows.get_children().every(r => !r.closing && r.grow === 1 &&
-        !r._reveal?.get_transition('share'))"
-sleep 0.2
+# $1: what is checked. Fast switches, then a swipe that goes to and fro.
+card_keeps_its_height() {
+    check "the workspace card is at rest" "$CARD_REST"
+    sleep 0.2
+    js "globalThis.__was = __card(); __heights.length = 0; globalThis.__n = 0;
+        imports.gi.St.Settings.get().slow_down_factor = 4;
+        imports.gi.GLib.timeout_add(0, 330, () => { kelp.tiling.gotoWorkspace(__n % 2); return ++__n < 7; })"
+    sleep 3.5
+    check "$1 keeps its height through switches" "__n === 7 && __heights.length > 30 && __heights.every(h => h === __was)"
+    js "imports.gi.St.Settings.get().slow_down_factor = 1"
+    check "and is at rest again" "$CARD_REST"
+    js "__heights.length = 0; __n = 0; imports.gi.GLib.timeout_add(0, 25, () => {
+            const share = 0.5 - 0.5 * Math.cos(__n / 6);
+            kelp.tiling.setBetween('workspaces', __n < 38 ? [0, 1, share] : null); return ++__n < 39; })"
+    sleep 1.5
+    check "$1 keeps its height through a swipe" "__n === 39 && __heights.length > 20 && __heights.every(h => h === __was)"
+}
+CARD_REST="kelp.sidebar._minimap._rows.progress === 1 && !kelp.sidebar._minimap._rows._from &&
+    kelp.sidebar._minimap._rows.get_children().every(r => !r.closing && !r.between)"
 js "globalThis.__card = () => kelp.sidebar._minimap.actor.get_allocation_box().get_height();
-    globalThis.__was = __card(); globalThis.__heights = [];
-    globalThis.__painted = global.stage.connect('after-update', () => __heights.push(__card()));
-    imports.gi.St.Settings.get().slow_down_factor = 4; globalThis.__n = 0;
-    imports.gi.GLib.timeout_add(0, 330, () => { kelp.tiling.gotoWorkspace(__n % 2); return ++__n < 7; })"
-sleep 3.5
-check "the workspace card keeps its height through switches" "__n === 7 && __heights.length > 30 &&
-    __heights.every(h => h === __was)"
-js "global.stage.disconnect(__painted); imports.gi.St.Settings.get().slow_down_factor = 1"
+    globalThis.__heights = []; globalThis.__painted = global.stage.connect('after-update', () => __heights.push(__card()))"
+card_keeps_its_height "the workspace card"
+# The rows do not take part in it, so neither does anything new in them: here
+# a part of another height in the active row than in the others, and a second
+# line that opens and closes with the title line.
+js "const m = kelp.sidebar._minimap; const build = m._buildRow; const St = imports.gi.St;
+    m._buildRow = function (index, wins, active, focus) {
+        const row = build.call(this, index, wins, active, focus);
+        row.child.get_last_child().add_child(new St.Widget({height: active ? 17 : 3, name: 'kelp-foreign'}));
+        return row;
+    };
+    const settle = m._settleCaption;
+    m._settleCaption = function (row, before, ease) {
+        if (row?._line && !row._second) {
+            row._second = new row._line.constructor(new St.Widget({height: 17}), true);
+            row._line.get_parent().add_child(row._second);
+        }
+        if (row?._second)
+            row._second.open = row._named;
+        settle.call(this, row, before, ease);
+    };
+    globalThis.__before = __card(); m._plain = true; m._signature = null; m._warm = null; m._rebuild()"
+check "the rows have something new in them" "__card() > __before + 34"
+card_keeps_its_height "the card with something new in its rows"
+js "global.stage.disconnect(__painted)"
 
 if [[ -n "${KELP_FAKES:-}" ]]; then
     # What is remembered about the windows (lib/known.js): the place one had

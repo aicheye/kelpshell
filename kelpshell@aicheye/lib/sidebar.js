@@ -45,6 +45,7 @@ import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {discard} from './discard.js';
 import {picture} from './picture.js';
 import {Spring} from './spring.js';
+import {stackAt} from './stack.js';
 import {steadyLine} from './text.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
@@ -217,21 +218,9 @@ const Reveal = GObject.registerClass({
         });
     }
 
-    /**
-     * How the height is rounded to a pixel: Math.floor while the line
-     * closes and Math.ceil while it opens, set with the easing. A line
-     * that closes while another as tall opens then takes, with it, the
-     * same height in every frame (floor(h * s) + ceil(h * (1 - s)) is h),
-     * and what is under the two does not move by a pixel and back.
-     */
-    set rounding(fn) {
-        this._rounding = fn;
-    }
-
     vfunc_get_preferred_height(forWidth) {
         const [min, nat] = super.vfunc_get_preferred_height(forWidth);
-        const round = this._rounding ?? Math.round;
-        return [round(min * this.share), round(nat * this.share)];
+        return [Math.round(min * this.share), Math.round(nat * this.share)];
     }
 
     vfunc_allocate(box) {
@@ -357,7 +346,8 @@ const CardSlot = GObject.registerClass({
         if (!child?.visible)
             return [0, 0];
         const [, nat] = child.get_preferred_height(forWidth);
-        const height = Math.round((nat + this._gap) * this.share);
+        // Not rounded: the column the slot is in rounds, see CardColumn.
+        const height = (nat + this._gap) * this.share;
         return [height, height];
     }
 
@@ -368,10 +358,10 @@ const CardSlot = GObject.registerClass({
             return;
         const width = box.get_width();
         const [, nat] = child.get_preferred_height(width);
-        const top = this._above ? Math.min(box.get_height(), Math.round(this._gap * this.share)) : 0;
+        const gap = Math.min(box.get_height(), Math.round(this._gap * this.share));
         const place = new Clutter.ActorBox();
-        place.set_origin(0, top);
-        place.set_size(width, Math.min(box.get_height() - top, Math.round(nat * this.share)));
+        place.set_origin(0, this._above ? gap : 0);
+        place.set_size(width, Math.min(box.get_height() - gap, Math.ceil(nat * this.share)));
         child.allocate(place);
     }
 });
@@ -456,58 +446,119 @@ const FullHeight = GObject.registerClass({
     }
 });
 
-// A row of the minimap that takes the height of what is in it over ROW_MS,
-// from the height the row before it had.
-//
-// The rows are built again each time a window, the focus or the workspace
-// changes. The active workspace has larger icons and a line for a title, so
-// without this a change of workspace would make one row lower and another
-// higher in one frame, and the card with them.
-//
-// grow goes from 0, the height given to growFrom(), to 1, the height of the
-// content. While it is under 1 the content has its own height from the top
-// of the row and is cut at the row's lower edge.
+// Some of the cards of the sidebar, one under the other, with no spacing of
+// its own. Each card or slot asks for the height it has in this frame, in
+// parts of a pixel, and the edges between them are put on whole pixels here
+// (lib/stack.js): slots that open and close at once do not move what is under
+// them up and down by a pixel, however many there are.
+const CardColumn = GObject.registerClass(
+class KelpCardColumn extends St.BoxLayout {
+    _init(params = {}) {
+        super._init({orientation: VERTICAL, x_expand: true, ...params});
+    }
+
+    _stack(width) {
+        const children = this.get_children().filter(child => child.visible);
+        return {children, ...stackAt(children.map(child => {
+            const [, height] = child.get_preferred_height(width);
+            return {from: height, to: height, fromGap: 0, gap: 0};
+        }), 1)};
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        const [min] = super.vfunc_get_preferred_height(forWidth);
+        const {height} = this._stack(forWidth);
+        return [Math.min(Math.floor(min), height), height];
+    }
+
+    vfunc_allocate(box) {
+        const width = box.get_width();
+        const {children, tops, heights, height} = this._stack(width);
+        // Too little room: the box shares it out by what each can do without.
+        if (box.get_height() < height) {
+            super.vfunc_allocate(box);
+            return;
+        }
+        this.set_allocation(box);
+        children.forEach((child, i) => {
+            const place = new Clutter.ActorBox();
+            place.set_origin(0, tops[i]);
+            place.set_size(width, heights[i]);
+            child.allocate(place);
+        });
+    }
+});
+
+// The title line of a row in an EaseList. It has its height or none, from one
+// frame to the next: the list is what goes from one height to the other. A
+// line that has just closed is still drawn, over nothing, while it fades and
+// the row gets lower over it.
+const TitleLine = GObject.registerClass(
+class KelpTitleLine extends St.Widget {
+    _init(child, open) {
+        super._init({x_expand: true, opacity: open ? 255 : 0});
+        this._open = open;
+        this.add_child(child);
+    }
+
+    get open() {
+        return this._open;
+    }
+
+    set open(value) {
+        if (value === this._open)
+            return;
+        this._open = value;
+        this.queue_relayout();
+    }
+
+    vfunc_get_preferred_width(forHeight) {
+        return this.first_child.get_preferred_width(forHeight);
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        return this._open ? this.first_child.get_preferred_height(forWidth) : [0, 0];
+    }
+
+    vfunc_allocate(box) {
+        this.set_allocation(box);
+        const width = box.get_width();
+        const place = new Clutter.ActorBox();
+        place.set_origin(0, 0);
+        place.set_size(width, this.first_child.get_preferred_height(width)[1]);
+        this.first_child.allocate(place);
+    }
+});
+
+// A row of an EaseList. What is in it has its own height from the top of the
+// row, whatever height the list gives the row, and is cut at the row's lower
+// edge by the list.
 //
 // The row of a workspace that is gone stays in the list for a while more
 // (close). What is in it slides out past the left edge of the row over
 // ROW_SLIDE_MS, and then the row gets lower from the height it had to
 // nothing over ROW_MS, so the rows under it move up to their places. With
 // the two at once, or with the row only getting lower, a row of 28 px is
-// gone before it is seen to go.
+// gone before it is seen to go. gone goes from 0 to 1 for that.
 const ROW_MS = 200;
 const ROW_SLIDE_MS = 200;
 
 const EaseRow = GObject.registerClass({
     Properties: {
-        'grow': GObject.ParamSpec.double('grow', 'grow', 'grow',
-            GObject.ParamFlags.READWRITE, 0, 1, 1),
+        'gone': GObject.ParamSpec.double('gone', 'gone', 'gone',
+            GObject.ParamFlags.READWRITE, 0, 1, 0),
     },
 }, class KelpEaseRow extends St.Button {
-    get grow() {
-        return this._grow ?? 1;
+    get gone() {
+        return this._gone ?? 0;
     }
 
-    set grow(value) {
-        if (value === this._grow)
+    set gone(value) {
+        if (value === this._gone)
             return;
-        this._grow = value;
-        this.notify('grow');
+        this._gone = value;
+        this.notify('gone');
         this.queue_relayout();
-    }
-
-    growFrom(height) {
-        this._from = height;
-        this.remove_transition('grow');
-        this.grow = 0;
-        this.clip_to_allocation = true;
-        this.ease_property('grow', 1, {
-            duration: ROW_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            onComplete: () => (this.clip_to_allocation = false),
-        });
-        // The row has just been built: its first layout and its styles
-        // take part of the first frames.
-        holdTransitions(this, ['grow']);
     }
 
     /** The height of what is in the row, whatever share of it is shown. */
@@ -516,18 +567,19 @@ const EaseRow = GObject.registerClass({
     }
 
     /**
-     * What is in the row changes its height by a swipe (Minimap._morphRow)
-     * while the row eases: the ease starts that much higher or lower too,
-     * so the row takes all of the change at once, as the row the swipe
-     * goes to or leaves does. Taking a share of it, by the ease, the two
-     * rows were up to 3 px more than the card had at swipes in a row.
+     * The row is between two forms by a swipe (Minimap._morphRow): at an
+     * amount from 0 to 1 it has that share of the way from one height to
+     * the other. What is in it is on whole pixels for itself, and its
+     * height would go in steps that do not add up with the other row's.
      */
-    morph(change) {
-        const width = this.width;
-        const before = this.grow < 1 && !this._closing ? this.contentHeight(width) : null;
-        change();
-        if (before !== null)
-            this._from += this.contentHeight(width) - before;
+    setBetween(heights, amount) {
+        this._between = heights[0] + (heights[1] - heights[0]) * amount;
+        this.queue_relayout();
+    }
+
+    /** Whether a swipe has it between two forms. */
+    get between() {
+        return (this._between ?? null) !== null;
     }
 
     /** Whether the row is on its way out, see close(). */
@@ -540,7 +592,7 @@ const EaseRow = GObject.registerClass({
      * see EaseList.
      */
     get gap() {
-        return this._closing ? 1 - this.grow : 1;
+        return 1 - this.gone;
     }
 
     /**
@@ -569,44 +621,36 @@ const EaseRow = GObject.registerClass({
         };
         plain(this);
         this._delegate = null;
-        this.remove_transition('grow');
-        this.grow = 0;
-        this.clip_to_allocation = true;
         this.child?.ease({
             translation_x: -this.width,
             duration: ROW_SLIDE_MS,
             mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
         });
-        this.ease_property('grow', 1, {
+        this.ease_property('gone', 1, {
             delay: ROW_SLIDE_MS,
             duration: ROW_MS,
             mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             onComplete: () => this.destroy(),
         });
-        // With the rows that have just been built, as in growFrom().
+        // With the rows that have just been built, as in EaseList.start().
         if (this.child)
             holdTransitions(this.child, ['translation-x']);
-        holdTransitions(this, ['grow']);
+        holdTransitions(this, ['gone']);
     }
 
     vfunc_get_preferred_height(forWidth) {
         if (this._closing) {
-            const height = this._from * (1 - this.grow);
+            const height = this._from * (1 - this.gone);
             return [height, height];
         }
         const [min, nat] = super.vfunc_get_preferred_height(forWidth);
-        if (this.grow >= 1)
-            return [min, nat];
-        // Not rounded: with two rows that change at once, one up and one
-        // down, each rounded for itself, their sum, the height of the card,
-        // would go up and down by a pixel.
-        const height = this._from + (nat - this._from) * this.grow;
-        return [height, height];
+        const between = this._between ?? null;
+        return between === null ? [min, nat] : [between, between];
     }
 
     vfunc_allocate(box) {
         const child = this.child;
-        if ((this.grow >= 1 && !this._closing) || !child) {
+        if (!child || (!this._closing && box.get_height() === this.contentHeight(box.get_width()))) {
             super.vfunc_allocate(box);
             return;
         }
@@ -621,33 +665,85 @@ const EaseRow = GObject.registerClass({
     }
 });
 
-// The list of those rows. tail is added to its height, in px: the height of
-// rows that are gone, which goes to 0 over ROW_MS, so the card closes over
-// them as it does over a row that gets lower. For a row that is new it is
-// the space between two rows, taken off: that space is there from the first
-// frame, and the row itself starts at a height of 0.
+// A list whose rows change their heights together. The rows are built again
+// each time a window, the focus or the workspace changes. The active
+// workspace has larger icons and a line for a title, so a change of workspace
+// would make one row lower and another higher in one frame, and the card with
+// them.
 //
-// The list lays its rows out itself, one under the other. A row that is
-// closing takes one of the spaces between rows with it: the one after it,
-// by its share (EaseRow.gap), or the one before it when only closing rows
-// follow. With the whole space left until the row is destroyed, the rows
-// under it would move up by that space in the frame after.
+// Nothing in a row eases its own height. capture() keeps the places the rows
+// were last given, the rows are then changed or replaced by others in one go,
+// and start() takes the list from those places to the new ones over ROW_MS,
+// by progress. The list needs to know nothing of what is in a row or of what
+// has changed: what it draws is between the two in any case, and adds up in
+// every frame (lib/stack.js). A row is the same one as before by its
+// stackKey, and one with a new key comes from no height.
+//
+// followers: other lists that go by the progress of this one, so that a line
+// that closes here and one that opens there are on one clock.
+//
+// A row that is closing takes one of the spaces between rows with it: the one
+// after it, by its share (EaseRow.gap), or the one before it when only
+// closing rows follow. With the whole space left until the row is destroyed,
+// the rows under it would move up by that space in the frame after.
 const EaseList = GObject.registerClass({
     Properties: {
-        'tail': GObject.ParamSpec.double('tail', 'tail', 'tail',
-            GObject.ParamFlags.READWRITE, -100000, 100000, 0),
+        'progress': GObject.ParamSpec.double('progress', 'progress', 'progress',
+            GObject.ParamFlags.READWRITE, 0, 1, 1),
     },
 }, class KelpEaseList extends St.BoxLayout {
-    get tail() {
-        return this._tail ?? 0;
+    _init(params) {
+        super._init(params);
+        this.followers = new Set();
+        this._laid = new Map();    // row -> {height, gap} in the last layout
+        this._from = null;         // stackKey -> the same when the change began, null at rest
     }
 
-    set tail(value) {
-        if (value === this._tail)
+    get progress() {
+        return this._progress ?? 1;
+    }
+
+    set progress(value) {
+        if (value === this._progress)
             return;
-        this._tail = value;
-        this.notify('tail');
-        this.queue_relayout();
+        this._progress = value;
+        this.notify('progress');
+        for (const list of [this, ...this.followers]) {
+            list._share = value;
+            list.queue_relayout();
+        }
+    }
+
+    /** The rows are about to change. */
+    capture() {
+        for (const list of [this, ...this.followers])
+            list._from = new Map([...list._laid].filter(([row]) => !row.closing).map(([row, was]) => [row.stackKey, was]));
+    }
+
+    /** They have changed: to their new heights from the ones captured. */
+    start(animate) {
+        this.remove_transition('progress');
+        if (!animate) {
+            this._rest();
+            return;
+        }
+        this.progress = 0;
+        this.ease_property('progress', 1, {
+            duration: ROW_MS,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            onComplete: () => this._rest(),
+        });
+        // The rows have just been built: their first layout and their
+        // styles take part of the first frames.
+        holdTransitions(this, ['progress']);
+    }
+
+    _rest() {
+        this.progress = 1;
+        for (const list of [this, ...this.followers]) {
+            list._from = null;
+            list.queue_relayout();
+        }
     }
 
     /** The rows that stand for a workspace: not the ones that are closing. */
@@ -671,21 +767,23 @@ const EaseList = GObject.registerClass({
         });
     }
 
-    vfunc_get_preferred_height(forWidth) {
-        const node = this.get_theme_node();
-        const width = node.adjust_for_width(forWidth);
+    _stack(width) {
         const children = this.get_children().filter(child => child.visible);
         const gaps = this._gaps(children);
-        let height = this.tail;
-        children.forEach((child, i) => {
-            height += child.get_preferred_height(width)[1] + gaps[i];
+        const wanted = children.map(child => child.get_preferred_height(width)[1]);
+        const parts = children.map((child, i) => {
+            const to = wanted[i], gap = gaps[i];
+            if (!this._from || child.closing)
+                return {from: to, to, fromGap: gap, gap};
+            const was = this._from.get(child.stackKey);
+            return {from: was?.height ?? 0, to, fromGap: was?.gap ?? 0, gap};
         });
-        // The rows are not rounded (EaseRow), their sum is: with a part of
-        // a pixel in the height of the card, the sidebar gives the space
-        // between its upper and its lower cards a part of a pixel less,
-        // and the lower cards are drawn a pixel higher for as long as a
-        // row changes its height.
-        height = Math.round(Math.max(0, height));
+        return {children, wanted, ...stackAt(parts, this._from ? this._share ?? 1 : 1)};
+    }
+
+    vfunc_get_preferred_height(forWidth) {
+        const node = this.get_theme_node();
+        const {height} = this._stack(node.adjust_for_width(forWidth));
         return node.adjust_preferred_height(height, height);
     }
 
@@ -693,16 +791,21 @@ const EaseList = GObject.registerClass({
         this.set_allocation(box);
         const content = this.get_theme_node().get_content_box(box);
         const width = content.x2 - content.x1;
-        const children = this.get_children().filter(child => child.visible);
-        const gaps = this._gaps(children);
-        let y = content.y1;
+        const {children, wanted, tops, heights, height} = this._stack(width);
+        this._laid.clear();
         children.forEach((child, i) => {
-            const [, height] = child.get_preferred_height(width);
             const place = new Clutter.ActorBox();
-            place.set_origin(content.x1, y);
-            place.set_size(width, height);
+            place.set_origin(content.x1, content.y1 + tops[i]);
+            place.set_size(width, heights[i]);
+            // Cut only while its height is not the one it asks for: at
+            // rest the picture of an icon may reach past its row.
+            child.clip_to_allocation = child.closing || child.between === true ||
+                Math.abs(heights[i] - wanted[i]) > 0.5;
             child.allocate(place);
-            y += height + gaps[i];
+            if (!child.closing) {
+                this._laid.set(child,
+                    {height: heights[i], gap: (tops[i + 1] ?? height) - tops[i] - heights[i]});
+            }
         });
     }
 });
@@ -874,7 +977,7 @@ const Mark = GObject.registerClass({
                 slide();
             }
             fade(0, ROW_MS);
-            // The rows have just been built, as in EaseRow.growFrom().
+            // The rows have just been built, as in EaseList.start().
             if (leaves)
                 holdTransitions(this, rest ? ['progress', 'opacity'] : ['opacity']);
             return;
@@ -893,7 +996,7 @@ const Mark = GObject.registerClass({
             this.progress = slides ? 0 : 1;
             if (slides) {
                 slide();
-                // The rows have just been built, as in EaseRow.growFrom().
+                // The rows have just been built, as in EaseList.start().
                 holdTransitions(this, ['progress']);
             }
         }
@@ -974,7 +1077,7 @@ const Flyer = GObject.registerClass({
             this.ease({opacity, duration, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
             held.push('opacity');
         }
-        // The rows have just been built, as in EaseRow.growFrom().
+        // The rows have just been built, as in EaseList.start().
         holdTransitions(this, held);
     }
 });
@@ -1524,8 +1627,6 @@ class Preview {
 const REST_OPACITY = 150;
 // Size of the icon that follows the pointer in a drag, px.
 const DRAG_ICON = 36;
-// The title line of the active workspace opens and closes in this time.
-const CAPTION_MS = 180;
 // The number of the active workspace lies this many px lower than the number
 // of another row: in the middle of a line of icons of 30 px, not 24 (15 px
 // high, so 4 from 4.5 and 8 from 7.5). It is a translation, and the margin
@@ -1992,16 +2093,13 @@ class Minimap {
         this._focusId = focusId;
 
         // The title lines as they are now, before the rows are built again.
-        const titleOf = row => row?._reveal
-            ? {space: row._space, share: row._reveal.share, text: row._caption.text} : null;
-        const before = titleOf(this._rows.rows.find(r => r._reveal));
+        const titleOf = row => row?._line
+            ? {space: row._space, opacity: row._line.opacity, text: row._caption.text} : null;
+        const before = titleOf(this._rows.rows.find(r => r._line));
         const beforeOn = new Map();
         for (const [monitor, card] of this._monitorCards)
-            beforeOn.set(monitor, titleOf(card.surface.first_child));
+            beforeOn.set(monitor, titleOf(card.row));
 
-        // The heights the rows have now, in the middle of an earlier
-        // change too: the new row of a workspace starts from the height
-        // the row of that workspace has.
         const old = this._rows.rows;
         const ease = !this._plain && old.length > 0 && this._rows.mapped &&
             St.Settings.get().enable_animations;
@@ -2016,14 +2114,10 @@ class Minimap {
         if (end && emptied && end !== emptied && !spaces.includes(end._space) &&
             !end._slots?.length && model[model.length - 1].length === 0) {
             emptied._space = end._space;
-            end._space = endSpace;
+            end._space = end.stackKey = endSpace;
         }
         this._plain = false;
-        // Read only for an ease: a row's height lays it out, with the
-        // style of a card that has just changed (setCollapsed).
-        const heights = new Map(ease ? old.map(row => [row._space, row.height]) : []);
-        const spacing = this._rows.layout_manager?.spacing ?? 0;
-        let tail = this._rows.tail;
+        this._rows.capture();
         // Where the icon of each window is drawn now, and at which place of
         // the row of which workspace it is: id -> {space, at, box, opacity}.
         const places = new Map();
@@ -2122,7 +2216,7 @@ class Minimap {
             if (same)
                 return same;
             const row = prepared?.[index] ?? this._buildRow(index, wins, index === active, focus);
-            row._space = spaces[index];
+            row._space = row.stackKey = spaces[index];
             row._key = keyOf(index);
             this._rows.add_child(row);
             return row;
@@ -2134,32 +2228,7 @@ class Minimap {
             order.push(...closing.filter(c => c._next === row._space), row);
         order.push(...closing.filter(c => !order.includes(c)));
         order.forEach((row, index) => this._rows.set_child_at_index(row, index));
-        this._rows.remove_transition('tail');
-        if (ease) {
-            let added = 0;
-            // A kept row that is still easing starts again from where it
-            // is, with the rows built here. On a timeline of its own, from
-            // the switch before, it kept moving while the new rows were
-            // held for their first frames, and the rows' heights, eased on
-            // different curves, did not add up to the card's: at switches
-            // 80 ms apart the card got up to 17 px lower and higher again.
-            for (const row of built) {
-                added += heights.has(row._space) ? 0 : 1;
-                if (!kept.has(row._space) || row.grow < 1)
-                    row.growFrom(heights.get(row._space) ?? 0);
-            }
-            tail -= added * spacing;
-        } else {
-            tail = 0;
-        }
-        this._rows.tail = tail;
-        if (tail !== 0) {
-            this._rows.ease_property('tail', 0, {
-                duration: ROW_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-            });
-            holdTransitions(this._rows, ['tail']);
-        }
+        this._rows.start(ease);
         // The two fills move to the active workspace and to the icon of the
         // focused window.
         const rows = built;
@@ -2219,8 +2288,8 @@ class Minimap {
         // height the line of the same workspace had, with the title that
         // line showed while it closes.
         this._settleCaption(rows[active] ?? null,
-            before && before.space === activeSpace ? before : null);
-        this._rebuildMonitors(others, focus, beforeOn);
+            before && before.space === activeSpace ? before : null, ease);
+        this._rebuildMonitors(others, focus, beforeOn, ease);
         // An icon that comes to the card of another monitor from a row, as
         // a window going back to the laptop's screen at a lid open.
         // Only into the cards of monitors there are: the card of one that
@@ -2254,18 +2323,15 @@ class Minimap {
         this._plain = false;
         this._stillIcons = false;
         this._hidePreview();
-        const titleOf = row => row?._reveal
-            ? {space: row._space, share: row._reveal.share, text: row._caption.text} : null;
+        const titleOf = row => row?._line
+            ? {space: row._space, opacity: row._line.opacity, text: row._caption.text} : null;
         // The title line keeps the title it showed while it closes.
         const settle = row => {
             const before = titleOf(row);
             row._named = row._slots.refocus(focus) !== null;
-            if (!row._reveal)
-                return;
-            // A new line has no transition: it starts where this one is.
-            row._reveal.remove_transition('share');
-            this._settleCaption(row, before);
+            this._settleCaption(row, before, ease);
         };
+        this._rows.capture();
         for (const row of rows) {
             if (row._slots?.refocus)
                 settle(row);
@@ -2280,6 +2346,7 @@ class Minimap {
             else
                 row.remove_style_pseudo_class('checked');
         }
+        this._rows.start(ease);
         const cellOf = id => {
             let cell = null;
             for (const row of rows)
@@ -2417,25 +2484,26 @@ class Minimap {
     }
 
     /**
-     * Give the title line of a row that was built again the height its
-     * windows call for, starting from the height `before` had (null: the
-     * row is new, and the line has that height at once).
+     * Open or close the title line of a row, as its windows call for. The
+     * height follows in the list (EaseList); the line fades from what the
+     * line `before` it had (null: the row is new, and so is the line).
      */
-    _settleCaption(row, before) {
-        if (!row?._reveal)
+    _settleCaption(row, before, ease) {
+        const line = row?._line;
+        if (!line)
             return;
-        const open = row._named ? 1 : 0;
-        const from = before ? before.share : open;
-        row._reveal.share = from;
-        if (from === open)
+        const open = row._named;
+        const to = open ? 255 : 0;
+        line.open = open;
+        line.remove_transition('opacity');
+        line.opacity = ease && before ? before.opacity : to;
+        if (line.opacity === to)
             return;
+        // It keeps the title it showed while it closes.
         if (!open)
             row._caption.text = before.text;
-        row._reveal.rounding = open ? Math.ceil : Math.floor;
-        row._reveal.ease_property('share', open, {
-            duration: CAPTION_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
+        line.ease({opacity: to, duration: ROW_MS, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+        holdTransitions(line, ['opacity']);
     }
 
     /**
@@ -2525,7 +2593,7 @@ class Minimap {
     }
 
     /** One card for each monitor in `others`: [{monitor, wins}]. */
-    _rebuildMonitors(others, focus, before) {
+    _rebuildMonitors(others, focus, before, ease) {
         // The last card of another monitor gets shorter in its slot and
         // goes, as at a lid close, with what it showed: it is replaced at
         // the next rebuild with cards in it.
@@ -2541,6 +2609,7 @@ class Minimap {
         for (const [monitor, card] of this._monitorCards) {
             if (live.has(monitor))
                 continue;
+            this._rows.followers.delete(card.list);
             card.actor.destroy();
             this._monitorCards.delete(monitor);
         }
@@ -2552,18 +2621,25 @@ class Minimap {
                     orientation: VERTICAL,
                     reactive: true,
                 });
+                // On the clock of the workspaces' rows: a focus that goes
+                // to another monitor closes a title line in one card and
+                // opens one in the other.
+                const list = new EaseList({orientation: VERTICAL, x_expand: true});
+                surface.add_child(list);
+                this._rows.followers.add(list);
                 card = {
-                    surface,
+                    list,
                     actor: this._sidebar.backdrop.wrap(surface, '', {x_expand: true}),
                 };
                 this._monitorCards.set(monitor, card);
                 this.monitors.add_child(card.actor);
             }
-            card.surface.destroy_all_children();
+            card.list.destroy_all_children();
             const row = this._buildMonitorRow(monitor, wins, focus);
+            row.stackKey = monitor;
             card.row = row;
-            card.surface.add_child(row);
-            this._settleCaption(row, before.get(monitor) ?? null);
+            card.list.add_child(row);
+            this._settleCaption(row, before.get(monitor) ?? null, ease);
         }
         if (slot)
             slot.setShown(others.length > 0);
@@ -2583,7 +2659,7 @@ class Minimap {
         const cells = this._cellBox();
         const box = new St.BoxLayout({style_class: 'kelp-ws-box', x_expand: true});
         let caption = null;
-        let reveal = null;
+        let line = null;
         if (grid) {
             box.add_child(new St.Icon({
                 icon_name: 'video-display-symbolic',
@@ -2591,15 +2667,15 @@ class Minimap {
                 y_align: Clutter.ActorAlign.START,
             }));
             caption = label('', 'kelp-ws-caption', {x_expand: true});
-            reveal = new Reveal(caption);
+            line = new TitleLine(caption, true);
             const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
             column.add_child(cells);
-            column.add_child(reveal);
+            column.add_child(line);
             box.add_child(column);
         } else {
             box.add_child(cells);
         }
-        const row = new St.Button({
+        const row = new EaseRow({
             style_class: 'kelp-ws',
             child: box,
             x_expand: true,
@@ -2620,7 +2696,7 @@ class Minimap {
         if (named)
             row.add_style_pseudo_class('checked');
         row._caption = caption;
-        row._reveal = reveal;
+        row._line = line;
         row._named = named !== null;
         return row;
     }
@@ -2758,19 +2834,18 @@ class Minimap {
         // Every other row has the line too, with no height. A swipe to that
         // workspace opens it with the fingers, see _morphRow.
         let caption = null;
-        let reveal = null;
+        let titleLine = null;
         let restCaption = null;
-        let restReveal = null;
+        let restLine = null;
         if (grid) {
             const line = label('', 'kelp-ws-caption', {x_expand: true});
-            const shown = new Reveal(line);
+            const shown = new TitleLine(line, active);
             if (active) {
                 caption = line;
-                reveal = shown;
+                titleLine = shown;
             } else {
                 restCaption = line;
-                restReveal = shown;
-                shown.share = 0;
+                restLine = shown;
             }
             const column = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
             column.add_child(cells);
@@ -2810,7 +2885,7 @@ class Minimap {
         }
         const named = this._fillCells(cells, wins, focus, active, caption, slots);
         row._caption = caption;
-        row._reveal = reveal;
+        row._line = titleLine;
         row._named = named !== null;
         // For _morphRow(): the form the row was built in, and its parts.
         row._built = active ? 1 : 0;
@@ -2820,7 +2895,7 @@ class Minimap {
         if (row._number && active)
             row._number.translation_y = NUMBER_DROP * scaleFactor();
         row._restCaption = restCaption;
-        row._restReveal = restReveal;
+        row._restLine = restLine;
         // The empty workspace at the end of dynamic workspaces stays there.
         const wm = global.workspace_manager;
         const spare = Meta.prefs_get_dynamic_workspaces() &&
@@ -3061,10 +3136,21 @@ class Minimap {
     _morphRow(row, amount, focus) {
         if (!row?._cellBox || !row._number || row._amount === amount)
             return;
-        if (row.morph)
-            row.morph(() => this._drawBetween(row, amount, focus));
-        else
-            this._drawBetween(row, amount, focus);
+        // The heights of its two forms, once per swipe: a row that was
+        // between two forms is built again when the swipe is over.
+        if (!row._forms && row.has_allocation()) {
+            const width = row.get_allocation_box().get_width();
+            row._forms = [0, 1].map(form => {
+                this._drawBetween(row, form, focus);
+                // An icon that was not laid out since its last size does
+                // not tell its parents of the next one.
+                row._cellBox.queue_relayout();
+                return row.contentHeight(width);
+            });
+        }
+        this._drawBetween(row, amount, focus);
+        if (row._forms)
+            row.setBetween(row._forms, amount);
     }
 
     /** The row between its two forms by amount, see _morphRow. */
@@ -3074,16 +3160,9 @@ class Minimap {
         // A whole pixel. An actor is laid out on whole pixels, rounded
         // down: under icons of 29.994 px, in the first frame of a swipe,
         // the title line was 1 px higher than under icons of 30 px, and
-        // went back down by that pixel when the row was built again.
-        //
-        // A half goes to the even pixel. The row a swipe leaves and the
-        // row it goes to have amounts that add up to 1, and their cells
-        // then add up to 54 px at every amount. With halves rounded up
-        // they were 26 and 29 px at 0.25 and 0.75, and the card was 1 px
-        // higher for that frame.
-        const grown = 6 * amount;
-        const whole = Math.round(grown);
-        const size = (24 + (whole - grown === 0.5 && whole % 2 !== 0 ? whole - 1 : whole)) * k;
+        // went back down by that pixel when the row was built again. The
+        // height of the row does not go by this, see EaseRow.setBetween.
+        const size = (24 + Math.round(6 * amount)) * k;
         for (const cell of row._cellBox.get_children()) {
             cell.set_size(size, size);
             const icon = cell._icon;
@@ -3104,14 +3183,15 @@ class Minimap {
         row.add_style_pseudo_class('checked');
         row._number.opacity = Math.round(255 * (NUMBER_REST + (1 - NUMBER_REST) * amount));
         row._number.translation_y = NUMBER_DROP * amount * k;
-        const reveal = row._reveal ?? row._restReveal;
-        if (!reveal)
+        const line = row._line ?? row._restLine;
+        if (!line)
             return;
         if (row._restCaption)
             row._restCaption.text = focus?.title ?? '';
         const open = row._built ? row._named : focus !== null;
-        reveal.remove_transition('share');
-        reveal.share = open ? amount : 0;
+        line.remove_transition('opacity');
+        line.open = open && amount > 0;
+        line.opacity = open ? Math.round(255 * amount) : 0;
     }
 
     /**
@@ -9146,7 +9226,7 @@ export class Sidebar {
         // this that asked the sidebar for room too: the cards at the top
         // took half of the room over the downloads pile, and the
         // notification card stood in the middle of the sidebar.
-        const upper = new St.BoxLayout({orientation: VERTICAL, x_expand: true, y_expand: false});
+        const upper = new CardColumn({y_expand: false});
         upper.add_child(this._minimap.actor);
         for (const slot of this._gapSlots)
             upper.add_child(slot);
@@ -9166,7 +9246,7 @@ export class Sidebar {
         // own: see CardSlot.
         this._systemSlot = new CardSlot(this._system.actor);
         this._gapSlots.push(this._privacy.slot);
-        const bottom = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
+        const bottom = new CardColumn();
         bottom.add_child(this._systemSlot);
         bottom.add_child(this._privacy.slot);
         bottom.add_child(this._controls.actor);
