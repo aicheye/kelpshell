@@ -95,11 +95,16 @@ extern guint64 meta_window_get_id (gpointer window);
 extern gpointer clutter_stage_view_get_framebuffer (gpointer view);
 extern void clutter_stage_view_get_layout (gpointer view, Rect *layout);
 extern void clutter_stage_view_add_redraw_clip (gpointer view, const Rect *clip);
+#if KELP_GNOME >= 47
 extern gpointer clutter_stage_view_get_color_state (gpointer view);
+#endif
 extern gpointer clutter_paint_context_new_for_framebuffer (gpointer framebuffer,
                                                            gconstpointer redraw_clip,
-                                                           int paint_flags,
-                                                           gpointer color_state);
+                                                           int paint_flags
+#if KELP_GNOME >= 47
+                                                           , gpointer color_state
+#endif
+                                                           );
 extern void clutter_paint_context_destroy (gpointer paint_context);
 extern void clutter_actor_paint (gpointer actor, gpointer paint_context);
 extern void clutter_actor_set_opacity_override (gpointer actor, int opacity);
@@ -333,7 +338,11 @@ after_paint (gpointer stage, gpointer view, gconstpointer redraw_clip,
         return;
     framebuffer = clutter_stage_view_get_framebuffer (view);
     context = clutter_paint_context_new_for_framebuffer (
-        framebuffer, redraw_clip, 0, clutter_stage_view_get_color_state (view));
+        framebuffer, redraw_clip, 0
+#if KELP_GNOME >= 47
+        , clutter_stage_view_get_color_state (view)
+#endif
+        );
     // The stage has taken its own transformation off the framebuffer again.
     clutter_actor_get_transform (stage, &modelview);
     cogl_framebuffer_push_matrix (framebuffer);

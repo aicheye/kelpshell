@@ -41,6 +41,9 @@ function appleHotspots(text) {
     return found;
 }
 
+/** The networks of a Wi-Fi device's item. They are the keys of a map before GNOME 51. */
+const networksOf = item => item._networks ?? [...item._networkItems?.keys() ?? []];
+
 export class Hotspots {
     constructor() {
         this._phones = new Set();
@@ -73,7 +76,7 @@ export class Hotspots {
         const toggle = Main.panel.statusArea.quickSettings?._network?._wirelessToggle ?? null;
         const items = [...toggle?._items?.values() ?? []];
         const item = items[0] ?? null;
-        const network = items.flatMap(i => i._networks ?? [])[0] ?? null;
+        const network = items.flatMap(networksOf)[0] ?? null;
         if (!item || !network) {
             if (++this._tries <= BIND_TRIES)
                 this._bindId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => this._bind());
@@ -173,7 +176,7 @@ export class Hotspots {
     _refresh() {
         for (const item of this._toggle?._items?.values() ?? []) {
             item.notify('icon-name');
-            for (const network of item._networks ?? [])
+            for (const network of networksOf(item))
                 network.notify('icon-name');
         }
     }

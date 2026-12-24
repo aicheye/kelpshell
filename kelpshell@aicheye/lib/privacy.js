@@ -50,6 +50,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {holdInPlace} from './castplace.js';
 import {onDisable} from './cleanup.js';
+import {Color} from './compat.js';
 import {visibleRect} from './crop.js';
 import {setLayer} from './layers.js';
 
@@ -67,7 +68,7 @@ const GLOW = 40;
 const GLOW_PEAK = 0.65;
 // How dark everything around a recorded or shared area is: black at 30%,
 // as the shell has it.
-const SHADE = new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 77});
+const SHADE = new Color({red: 0, green: 0, blue: 0, alpha: 77});
 // The outline of a window, px.
 const OUTLINE = 3;
 

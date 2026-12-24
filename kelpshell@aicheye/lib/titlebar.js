@@ -29,7 +29,6 @@
 // a window of windows.crop.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import Graphene from 'gi://Graphene';
 import Meta from 'gi://Meta';
@@ -38,6 +37,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {Color} from './compat.js';
 import {BAR_LINE_CSS} from './corners.js';
 import {cropOf, drawnFrame} from './crop.js';
 import {steadyLine} from './text.js';
@@ -277,7 +277,7 @@ export class Titlebars {
         // A colour, although nothing of it shows: an actor with none takes
         // no part in the place its parents are drawn in, and the stage does
         // not look for the pointer's actor outside of that place.
-        const clear = new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 0});
+        const clear = new Color({red: 0, green: 0, blue: 0, alpha: 0});
         frame._handles = HANDLES.map(([edge, boxes]) => boxes(0, 0, 0, 0, 0).map(() => {
             const handle = new Clutter.Actor({reactive: true, background_color: clear});
             handle.set_cursor_type(Clutter.CursorType[`${edge}_RESIZE`]);

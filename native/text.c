@@ -58,13 +58,21 @@ typedef struct {
     gpointer key_press_event, key_release_event, motion_event;
     gpointer enter_event, leave_event, captured_event;
     gpointer key_focus_in, key_focus_out, queue_relayout;
-    gpointer get_cursor_for_sprite, get_accessible, get_accessible_type;
+#if KELP_GNOME >= 50
+    gpointer get_cursor_for_sprite;
+#endif
+    gpointer get_accessible;
+#if KELP_GNOME >= 47
+    gpointer get_accessible_type;
+#endif
     gboolean (*get_paint_volume) (ClutterActor *actor, ClutterPaintVolume *volume);
 } ActorClass;
 
 extern GType clutter_text_get_type (void);
+#if KELP_GNOME >= 49
 extern GType clutter_gesture_get_type (void);
 extern GType clutter_pan_gesture_get_type (void);
+#endif
 extern void clutter_paint_volume_get_origin (const ClutterPaintVolume *pv, Point3D *origin);
 extern void clutter_paint_volume_set_origin (ClutterPaintVolume *pv, const Point3D *origin);
 extern float clutter_paint_volume_get_width (const ClutterPaintVolume *pv);
@@ -78,12 +86,14 @@ extern GList *clutter_actor_get_actions (ClutterActor *self);
 // Logical px added on each side of the paint volume.
 #define PAD 1.0f
 
+#if KELP_GNOME >= 49
 // The pan gesture's begin threshold at its creation (clutter-pan-gesture.c),
 // and the number of entries of its event history.
 #define BEGIN_THRESHOLD 16
 #define HISTORY_LENGTH 150
 // Bytes of one entry: a graphene_vec2_t (16, aligned to 16) and a time.
 #define HISTORY_ENTRY 32
+#endif
 
 // ---------------------------------------------------------------- the volume
 
@@ -122,6 +132,8 @@ kelp_text_pad (GObject *object, gboolean on)
 }
 
 // ------------------------------------------------------------ the pan history
+
+#if KELP_GNOME >= 49
 
 // Offset of the pan gesture's fields after its parent, a ClutterGesture:
 // begin_threshold (int), threshold_reached (gboolean), event_history.
@@ -171,12 +183,17 @@ shrink_tree (ClutterActor *actor)
     return n;
 }
 
+#endif
+
 static int
 kelp_text_shrink (GObject *object, GObject *root)
 {
-    if (!gesture_size || !root)
-        return 0;
-    return shrink_tree ((ClutterActor *) root);
+#if KELP_GNOME >= 49
+    if (gesture_size && root)
+        return shrink_tree ((ClutterActor *) root);
+#endif
+    // Before Clutter 17 there is no gesture with a history.
+    return 0;
 }
 
 // ------------------------------------------------------------------- module
@@ -201,8 +218,10 @@ void
 g_io_module_load (GIOModule *module)
 {
     static gboolean loaded;
+#if KELP_GNOME >= 49
     GTypeQuery query;
     GObjectClass *pan;
+#endif
 
     if (loaded)
         return;
@@ -212,6 +231,7 @@ g_io_module_load (GIOModule *module)
                                    sizeof (KelpTextClass), kelp_text_class_init,
                                    sizeof (KelpText), NULL, 0);
 
+#if KELP_GNOME >= 49
     // The class stays: pan gestures made from now on are shrunk as they
     // are made.
     g_type_query (clutter_gesture_get_type (), &query);
@@ -219,6 +239,7 @@ g_io_module_load (GIOModule *module)
     pan = g_type_class_ref (clutter_pan_gesture_get_type ());
     pan_constructed = pan->constructed;
     pan->constructed = shrunk_constructed;
+#endif
 }
 
 void

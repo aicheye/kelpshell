@@ -11,8 +11,9 @@
 // whatever each of them does. Nothing here needs the shell, see
 // test/stack.test.js.
 
-// Under this, a difference is the arithmetic's.
-const TINY = 1e-6;
+// Under this, a difference is the arithmetic's. Clutter gives a height as a
+// 32-bit number, which is off by up to 0.00003 px at a height of 500 px.
+const TINY = 1e-4;
 
 /**
  * parts: [{from, to, fromGap, gap}], the height of each part and the space

@@ -27,6 +27,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {onDisable} from './cleanup.js';
+import {shell} from './compat.js';
 import {SideMenu} from './menu.js';
 import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderEnd, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
@@ -756,7 +757,7 @@ export class ControlCenter extends SideMenu {
                     syncs.push(sync);
                     menu._list.add_child(brightnessRow(row.actor));
                 };
-                for (const scale of Main.brightnessManager?.scales ?? []) {
+                for (const scale of shell.brightnessManager?.scales ?? []) {
                     add(scale.name, 'computer-symbolic', () => scale.value, value => (scale.value = value),
                         (row, sync) => scale.connectObject('notify::value', sync, row.actor));
                 }
@@ -793,18 +794,18 @@ export class ControlCenter extends SideMenu {
      * write(value): what it sets in place of the shell's slider.
      */
     _mirrorSlider(item, {page = null, write = null} = {}) {
-        const shell = item.slider;
+        const theirs = item.slider;
         const hasMenu = !!page || (item.menuEnabled && item.menu && menuItems(item.menu).length > 1);
         const row = sliderRow({more: hasMenu});
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
             if (!row.slider.held)
-                row.slider.value = shell.value;
+                row.slider.value = theirs.value;
         };
         sync();
-        this._watch(shell, ['notify::value', sync]);
+        this._watch(theirs, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
-        this._steady(row.slider, write ?? (value => (shell.value = value)), sync);
+        this._steady(row.slider, write ?? (value => (theirs.value = value)), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)
@@ -1000,7 +1001,7 @@ export class ControlCenter extends SideMenu {
             this.close(false);
             Screenshot.showScreenshotUI();
         });
-        add('emblem-system-symbolic', 'Settings', () => {
+        add('applications-system-symbolic', 'Settings', () => {
             this.close();
             Shell.AppSystem.get_default().lookup_app('org.gnome.Settings.desktop')?.activate();
         });

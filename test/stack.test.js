@@ -52,3 +52,13 @@ test('the parts lie one under the other and end at the height', () => {
         assert.equal(v, Math.trunc(v));
     assert.deepEqual(stackAt([], 0.5), {tops: [], heights: [], height: 0});
 });
+
+test('heights in the 32-bit numbers of Clutter add up to the same in every frame', () => {
+    // Two rows of the workspace card between their forms by a swipe, in a
+    // list that has just been built again.
+    for (let i = 0; i <= 100; i++) {
+        const [a, b] = [Math.fround(91 - 29 * i / 100), Math.fround(31 + 29 * i / 100)];
+        const parts = [part(Math.round(a), a), part(122 - Math.round(a), b), part(31, 31, 0)];
+        assert.deepEqual([...new Set(heights(parts))], [161], `at ${i} of 100`);
+    }
+});

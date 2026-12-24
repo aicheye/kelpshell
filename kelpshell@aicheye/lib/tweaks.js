@@ -5,7 +5,6 @@
 // Everything here is undone in disable().
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -18,6 +17,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {apartRect, windowRects} from './apart.js';
 import {later} from './cleanup.js';
+import {Color} from './compat.js';
 import {debug} from './debug.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
 import {setLayer} from './layers.js';
@@ -42,7 +42,7 @@ const LOGIN_MS = 800;
 // Before that the wallpaper fades in out of the login screen's background
 // over LOGIN_IN_MS (#lockDialogGroup in the shell's stylesheets, both styles).
 const LOGIN_IN_MS = 400;
-const LOGIN_GREY = new Cogl.Color({red: 0x22, green: 0x22, blue: 0x26, alpha: 255});
+const LOGIN_GREY = new Color({red: 0x22, green: 0x22, blue: 0x26, alpha: 255});
 // The shell and the session's apps are still starting when the session's
 // first frames are drawn, and the main loop stops for 50 to 200 ms at a
 // time then. The blurred wallpaper stays until 'startup-complete' and then
@@ -104,7 +104,7 @@ function wallpaperCover(brightness = BLUR_BRIGHTNESS) {
     // black under the wallpaper and the wallpaper each get the opacity, and
     // halfway through a fade the screen was 25% darker than at either end.
     const cover = new Clutter.Actor({
-        background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
+        background_color: new Color({red: 0, green: 0, blue: 0, alpha: 255}),
         offscreen_redirect: Clutter.OffscreenRedirect.AUTOMATIC_FOR_OPACITY,
     });
     cover.add_constraint(new Clutter.BindConstraint({
@@ -598,7 +598,7 @@ export class Tweaks {
             // Then black, which is what the screen shows next, between the
             // session and the login screen, and the pointer goes.
             const black = new Clutter.Actor({
-                background_color: new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 255}),
+                background_color: new Color({red: 0, green: 0, blue: 0, alpha: 255}),
                 opacity: 0,
             });
             black.add_constraint(new Clutter.BindConstraint({
