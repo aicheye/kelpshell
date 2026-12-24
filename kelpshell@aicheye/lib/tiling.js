@@ -5774,6 +5774,9 @@ export class Tiling {
         const should = this._shouldTile(win);
         if (should && !tile) {
             this._track(win, {pending: this._isNew(win) && this._mayFloatLate(win)});
+            // One that gets its tile as it is shown has the focus already.
+            if (global.display.focus_window === win && this.focusTile?.win !== win)
+                this._onFocus();
         } else if (!should && tile) {
             this._untrack(win, false, this._isNew(win));
         } else if (tile) {
