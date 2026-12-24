@@ -11,38 +11,9 @@
 # AirPods and the lock screen, with the stand-ins of dev/fakes/system.py.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="kelpshell@aicheye"
 export KELP_TEST_NAME="${KELP_TEST_NAME:-kelp-smoke}"
-ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$KELP_TEST_NAME"
-CONFIG="$ROOT/config/kelpshell/config.jsonc"
-FAILED=0
-
-headless() { "$REPO/dev/headless.sh" "$@"; }
-
-# check NAME 'EXPR': EXPR has to become true in the shell within 8 s.
-check() {
-    local out=""
-    for _ in $(seq 1 40); do
-        out="$(headless js "!!($2)" 2>&1)" || true
-        if [[ "$out" == "(true, 'true')" ]]; then
-            echo "ok   $1"
-            return
-        fi
-        sleep 0.2
-    done
-    echo "FAIL $1: $out"
-    FAILED=1
-}
-
-js() {
-    local out
-    out="$(headless js "$1; 1" 2>&1)" || true
-    if [[ "$out" != "(true,"* ]]; then
-        echo "FAIL $1: $out"
-        FAILED=1
-    fi
-}
+# shellcheck source=dev/smoke-lib.sh
+source "$(dirname "$0")/smoke-lib.sh"
 
 # settings [NAME=VALUE]: every setting with its value, without those that
 # dev/headless.sh sets and those the stock shell writes by itself.
@@ -51,11 +22,6 @@ settings() {
         '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]'
 }
 
-trap 'headless stop' EXIT
-# With dev/fakes/system.py only.
-fake() {
-    gdbus call --system -d org.bluez -o /fake -m "org.kelpshell.Fake.$1" "${@:2}"
-}
 if [[ -n "${KELP_FAKES:-}" ]]; then
     export KELP_BLUETOOTH=1
     fake Reset > /dev/null
@@ -201,6 +167,25 @@ if [[ -n "${KELP_FAKES:-}" ]]; then
     fake Send 0400040006000001 > /dev/null
     check "short messages do no harm" "$pods.open && $pods.inEar === 1"
     check "they give their keys" "kelp.airpods.keysOf($pods)?.irk"
+    # From here, and then from a phone that keeps them (lib/handoff.js).
+    phone=665544332211 here=010000000002
+    fake Send "040004000e00${here}02" > /dev/null
+    check "they play from here" "$pods.owner.source === 'computer' && $pods.owner.lastHere"
+    fake Sent > /dev/null
+    # The table of hosts has its addresses the other way round.
+    fake Send 040004002e0001000202000000000102001122334455660202 > /dev/null
+    check "a phone marked in use is seen" "$pods.owner.other === '11:22:33:44:55:66' && !$pods.owner.markedHere"
+    if [[ "$(fake Sent)" == *0400040009000601000000* ]]; then
+        echo "ok   and they are claimed"
+    else
+        echo "FAIL and they are claimed"
+        FAILED=1
+    fi
+    fake Send "040004000e00${phone}02" > /dev/null
+    check "a phone that keeps them has the sound held back" "$pods.owner.source === 'other' && $pods._handoff._paused &&
+        kelp.airpods._held.size === 1"
+    fake Send "040004000e00${here}02" > /dev/null
+    check "and lets it go when they are back" "kelp.airpods._held.size === 0 && !$pods._handoff._paused"
     fake Send 0400040006000202 > /dev/null
     check "back in the case they disconnect" "!$pods.open && !$pods.connected"
     fake Case true true > /dev/null
@@ -248,23 +233,5 @@ fi
 js "Main.extensionManager.enableExtension('$UUID')"
 check "it enables again, with the windows" "$ACTIVE && $TILED.length === 3"
 
-# Errors with a line of the extension in their stack or about actors, and its
-# own warnings, but for those of the config files above and of a machine with
-# no wallpaper. The shell's own workspace slide sets a "value" that is not a
-# number when workspaces are stacked, for the dots of the panel.
-errors="$(awk '
-    function flush() { if (hit) printf "%s", block; block = ""; hit = 0 }
-    /CRITICAL|WARNING|Shell-Message:|^\*\* / { flush(); bad = /CRITICAL/; warning = /WARNING/ }
-    { block = block $0 "\n" }
-    bad && /kelpshell@aicheye|(St|Clutter|GObject)-CRITICAL/ &&
-        !/"-?nan" of type .gdouble. .* property .value./ { hit = 1 }
-    warning && /kelpshell: / && !/config\.jsonc|kelpshell: (backdrop|reload):/ { hit = 1 }
-    END { flush() }' "$ROOT/shell.log")"
-if [[ -z "$errors" ]]; then
-    echo "ok   no errors in the log"
-else
-    echo "FAIL errors in the log:"
-    head -c 6000 <<< "$errors"
-    FAILED=1
-fi
+no_errors
 exit "$FAILED"

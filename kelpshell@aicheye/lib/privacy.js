@@ -51,6 +51,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {holdInPlace} from './castplace.js';
 import {onDisable} from './cleanup.js';
 import {visibleRect} from './crop.js';
+import {setLayer} from './layers.js';
 
 const MARK_MS = 200;
 
@@ -690,8 +691,7 @@ export class Privacy {
                 // module paints.
                 actor = areaMark(want.rect);
                 global.stage.add_child(actor);
-                if (this._root)
-                    global.stage.set_child_above_sibling(this._root, null);
+                setLayer(actor, 'recorded-area');
             }
             if (!actor)
                 continue;
@@ -737,7 +737,7 @@ export class Privacy {
             global.stage.add_child(this._root);
             Shell.util_set_hidden_from_pick(this._root, true);
         }
-        global.stage.set_child_above_sibling(this._root, null);
+        setLayer(this._root, 'unrecorded');
         this._native.emit('set-root', this._root);
         return this._root;
     }
@@ -808,8 +808,7 @@ export class Privacy {
         shade.kelpShown = false;
         shade.opacity = 0;
         global.stage.add_child(shade);
-        if (this._root)
-            global.stage.set_child_above_sibling(this._root, null);
+        setLayer(shade, 'recorded-area');
         this._shades.add(shade);
         shade.connect('destroy', () => {
             this._shades.delete(shade);

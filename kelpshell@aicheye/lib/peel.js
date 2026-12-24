@@ -15,6 +15,8 @@ import GLib from 'gi://GLib';
 import Graphene from 'gi://Graphene';
 import St from 'gi://St';
 
+import {dim} from './veil.js';
+
 export const PEEL_MS = 320;
 export const PEEL_SCALE = 0.96;
 export const SIDEBAR_AT = 300;
@@ -177,7 +179,7 @@ class WindowsPeel {
         for (const actor of this._actors) {
             if (level >= 1) {
                 actor.set_child_transform(null);
-                actor.opacity = 255;
+                dim(actor, 'peel', 1);
                 continue;
             }
             const cx = actor.width / 2, cy = actor.height / 2;
@@ -185,7 +187,7 @@ class WindowsPeel {
             m.scale(k, k, 1);
             m.translate(new Graphene.Point3D({x: cx, y: cy, z: 0}));
             actor.set_child_transform(m);
-            actor.opacity = Math.round(255 * level);
+            dim(actor, 'peel', level);
         }
     }
 

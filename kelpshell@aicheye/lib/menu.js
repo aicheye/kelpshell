@@ -15,6 +15,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {anchorRect, besidePlace} from './apart.js';
+import {setLayer} from './layers.js';
 import {comeOut, goIn, SLIDE} from './motion.js';
 import {easeSettled} from './settle.js';
 import {menuRow} from './ui.js';
@@ -166,10 +167,7 @@ export class SideMenu {
         // row that comes or goes changes it.
         this._box.connect('notify::height', () => this._place());
         Main.layoutManager.addTopChrome(this._overlay);
-        // Under the dialogs of the shell, so a dialog opened from the menu
-        // (Restart… on the power page) dims it with the rest of the screen,
-        // and the menu is there as it was once the dialog closes.
-        Main.uiGroup.set_child_below_sibling(this._overlay, Main.layoutManager.modalDialogGroup);
+        setLayer(this._overlay, 'menu');
     }
 
     destroy() {

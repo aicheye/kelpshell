@@ -26,16 +26,20 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {CAST_PLACE} from './castplace.js';
+import {setLayer} from './layers.js';
 import {Spring, rubberBand} from './spring.js';
 import {ringColor} from './config.js';
 import {CLIP_EFFECT, Corners, PassEffect, clipOpaque, surfaceOf} from './corners.js';
 import {EdgeFade} from './edgefade.js';
+import {Frames} from './frames.js';
 import {decorateSwitch} from './wsslide.js';
 import {cropOf, hasRule, holdFrame, visibleRect} from './crop.js';
 import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
 import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
+import {makeKnown, notePlace, placeOn, prune} from './known.js';
+import {hide, isFadingIn, isHidden, show} from './veil.js';
 
 const MIN_COLUMN_WIDTH = 160;
 const MIN_PROPORTION = 0.1;
@@ -116,9 +120,6 @@ const SETTLE_MS = 300;
 // The longest a window stays hidden on its way back to its monitor after
 // a change of the monitors, see Tiling._showSettled.
 const SETTLE_HIDE_MS = 1500;
-// A window that stands where a frame asked for in the last LATE_MS put
-// it, and not where the last one does, has answered late (Tile.landedLate).
-const LATE_MS = 2000;
 // Times a window is moved to its monitor when that is back, SETTLE_MS
 // apart, see Tiling._returnAway.
 const HOME_TRIES = 5;
@@ -145,12 +146,6 @@ const HOLD_OPEN_MS = 1000;
 // the place its column gave it did not take the size, see _refusedSize.
 const REFUSED_SIZE = 0.75;
 
-// Touchpad swipe. Distances are in touchpad units as libinput reports them
-// without acceleration, the same units the shell's own gestures use.
-// A client can refuse to become as narrow as its column without declaring a
-// minimum size (Firefox does). This long after a frame is requested, a frame
-// that is still wider than the request is taken as the window's minimum.
-const WIDTH_CHECK_MS = 350;
 // A window whose edge is dragged (Tile.holdResize): with the pointer still
 // and no new size from the client for this long, the size the client has is
 // the size for that place of the pointer.
@@ -172,6 +167,8 @@ const DROP_WINDOW_MS = 2000;
 const FLOAT_ANSWER_MS = 400;        // its client has this long to take a new size
 const FLOAT_STEP = 0.05;            // of the width of the work area: one press of a move key
 const FLOAT_MIN_HEIGHT = 120;       // px, the least the height keys give it
+// Touchpad swipe. Distances are in touchpad units as libinput reports them
+// without acceleration, the same units the shell's own gestures use.
 const SWIPE_FINGERS = 3;
 
 // Dragging a window. The pointer has to travel this far before a drop place
@@ -238,10 +235,10 @@ const ARRIVE_FADE_MS = 150;
 // (Tiling._glideAcross).
 const FLY_IN_MS = 250;
 
-// The strips as they were at the last disable(), for the next enable(), and
-// the windows waiting for their monitor (Tiling._away, _splitHome): a
+// The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
-// (lib/kelpshell.js). See Tiling._save() for what is kept.
+// (lib/kelpshell.js). See Tiling._save(). What is known about the windows
+// themselves is in one object that stays, see lib/known.js.
 const layoutStore = keptStore('tiling', () => ({savedLayout: null}));
 
 /**
@@ -262,7 +259,7 @@ export function dropSavedLayout() {
         clearClip(actor);
     }
     const live = new Set(global.display.list_all_windows());
-    for (const win of [...saved.floating, ...saved.raised]) {
+    for (const win of [...layoutStore.known.floating, ...layoutStore.known.raised]) {
         if (live.has(win) && win.is_above())
             win.unmake_above();
     }
@@ -477,21 +474,22 @@ class Tile {
         this.strip = null;
         this.column = null;
         this.weight = 1;         // share of the column height
-        // Where the tile was on each strip it has left, see Strip.placeOf.
-        this.places = new WeakMap();
         this.placed = false;
-        this.arriving = false;  // sent from another monitor by a drop, see Tiling._leaveFor
+        this.arriving = null;   // sent from another monitor by a drop, see Tiling._leaveFor
         this.leftFrom = null;   // where it was drawn when sent to another monitor, see Tiling._leaveFor
         this.leftWorkspace = -1; // the workspace not on the screen it was sent from, see Tiling._leaveFor
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
         this._heldBack = false;  // the frame waits for its client's new width, see applyFrame
-        this._request = null;
+        // The frames the window is asked for, see lib/frames.js.
+        this.frames = framesOf(win, {
+            again: () => this.applyFrame(true),
+            settled: () => this._frameSettled(),
+            off: () => this.dead || this.grabbed || this.fullscreen || !this.strip,
+        });
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
-        this._retries = 0;       // times the current request was sent again
-        this._checkId = 0;
         this._sizeChangeId = 0;
         // A new window that has not been mapped for OPEN_SIZE_MS yet. Its
         // first buffer often has another size than the one it was asked
@@ -519,12 +517,9 @@ class Tile {
         this.sync();
         // The window went under the minimum recorded for it, so that
         // minimum was wrong: the client answered after the check.
+        this.frames.changed();
         if (this.minWidth && visibleRect(this.wm.config, this.win).width < this.minWidth)
-            this._queueWidthCheck();
-        else if (this._missized())
-            this._queueWidthCheck();
-        else if (this._fits())
-            this._retries = 0;
+            this.frames.check();
     }
 
     /**
@@ -546,9 +541,9 @@ class Tile {
      * reads the corrected frame.
      */
     _unshift() {
-        const r = this._request;
+        const r = this.frames.asked;
         if (!r || this.dead || this.grabbed || this.fullscreen || !this.strip ||
-            this._unshifting || this._missized())
+            this._unshifting || this.frames.missized)
             return;
         const frame = this.win.get_frame_rect();
         if (frame.x === r.x && frame.y === r.y)
@@ -561,36 +556,9 @@ class Tile {
         }
     }
 
-    /**
-     * Whether the frame is not the one last asked for: smaller, or taller.
-     * A frame that is only wider is the client's minimum width, see
-     * _queueWidthCheck().
-     *
-     * A taller frame counts too. A client that sets a taller size of its
-     * own would otherwise keep it: a Firefox window made from a dragged
-     * tab, and Spotify when it opens, reach past the bottom of the view.
-     */
-    _missized() {
-        const r = this._request;
-        if (!r || this.dead || this.grabbed || this.fullscreen || !this.strip)
-            return false;
-        const frame = this.win.get_frame_rect();
-        return frame.width < r.width - 1 || Math.abs(frame.height - r.height) > 1;
-    }
-
     /** Whether the frame has the place and the size last asked for. */
-    _framed() {
-        const r = this._request;
-        return this._fits() && !this._heldBack && Math.abs(this.win.get_frame_rect().x - r.x) <= 1;
-    }
-
-    /** Whether the frame has the size last asked for. */
-    _fits() {
-        const r = this._request;
-        if (!r || this.dead)
-            return false;
-        const frame = this.win.get_frame_rect();
-        return Math.abs(frame.width - r.width) <= 1 && Math.abs(frame.height - r.height) <= 1;
+    get framed() {
+        return this.frames.placed && !this._heldBack;
     }
 
     /**
@@ -907,12 +875,8 @@ class Tile {
         this.shrink.set(target + OPEN_SHRINK);
         this.shrink.target = target;
         this.wm.animator.add(this);
-        actor.opacity = 0;
-        actor.ease({
-            opacity: 255,
-            duration: OPEN_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
+        hide(actor, 'opening');
+        show(actor, 'opening', OPEN_MS);
         this.sync();
     }
 
@@ -1105,85 +1069,32 @@ class Tile {
             x: x - c.left, y: t.y - top,
             width: width + c.left + c.right, height: t.height + top + c.bottom,
         };
-        const r = this._request;
-        if (!force && r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
-            return;
-        if (!force)
-            this._retries = 0;
-        // The frames asked for in the last LATE_MS, kept also when
-        // _request is cleared, see landedLate.
-        const t0 = GLib.get_monotonic_time() / 1000;
-        this._asked = (this._asked ?? []).filter(a => t0 - a.time < LATE_MS).slice(-3);
-        this._asked.push({x: q.x, y: q.y, time: t0});
-        this._request = q;
-        this.win.move_resize_frame(true, q.x, q.y, q.width, q.height);
-        this._queueWidthCheck();
+        this.frames.ask(q, force);
     }
 
-    /**
-     * The window stands where an earlier request of the last LATE_MS put
-     * it, not where the last one does. Spotify answers a move one request
-     * late this way.
-     */
-    landedLate() {
-        const asked = this._asked ?? [];
-        const last = asked.at(-1);
-        const f = this.win.get_frame_rect();
-        if (!last || (f.x === last.x && f.y === last.y))
-            return false;
-        const t0 = GLib.get_monotonic_time() / 1000;
-        return asked.some(a => t0 - a.time < LATE_MS && a.x === f.x && a.y === f.y);
-    }
-
-    /**
-     * Once the client has had time to answer, compare its width with the
-     * request. The wait matters: a frame from an earlier, wider request can
-     * arrive after a narrower one was made. A client can also take longer
-     * than the wait, so the recorded minimum is dropped again when the
-     * window later takes the requested width.
-     */
-    _queueWidthCheck() {
-        if (this._checkId)
-            GLib.source_remove(this._checkId);
-        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WIDTH_CHECK_MS, () => {
-            this._checkId = 0;
-            const r = this._request;
-            if (this.dead || !r || this.grabbed || this.fullscreen || !this.strip)
-                return GLib.SOURCE_REMOVE;
-            // Not the size of its place: the client set a size of its own
-            // after it took the one it was given. Firefox does when it
-            // restores its last session, and would stay small in a
-            // full-size place. The same frame is asked for again, three
-            // times at most, so a client that cannot take the size is left
-            // alone after that. The count starts again once the client has
-            // taken the size (_onSizeChanged). Otherwise the fourth time a
-            // window changes its own size, it would keep it.
-            if (this._missized() && this._retries < 3) {
-                this._retries++;
-                this.applyFrame(true);
-                return GLib.SOURCE_REMOVE;
-            }
-            // A client that had not answered when the tile arrived with
-            // the sidebar is still drawn at the width of its place, see
-            // Tiling.glideEnd. A frame that is as it was asked for or wider
-            // by now, or was asked for three more times, is the one the
-            // window keeps.
-            if (this._sized && !this._glide &&
-                this.w.target !== visibleRect(this.wm.config, this.win).width) {
-                this._followSize();
-                this.sync();
-            }
-            const width = this.win.get_frame_rect().width;
-            const c = this.crop;
-            const min = width > r.width + 1 ? width - c.left - c.right : 0;
-            if (min !== this.minWidth) {
-                this.minWidth = min;
-                // The column takes the window's width, and its neighbours move over.
-                this.strip.layout(true);
-                this.wm.ring.sync();
-            }
-            return GLib.SOURCE_REMOVE;
-        });
+    /** The window keeps the frame it has, see lib/frames.js. */
+    _frameSettled() {
+        // A client that had not answered when the tile arrived with the
+        // sidebar is still drawn at the width of its place, see
+        // Tiling.glideEnd.
+        if (this._sized && !this._glide &&
+            this.w.target !== visibleRect(this.wm.config, this.win).width) {
+            this._followSize();
+            this.sync();
+        }
+        // A client can refuse to become as narrow as its column without
+        // declaring a minimum size (Firefox does): a frame that is still
+        // wider than the request is the window's minimum. It is dropped
+        // again when the window later takes the width.
+        const width = this.win.get_frame_rect().width;
+        const c = this.crop;
+        const min = width > this.frames.asked.width + 1 ? width - c.left - c.right : 0;
+        if (min !== this.minWidth) {
+            this.minWidth = min;
+            // The column takes the window's width, and its neighbours move over.
+            this.strip.layout(true);
+            this.wm.ring.sync();
+        }
     }
 
     /** Translate the actor from its real frame to its place on the strip. */
@@ -1471,9 +1382,7 @@ class Tile {
     destroy(resetActor = true) {
         this.dead = true;
         this.releaseResize();
-        if (this._checkId)
-            GLib.source_remove(this._checkId);
-        this._checkId = 0;
+        this.frames.destroy();
         if (this._sizeChangeId)
             GLib.source_remove(this._sizeChangeId);
         this._sizeChangeId = 0;
@@ -1503,6 +1412,22 @@ class Tile {
     }
 }
 
+/** The Frames of a window: callbacks has its again, settled and off. */
+function framesOf(win, callbacks, options) {
+    return new Frames({
+        ...callbacks,
+        frame: () => win.get_frame_rect(),
+        send: q => win.move_resize_frame(true, q.x, q.y, q.width, q.height),
+        // Only until the client draws once: a video draws in every frame.
+        watch: drew => {
+            let actor = win.get_compositor_private();
+            const owner = {};
+            actor?.connectObject('damaged', drew, 'destroy', () => (actor = null), owner);
+            return () => actor?.disconnectObject(owner);
+        },
+    }, options);
+}
+
 /**
  * A window that is on no strip, on its way to a place or a size a key gave
  * it. The frame is asked for at once, and the window is drawn from where it
@@ -1528,8 +1453,15 @@ class Floater {
         // key press starts from it, so a held key goes on from where the
         // window is going and not from where it is drawn.
         this.rect = r;
+        this.frames = framesOf(win, {
+            again: () => {},
+            settled: () => {
+                this._settled();
+                this._retarget();
+            },
+            off: () => this.dead,
+        }, {check: FLOAT_ANSWER_MS, silent: FLOAT_ANSWER_MS, tries: 0});
         this._pending = false;   // the client has not taken the size asked for
-        this._pendingId = 0;
         win.connectObject(
             'position-changed', () => this._onFrame(),
             'size-changed', () => this._onFrame(),
@@ -1544,19 +1476,11 @@ class Floater {
         const resized = q.width !== frame.width || q.height !== frame.height;
         this.rect = rect;
         this._pending = resized;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.forget();
         if (resized) {
             // A client that takes another size than the one asked for, or
             // none, keeps the frame it has.
-            this._pendingId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FLOAT_ANSWER_MS, () => {
-                this._pendingId = 0;
-                this._settled();
-                this._retarget();
-                return GLib.SOURCE_REMOVE;
-            });
-            win.move_resize_frame(true, q.x, q.y, q.width, q.height);
+            this.frames.ask(q);
         } else {
             win.move_frame(true, q.x, q.y);
             // Where Mutter put it: it keeps a title bar on the monitor.
@@ -1566,9 +1490,7 @@ class Floater {
     }
 
     _onFrame() {
-        const frame = visibleRect(this.wm.config, this.win);
-        if (this._pending && Math.abs(frame.width - this.rect.width) <= 1 &&
-            Math.abs(frame.height - this.rect.height) <= 1)
+        if (this._pending && this.frames.fits)
             this._settled();
         this._retarget();
     }
@@ -1576,9 +1498,7 @@ class Floater {
     /** The frame the window has now is the one it keeps. */
     _settled() {
         this._pending = false;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.forget();
         this.rect = visibleRect(this.wm.config, this.win);
     }
 
@@ -1658,9 +1578,7 @@ class Floater {
         if (this.dead)
             return;
         this.dead = true;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.destroy();
         this.win.disconnectObject(this);
         this.wm.animator.remove(this);
         this.wm.floaters.delete(this.win);
@@ -1968,8 +1886,8 @@ class Strip {
 
     /**
      * Where a tile is on this strip, for restore(): the index of its
-     * column, the tiles above and below it, and the tiles of the columns
-     * on either side.
+     * column, the windows above and below it, and the windows of the
+     * columns on either side.
      */
     placeOf(tile) {
         const col = tile.column;
@@ -1978,10 +1896,10 @@ class Strip {
         return {
             index,
             weight: tile.weight,
-            above: col.tiles[row - 1] ?? null,
-            below: col.tiles[row + 1] ?? null,
-            before: [...this.columns[index - 1]?.tiles ?? []],
-            after: [...this.columns[index + 1]?.tiles ?? []],
+            above: col.tiles[row - 1]?.win ?? null,
+            below: col.tiles[row + 1]?.win ?? null,
+            before: (this.columns[index - 1]?.tiles ?? []).map(t => t.win),
+            after: (this.columns[index + 1]?.tiles ?? []).map(t => t.win),
         };
     }
 
@@ -1994,17 +1912,21 @@ class Strip {
      * the index it had.
      */
     restore(tile, place, proportion = null) {
-        const here = t => t?.strip === this && t.column !== null;
-        const mate = [place.above, place.below].find(here);
+        const here = win => {
+            const t = this.wm.tiles.get(win);
+            return t?.strip === this && t.column !== null ? t : null;
+        };
+        const above = here(place.above);
+        const mate = above ?? here(place.below);
         if (mate) {
             const col = mate.column;
             const row = col.tiles.indexOf(mate);
-            this.addToColumn(tile, col, mate === place.above ? row + 1 : row);
+            this.addToColumn(tile, col, mate === above ? row + 1 : row);
             tile.weight = place.weight;
             return;
         }
-        const before = place.before.find(here);
-        const after = place.after.find(here);
+        const before = place.before.map(here).find(Boolean);
+        const after = place.after.map(here).find(Boolean);
         let index = place.index;
         if (before)
             index = this.columns.indexOf(before.column) + 1;
@@ -4110,8 +4032,8 @@ class FocusRing {
         // covered: the window picker of lib/shot.js draws the ring itself.
         if (!win || this.hidden || this.covered || !this.wm.config.values.focusRing.enabled)
             return false;
-        if (win.is_fullscreen() || win.minimized || this._held() || this.wm._flying?.has(win) ||
-            this.wm._settling?.has(win))
+        if (win.is_fullscreen() || win.minimized || this._held() ||
+            isHidden(win.get_compositor_private()))
             return false;
         // A window that is recorded or shared has the outline of
         // lib/privacy.js on it, with the focus and without.
@@ -4124,6 +4046,9 @@ class FocusRing {
 
     /** Follow the window: its strip position if tiled, else its frame. */
     sync() {
+        // A copy of a window can land after the extension is disabled.
+        if (this._destroyed)
+            return;
         if (!this._wanted()) {
             this.actor.hide();
             return;
@@ -4155,7 +4080,7 @@ class FocusRing {
         // the monitor. It fades in too, and is not there before the window.
         if (hidden && this.actor.visible) {
             const actor = this.win.get_compositor_private();
-            if (actor?.get_transition('opacity') && actor.opacity < 255)
+            if (actor && isFadingIn(actor))
                 this._fadeIn();
         }
     }
@@ -4352,27 +4277,22 @@ export class Tiling {
         this.strips = new Map();
         this.dropdown ??= null;        // the Dropdown of lib/dropdown.js
         this._ruled = new WeakSet();   // new windows sent where their rule says
-        this.floating = new Set();     // floated by hand in this session
+        // What a lock does not take, see lib/known.js.
+        const known = this._known = layoutStore.known ??= makeKnown();
+        this.floating = known.floating;
+        this.raised = known.raised;
+        this.refused = known.refused;
+        this.forced = known.forced;
+        this._away = known.away;
+        this._splitHome = known.splitHome;
         this.floaters = new Map();     // window on no strip -> its Floater, while a key moves it
-        // window -> the count of minimizes when it was minimized, so that
-        // unminimizeWindow() brings back the last one first.
-        this._minimizedAt = new WeakMap();
-        this._minimizes = 0;
-        // window on no strip -> the place it had before maximize-column
-        // made it fill the view, see _toggleFloatFill.
-        this._floatRestore = new WeakMap();
-        this.raised = new Set();       // put over the other windows by layout.above
         // window -> the dialogs attached to it and to its dialogs, and each
         // of those dialogs -> that window. See Tile._syncDialogs.
         this.attached = new Map();
         this._hosts = new Map();
         this._recentring = new Map();  // window -> id of its size-changed handler, see _floatLate
-        this.refused = new Set();      // did not take the size of a column, see _refusedSize
-        this.forced = new Set();       // tiled by hand against the automatic rules
         this._born = new Map();        // window -> ms when it was created
         this._unmapped = new WeakSet();   // new windows the shell has not mapped yet
-        // The apps of the windows closed last, newest last: {id, monitor}.
-        this._closed = [];
         this._wantOpen = new WeakSet();   // mapped without the shell's animation, not faded in yet
         this._holds = new Map();          // tile -> id of its HOLD_OPEN_MS timeout, see _holdStrip
         this._centred = new WeakSet(); // new floating windows already centred
@@ -4401,7 +4321,6 @@ export class Tiling {
         // Windows that are drawn at full size without the focus too.
         this.fullSize = new Set();
         this._middleId = 0;      // see focusInMiddle
-        this._flying = new Set();   // windows a copy of which moves to their place, see _flyIn
         this.ring = new FocusRing(this);
         this.dropHint = new DropHint();
         // this.glass: the Glass of lib/glass.js, set by lib/kelpshell.js before
@@ -4428,9 +4347,6 @@ export class Tiling {
         this.widths.enable();
         this.session = new Session(this);
         this.session.enable();
-        // window -> the share of the view its column had when it last left a
-        // strip without closing: minimized, floated, set always on top.
-        this._lastWidth = new WeakMap();
 
         this._patchWorkspaceAnimation();
         this._patchMapAnimation();
@@ -4507,14 +4423,6 @@ export class Tiling {
         // window -> key of the monitor it was hidden on, see _rehome.
         this._hiddenOn = new Map();
         this._lighting = new Set();   // slides waiting for a monitor to light, see _whenLit
-        // Kept across a lock, which takes the tiling down while a monitor
-        // can go or come: without them a window whose monitor was
-        // unplugged before a lock stayed on the laptop's screen when the
-        // monitor came back after it.
-        this._away = layoutStore.away ??= new Map();
-        // window -> {key, place, proportion}: a window of a secondary
-        // monitor that became the primary one, see _settleMonitors.
-        this._splitHome = layoutStore.splitHome ??= new Map();
         this._change = null;
         this._settleId = 0;
         // Windows hidden while they wait for _settleMonitors.
@@ -4622,7 +4530,6 @@ export class Tiling {
         if (this._middleId)
             global.display.disconnect(this._middleId);
         this._middleId = 0;
-        this._flying.clear();
         if (this._settleId)
             GLib.source_remove(this._settleId);
         this._settleId = 0;
@@ -4670,16 +4577,11 @@ export class Tiling {
         this._unpatchMapAnimation();
         this.tiles.clear();
         this.strips.clear();
-        this.floating.clear();
-        this.raised.clear();
         this.attached.clear();
         this._hosts.clear();
-        this.refused.clear();
-        this.forced.clear();
         this._born.clear();
         for (const tile of [...this._holds.keys()])
             this._releaseStrip(tile);
-        this._closed = [];
         this._home.clear();
         this._expected = null;
         this._dragPid = 0;
@@ -4691,15 +4593,15 @@ export class Tiling {
     /**
      * What _adopt() needs to build the strips again as they are now: per
      * strip its columns with their windows, widths and heights, the scroll
-     * and the window in focus, and for the whole the current tile and the
-     * windows floated or tiled by hand.
+     * and the window in focus, and for the whole the current tile. What
+     * was done with a window by hand is not in here, see lib/known.js.
      *
      * The order of the columns and their widths are not enough. With
      * those alone every strip would start at scroll 0 after an unlock,
      * with no focus and no current tile, and move to where the focus is
      * on the springs: a full-width window was measured 112 px to the left
-     * of its place in the first frame. A window floated by hand would be
-     * tiled again, and a fullscreen window would leave its strip.
+     * of its place in the first frame. A fullscreen window would leave
+     * its strip.
      */
     _save(kept) {
         const current = this._currentPending ? this._wantCurrent : this.currentTile;
@@ -4730,12 +4632,6 @@ export class Tiling {
                 })),
             })),
             current: current?.win ?? null,
-            floating: [...this.floating],
-            raised: [...this.raised],
-            refused: [...this.refused],
-            forced: [...this.forced],
-            lastWidth: this._lastWidth,
-            closed: this._closed,
             activeMonitor: this._activeMonitor,
         };
     }
@@ -5025,10 +4921,8 @@ export class Tiling {
             this.layoutAll(true);
         }
         for (const tile of this.tiles.values()) {
-            if (tile._missized()) {
-                tile._retries = 0;
-                tile.applyFrame(true);
-            }
+            if (tile.frames.missized)
+                tile.frames.retry();
         }
     }
 
@@ -5116,7 +5010,7 @@ export class Tiling {
         const start = GLib.get_monotonic_time();
         const wait = () => {
             const left = [...from.keys()].filter(tile =>
-                tile._glide === from.get(tile) && !tile._framed());
+                tile._glide === from.get(tile) && !tile.framed);
             if (left.length && GLib.get_monotonic_time() - start < GLIDE_WAIT_MS * 1000)
                 return GLib.SOURCE_CONTINUE;
             this._glideWaitId = 0;
@@ -5185,7 +5079,7 @@ export class Tiling {
             // the tile is drawn at, until it has (size-changed), or until
             // the check of its width. On the spring now, the window would
             // go back towards its old width first.
-            if (tile._fits())
+            if (tile.frames.fits)
                 tile._followSize();
             this.animator.add(tile);
         }
@@ -5618,7 +5512,7 @@ export class Tiling {
             const x = clamp(t.x, area.x, Math.max(area.x, area.x + area.width - t.width));
             config.set_position(x, t.y);
             config.set_size(t.width, t.height);
-            tile._request = {x, y: t.y, width: t.width, height: t.height};
+            tile.frames.given({x, y: t.y, width: t.width, height: t.height});
         } catch (e) {
             console.error(e);
         }
@@ -6029,9 +5923,9 @@ export class Tiling {
         const app = Shell.WindowTracker.get_default().get_window_app(win);
         if (!app || app.is_window_backed())
             return;
-        this._closed.push({id: app.get_id(), monitor: win.get_monitor()});
-        if (this._closed.length > CLOSED_MAX)
-            this._closed.shift();
+        this._known.closed.push({id: app.get_id(), monitor: win.get_monitor()});
+        if (this._known.closed.length > CLOSED_MAX)
+            this._known.closed.shift();
     }
 
     /**
@@ -6042,7 +5936,7 @@ export class Tiling {
      */
     reopenClosed() {
         for (;;) {
-            const closed = this._closed.pop();
+            const closed = this._known.closed.pop();
             if (!closed)
                 return;
             const app = Shell.AppSystem.get_default().lookup_app(closed.id);
@@ -6063,7 +5957,7 @@ export class Tiling {
      */
     _rememberedWidth(win) {
         const ruled = this._rule(win)?.width;
-        return this._lastWidth.get(win) ??
+        return this._known.lastWidth.get(win) ??
             (typeof ruled === 'number' && ruled > 0 ? clamp(ruled, 0.1, 1) : this.widths.get(win));
     }
 
@@ -6182,7 +6076,7 @@ export class Tiling {
         this._releaseStrip(tile);
         const strip = tile.strip;
         if (!closing && tile.column)
-            this._lastWidth.set(win, tile.column.proportion);
+            this._known.lastWidth.set(win, tile.column.proportion);
         // The window that is in view once this one is gone: the one the
         // focus goes to, see _onUnmanaging.
         const stays = strip && tile.column && strip.focus === tile
@@ -6261,19 +6155,9 @@ export class Tiling {
         const live = new Set(wins);
         const saved = layoutStore.savedLayout;
         layoutStore.savedLayout = null;
-        if (saved) {
-            for (const win of saved.floating.filter(w => live.has(w)))
-                this.floating.add(win);
-            for (const win of (saved.raised ?? []).filter(w => live.has(w)))
-                this.raised.add(win);
-            for (const win of (saved.refused ?? []).filter(w => live.has(w)))
-                this.refused.add(win);
-            for (const win of saved.forced.filter(w => live.has(w)))
-                this.forced.add(win);
-            this._lastWidth = saved.lastWidth;
-            this._closed = saved.closed;
+        prune(this._known, live);
+        if (saved)
             this._activeMonitor = saved.activeMonitor;
-        }
         // After a lock the tiles start where they were drawn before it,
         // so a tile moves only if its place has changed: a window was
         // closed or opened while the screen was locked. After any other
@@ -6608,7 +6492,6 @@ export class Tiling {
             (mods & (M.BUTTON1_MASK | M.BUTTON2_MASK | M.BUTTON3_MASK)) !== 0;
     }
 
-    /** The window changed workspace or monitor: move it to that strip. */
     /**
      * A monitor that goes away has its windows remembered with their
      * places on it (_away, see _rehome), and when it comes back, known by
@@ -6651,7 +6534,7 @@ export class Tiling {
                 const actor = win.get_compositor_private();
                 if (actor && !this._settling.has(win)) {
                     this._settling.add(win);
-                    actor.opacity = 0;
+                    hide(actor, 'settling');
                     this.ring.sync();
                 }
                 win.move_to_monitor(monitor);
@@ -6698,7 +6581,7 @@ export class Tiling {
                 from = before[strip.monitor];
             this._settling.add(win);
             this._hiddenOn.set(win, from ?? now[win.get_monitor()] ?? null);
-            actor.opacity = 0;
+            hide(actor, 'settling');
         }
         const strips = [...this.strips.values()];
         // The windows of the strips without workspaces as they were before
@@ -6795,7 +6678,7 @@ export class Tiling {
                     continue;
                 old.remove(tile);
                 tile.placed = false;
-                tile._request = null;
+                tile.frames.forget();
                 this._addSaved(strip, tile,
                     {strip: token, column: e.column, row: e.row, proportion: e.proportion});
                 if (win.has_focus()) {
@@ -6910,10 +6793,10 @@ export class Tiling {
         tile?.strip?.layout(true);
         const actor = win.get_compositor_private();
         const to = this._keyOf(tile?.strip);
-        if (!fly || !this._arriveFrom(win, from, to)) {
-            if (actor)
-                actor.opacity = 255;
-        }
+        if (fly)
+            this._arriveFrom(win, from, to);
+        if (actor)
+            show(actor, 'settling');
         this.ring.sync();
         this._changed();
     }
@@ -6938,39 +6821,36 @@ export class Tiling {
      * workspace's side (_flyIn). The sides come from where the two
      * monitors were before the change, as Mutter moves the ones that stay
      * when one goes. Only a window on the workspace on the screen moves.
-     * Returns whether it slides.
      */
     _arriveFrom(win, fromKey, toKey) {
         if (!fromKey || !toKey || fromKey === toKey)
-            return false;
+            return;
         // Seen where it goes: on a monitor without workspaces, or on the
         // workspace shown. Mutter puts a window on every workspace only
         // after it is on such a monitor, so the strip says where it goes.
         const strip = this.tiles.get(win)?.strip;
         const ws = global.workspace_manager.get_active_workspace();
         if (strip?.workspace && strip.workspace !== ws)
-            return false;
+            return;
         const rects = this._rectsBefore ?? this._monitorRects;
         const from = rects.get(fromKey) ?? this._monitorRects.get(fromKey);
         const to = rects.get(toKey) ?? this._monitorRects.get(toKey);
         if (!from || !to)
-            return false;
+            return;
         const dx = from.x + from.width / 2 - (to.x + to.width / 2);
         const dy = from.y + from.height / 2 - (to.y + to.height / 2);
         const horizontal = Math.abs(dx) >= Math.abs(dy);
         const side = Math.sign(horizontal ? dx : dy) || 1;
         const actor = win.get_compositor_private();
         if (actor && !(this._keysBefore ?? []).includes(toKey)) {
-            actor.opacity = 0;
+            hide(actor, 'dark');
             this._whenLit(win.get_monitor(), () => {
-                if (!this._flyIn(win, side, horizontal))
-                    actor.opacity = 255;
-            }, () => {
-                actor.opacity = 255;
-            }, actor);
-            return true;
+                this._flyIn(win, side, horizontal);
+                this._unhide(win, 'dark');
+            }, () => show(actor, 'dark'), actor);
+            return;
         }
-        return this._flyIn(win, side, horizontal);
+        this._flyIn(win, side, horizontal);
     }
 
     /**
@@ -7037,6 +6917,7 @@ export class Tiling {
         owner.connectObject('destroy', end, entry);
     }
 
+    /** The window changed workspace or monitor: move it to that strip. */
     _rehome(win) {
         const tile = this.tiles.get(win);
         if (!tile || tile.grabbed || this._rehomeHeld)
@@ -7046,7 +6927,7 @@ export class Tiling {
         // went between the Dell and the laptop's screen five times a
         // second, each landing taking it to the strip of the other
         // monitor, whose layout sent it back.
-        if (tile.landedLate()) {
+        if (tile.frames.landedLate) {
             tile.applyFrame(true);
             return;
         }
@@ -7063,7 +6944,7 @@ export class Tiling {
             if (actor && !this._settling.has(win)) {
                 this._settling.add(win);
                 this._hiddenOn.set(win, monitorKeys()[win.get_monitor()] ?? null);
-                actor.opacity = 0;
+                hide(actor, 'settling');
                 this.ring.sync();
                 this._changed();
             }
@@ -7102,20 +6983,20 @@ export class Tiling {
         if (oldKey && !now.includes(oldKey) && !away && old.columns.includes(tile.column))
             this._away.set(win, {key: oldKey, place: old.placeOf(tile), proportion});
         if (old?.columns.includes(tile.column))
-            tile.places.set(old, old.placeOf(tile));
+            notePlace(this._known, win, old.workspace, fromKey, old.placeOf(tile));
         old?.remove(tile);
         // To another workspace of the same monitor, the window glides from
         // where it is drawn to its new place while the workspaces slide. On
         // another monitor it starts at its new place.
         if (old?.monitor !== strip.monitor)
             tile.placed = false;
-        tile._request = null;
+        tile.frames.forget();
         // Back on a workspace it has been on, it takes the place it had
         // there. On one it has not been on it goes right of the column
         // that had the focus there. A window sent down and up again went
         // to the end of the strip it came from: that strip has no focus
         // once its focused window has left.
-        let place = old?.monitor === strip.monitor ? tile.places.get(strip) : null;
+        let place = old?.monitor === strip.monitor ? placeOn(this._known, win, strip.workspace, key) : null;
         let width = proportion;
         const home = away && key === away.key;
         if (home) {
@@ -7150,7 +7031,7 @@ export class Tiling {
     _onMinimized(win) {
         this.floaters.get(win)?.stop();
         if (win.minimized)
-            this._minimizedAt.set(win, ++this._minimizes);
+            this._known.minimizedAt.set(win, ++this._known.minimizes);
         if (win.minimized)
             this._untrack(win, true);
         else
@@ -7171,7 +7052,7 @@ export class Tiling {
             return;
         }
         if (!win.is_fullscreen()) {
-            tile._request = null;
+            tile.frames.forget();
             // Nothing is over a fullscreen window any more.
             for (const other of tile.strip?.tiles ?? [])
                 other.cameFrom = null;
@@ -7227,7 +7108,7 @@ export class Tiling {
             }
             return GLib.SOURCE_REMOVE;
         });
-        tile._request = null;
+        tile.frames.forget();
         // A window that is still opening asks for the maximized state it
         // had when it last closed. GNOME Settings sends 10 such requests in
         // the 8 ms after its first configure. Each toggled the column, so
@@ -7303,7 +7184,7 @@ export class Tiling {
         if (drag.sunk && actor) {
             actor.remove_all_transitions();
             actor.set_scale(1, 1);
-            actor.opacity = 255;
+            show(actor, 'drag');
         }
     }
 
@@ -7327,10 +7208,11 @@ export class Tiling {
                 clamp((px - ax) / Math.max(1, aw), 0, 1),
                 clamp((py - ay) / Math.max(1, ah), 0, 1));
             actor.ease({
-                scale_x: 0.08, scale_y: 0.08, opacity: 0,
+                scale_x: 0.08, scale_y: 0.08,
                 duration: 180,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
+            hide(actor, 'drag', 180, Clutter.AnimationMode.EASE_OUT_CUBIC);
             const app = Shell.WindowTracker.get_default().get_window_app(drag.tile.win);
             drag.icon = app
                 ? app.create_icon_texture(SUNK_ICON_SIZE)
@@ -7338,13 +7220,15 @@ export class Tiling {
             drag.icon.reactive = false;
             drag.icon.opacity = 0;
             Main.uiGroup.add_child(drag.icon);
+            setLayer(drag.icon, 'dragged');
             drag.icon.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         } else {
             actor.ease({
-                scale_x: 1, scale_y: 1, opacity: 255,
+                scale_x: 1, scale_y: 1,
                 duration: 160,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
+            show(actor, 'drag', 160, Clutter.AnimationMode.EASE_OUT_CUBIC);
             drag.icon?.destroy();
             drag.icon = null;
         }
@@ -7560,7 +7444,7 @@ export class Tiling {
         const held = tile.heldRect();
         tile.releaseResize();
         tile.grabbed = false;
-        tile._request = null;
+        tile.frames.forget();
         const drag = this._drag?.tile === tile ? this._drag : null;
         this._drag = null;
         win.disconnectObject(this.dropHint);
@@ -8283,12 +8167,12 @@ export class Tiling {
         const fills = rect => b.width - rect.width <= FULL_SLACK * b.width &&
             b.height - rect.height <= FULL_SLACK * b.height;
         if (!fills(r)) {
-            this._floatRestore.set(win, r);
+            this._known.floatRestore.set(win, r);
             this._floatTo(win, {x: b.x, y: b.y, width: b.width, height: b.height});
             return;
         }
-        const saved = this._floatRestore.get(win);
-        this._floatRestore.delete(win);
+        const saved = this._known.floatRestore.get(win);
+        this._known.floatRestore.delete(win);
         const area = b.strip.area;
         const size = saved && !fills(saved)
             ? saved : {width: area.width * 0.55, height: area.height * 0.7};
@@ -8682,9 +8566,7 @@ export class Tiling {
             return false;
         const monitor = global.display.get_monitor_geometry(win.get_monitor());
         const {clone, cut} = this._copyOn(actor, monitor);
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
-        this._flying.add(win);
+        hide(actor, clone);
         this.ring.sync();
         const place = () => this._copyPlace(win, monitor);
         const start = place();
@@ -8712,8 +8594,7 @@ export class Tiling {
             cut.destroy();
             if (gone)
                 return;
-            actor.opacity = 255;
-            this._landed(win);
+            this._unhide(win, clone);
         });
         actor.connectObject('destroy', () => {
             gone = true;
@@ -8724,13 +8605,13 @@ export class Tiling {
     }
 
     /**
-     * A copy of win has landed at its place and the window is drawn again:
-     * the focus ring, kept off it while the copy moved, comes back on it.
+     * reason hides win no more (lib/veil.js), as when a copy of it has
+     * landed at its place. The focus ring, kept off it meanwhile, comes back.
      */
-    _landed(win) {
-        // Emptied when the extension is disabled, with the ring gone.
-        if (!this._flying.delete(win))
-            return;
+    _unhide(win, reason, ms = 0) {
+        const actor = win.get_compositor_private();
+        if (actor)
+            show(actor, reason, ms);
         this.ring.sync();
     }
 
@@ -8838,9 +8719,9 @@ export class Tiling {
         tile.leftFrom = shown ? this._copyPlace(win, {x: 0, y: 0}, false) : null;
         tile.leftWorkspace = !shown && !win.is_on_all_workspaces()
             ? win.get_workspace()?.index() ?? -1 : -1;
-        tile.arriving = true;
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
+        // Each time another one: what waits for an earlier move ends nothing.
+        tile.arriving = {};
+        hide(actor, 'arriving');
     }
 
     /**
@@ -8879,9 +8760,11 @@ export class Tiling {
         else if (tile.strip && fromWs >= 0 && shown)
             moving = this._flyIn(win, Math.sign(fromWs - active));
         if (moving) {
-            tile.arriving = false;
+            tile.arriving = null;
+            this._unhide(win, 'arriving');
             return;
         }
+        const arriving = tile.arriving;
         let id = 0;
         actor.connectObject('destroy', () => {
             if (id)
@@ -8890,16 +8773,10 @@ export class Tiling {
         }, tile);
         id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ARRIVE_HIDE_MS, () => {
             id = 0;
-            tile.arriving = false;
-            if (!tile.strip) {
-                actor.opacity = 255;
+            if (tile.arriving !== arriving)
                 return GLib.SOURCE_REMOVE;
-            }
-            actor.ease({
-                opacity: 255,
-                duration: ARRIVE_FADE_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            tile.arriving = null;
+            this._unhide(win, 'arriving', tile.strip ? ARRIVE_FADE_MS : 0);
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -8925,9 +8802,7 @@ export class Tiling {
         const clone = new Clutter.Clone({source, reactive: false});
         Main.layoutManager.uiGroup.add_child(clone);
         this._holdScanout(clone);
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
-        this._flying.add(win);
+        hide(actor, clone);
         this.ring.sync();
         const timeline = new Clutter.Timeline({actor: clone, duration: FLY_IN_MS * St.Settings.get().slow_down_factor});
         timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
@@ -8948,12 +8823,10 @@ export class Tiling {
             clone.destroy();
             if (gone)
                 return;
-            actor.opacity = 255;
-            this._landed(win);
+            this._unhide(win, clone);
         });
         actor.connectObject('destroy', () => {
             gone = true;
-            this._flying.delete(win);
             timeline.stop();
         }, clone);
         timeline.start();
@@ -9122,9 +8995,8 @@ export class Tiling {
         for (const tile of tiles) {
             if (moved.includes(tile) || !tile.arriving)
                 continue;
-            tile.arriving = false;
-            if (tile.actor)
-                tile.actor.opacity = 255;
+            tile.arriving = null;
+            this._unhide(tile.win, 'arriving');
         }
         const lead = moved[0];
         if (!lead)
@@ -9590,7 +9462,7 @@ export class Tiling {
         const win = workspace.list_windows()
             .filter(w => w.minimized && w.get_window_type() === Meta.WindowType.NORMAL &&
                 !w.skip_taskbar && !this.dropdown?.is(w))
-            .sort((a, b) => ((this._minimizedAt.get(b) ?? 0) - (this._minimizedAt.get(a) ?? 0)) ||
+            .sort((a, b) => ((this._known.minimizedAt.get(b) ?? 0) - (this._known.minimizedAt.get(a) ?? 0)) ||
                 b.get_user_time() - a.get_user_time())[0];
         if (win)
             Main.activateWindow(win);
@@ -9658,16 +9530,9 @@ export class Tiling {
     /** While a copy of a window moves, the window and its ring are not drawn. */
     holdFlying(win, on) {
         const actor = win.get_compositor_private();
-        if (actor) {
-            actor.remove_transition('opacity');
-            actor.opacity = on ? 0 : 255;
-        }
-        if (on) {
-            this._flying.add(win);
-            this.ring.sync();
-        } else {
-            this._landed(win);
-        }
+        if (actor)
+            (on ? hide : show)(actor, 'copy');
+        this.ring.sync();
     }
 
     closeWindow() {
