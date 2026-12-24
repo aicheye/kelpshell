@@ -1,7 +1,10 @@
 # shellcheck shell=bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# What the smoke tests share: dev/smoke.sh and dev/smoke-motion.sh source it
-# with KELP_TEST_NAME set.
+# What the smoke tests share: each dev/smoke*.sh sources it with
+# KELP_TEST_NAME set.
+
+# The variables are for the scripts that source this.
+# shellcheck disable=SC2034
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 UUID="kelpshell@aicheye"

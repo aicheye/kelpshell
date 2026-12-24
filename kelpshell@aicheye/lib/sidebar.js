@@ -459,10 +459,11 @@ class KelpCardColumn extends St.BoxLayout {
 
     _stack(width) {
         const children = this.get_children().filter(child => child.visible);
-        return {children, ...stackAt(children.map(child => {
+        const parts = children.map(child => {
             const [, height] = child.get_preferred_height(width);
             return {from: height, to: height, fromGap: 0, gap: 0};
-        }), 1)};
+        });
+        return {children, ...stackAt(parts, 1)};
     }
 
     vfunc_get_preferred_height(forWidth) {

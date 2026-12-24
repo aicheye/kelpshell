@@ -27,7 +27,8 @@ class Group {
 
     _move(actor, sibling, above) {
         this.children.splice(this.children.indexOf(actor), 1);
-        const at = sibling ? this.children.indexOf(sibling) + above : above ? this.children.length : 0;
+        const end = above ? this.children.length : 0;
+        const at = sibling ? this.children.indexOf(sibling) + above : end;
         this.children.splice(at, 0, actor);
     }
 

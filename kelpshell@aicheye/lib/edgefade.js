@@ -265,8 +265,8 @@ export class EdgeFade {
         if (!this.actor)
             return;
         setLayer(this.actor, state ? 'overview-darkening' : 'darkening');
-        setLayer(this.frost, state === 'closing' ? 'overview-closing-blur'
-            : state ? 'overview-blur' : 'blur');
+        const blurs = {open: 'overview-blur', closing: 'overview-closing-blur'};
+        setLayer(this.frost, blurs[state] ?? 'blur');
     }
 
     /**

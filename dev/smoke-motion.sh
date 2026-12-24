@@ -88,7 +88,7 @@ check "and once it is closed" "!kelp.overview.isOpen && !kelp.overview._base && 
 
 if [[ -n "${KELP_FAKES:-}" ]]; then
     # A window hidden for another reason stays so through a lock (lib/veil.js).
-    js "globalThis.__h = $TILES[0].win; kelp.tiling.holdFlying(__h, true)"
+    js "globalThis.__h = ${TILES}[0].win; kelp.tiling.holdFlying(__h, true)"
     js "globalThis.__places = new Map($TILES.map(t => [t.win, t.win.get_frame_rect()]))"
     js "Main.screenShield.lock(true)"
     check "the screen locks" "Main.sessionMode.isLocked && kelp._lockOn && !kelp._locking"

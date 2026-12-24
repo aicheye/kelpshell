@@ -681,9 +681,8 @@ class Pods {
     /** BlueZ's audio stream to the AirPods stopped or went away. */
     transportLost() {
         if (this.open && this._manager.switching && this._manager.playsTo(this) &&
-            !this._manager.restarting) {
+            !this._manager.restarting)
             this._handoff.transportLost();
-        }
     }
 
     /** The name of the other device the AirPods are with, or null. */
