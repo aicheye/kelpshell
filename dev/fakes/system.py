@@ -8,7 +8,8 @@ talks to a pair of AirPods Pro 2 that this plays. Not for a real system bus.
 
 The messages of the AirPods are those lib/airpods.js describes. A test drives
 them over D-Bus, at org.bluez /fake org.kelpshell.Fake:
-  Reset()       as at the start
+  Reset()       as at the start: the AirPods are not paired yet
+  Pair()        they are paired: their services, then their model, are known
   Send(s)       the AirPods send these bytes, in hex
   Sent() -> as  what they were sent since the last call, in hex
   Case(b, b)    an advertisement: the lid is open, both buds are inside
@@ -24,7 +25,9 @@ from gi.repository import GLib
 
 PROPERTIES = "org.freedesktop.DBus.Properties"
 AAP = "74ec2172-0bad-4d01-8f77-997b2be0722a"
-ADAPTER = "/org/bluez/hci0"
+# The AirPods are with the second of two adapters.
+OTHER_ADAPTER = "/org/bluez/hci0"
+ADAPTER = "/org/bluez/hci1"
 PODS = ADAPTER + "/dev_00_11_22_33_44_55"
 ADVERT = ADAPTER + "/dev_4A_11_22_B9_FB_3C"
 # The address of ADVERT is made with this IRK, and the battery (left 80,
@@ -168,14 +171,20 @@ class Root(dbus.service.Object):
     def GetManagedObjects(self):
         return dbus.Dictionary({dbus.ObjectPath(o.path): dbus.Dictionary(
             {o.interface: variant_dict(o.values)}, signature="sa{sv}")
-            for o in (adapter, pods, advert)}, signature="oa{sa{sv}}")
+            for o in (other_adapter, adapter, pods, advert)}, signature="oa{sa{sv}}")
 
 
 class Fake(dbus.service.Object):
     @dbus.service.method("org.kelpshell.Fake")
     def Reset(self):
         pods.Disconnect()
+        pods.change({"Paired": False, "UUIDs": dbus.Array([], signature="s"), "Modalias": ""})
         advert.values.pop("ManufacturerData", None)
+
+    @dbus.service.method("org.kelpshell.Fake")
+    def Pair(self):
+        pods.change({"Paired": True, "UUIDs": dbus.Array([AAP], signature="s")})
+        pods.change({"Modalias": "bluetooth:v004Cp2014d0100"})
 
     @dbus.service.method("org.kelpshell.Fake", in_signature="s")
     def Send(self, text):
@@ -200,15 +209,19 @@ names = [dbus.service.BusName(n, bus) for n in ("org.gnome.DisplayManager", "org
 gdm = DisplayManager(bus, "/org/gnome/DisplayManager/Manager", "org.gnome.DisplayManager.Manager",
                      {"Version": "51.0"})
 manager = Profiles(bus, "/org/bluez")
+other_adapter = Adapter(bus, OTHER_ADAPTER, "org.bluez.Adapter1", {
+    "Address": "02:00:00:00:00:02", "Alias": "other", "Name": "other", "Powered": True,
+    "PowerState": "on", "Discovering": False, "UUIDs": dbus.Array([], signature="s"),
+})
 adapter = Adapter(bus, ADAPTER, "org.bluez.Adapter1", {
     "Address": "02:00:00:00:00:01", "Alias": "test", "Name": "test", "Powered": True,
     "PowerState": "on", "Discovering": False, "UUIDs": dbus.Array([], signature="s"),
 })
 pods = AirPods(bus, PODS, "org.bluez.Device1", {
     "Address": "00:11:22:33:44:55", "Alias": "Test AirPods", "Name": "Test AirPods",
-    "Adapter": dbus.ObjectPath(ADAPTER), "Paired": True, "Trusted": True, "Connected": False,
-    "ServicesResolved": False, "Modalias": "bluetooth:v004Cp2014d0100",
-    "UUIDs": dbus.Array([AAP], signature="s"),
+    "Adapter": dbus.ObjectPath(ADAPTER), "Paired": False, "Trusted": True, "Connected": False,
+    "ServicesResolved": False, "Modalias": "",
+    "UUIDs": dbus.Array([], signature="s"),
 })
 advert = Object(bus, ADVERT, "org.bluez.Device1", {
     "Address": "4A:11:22:B9:FB:3C", "AddressType": "random", "Alias": "4A-11-22-B9-FB-3C",

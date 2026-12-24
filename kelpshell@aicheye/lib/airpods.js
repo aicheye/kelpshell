@@ -434,6 +434,11 @@ const ADVERT_CONNECT_MS = 15000;
 const STUCK_MS = 8000;
 const STUCK_AGAIN_MS = 60000;
 
+/** The object path of the adapter that a device's path is under. */
+function adapterOf(path) {
+    return path.slice(0, path.lastIndexOf('/'));
+}
+
 // Every step of a connection, for finding out why AirPods went elsewhere.
 function log(message) {
     debug(`AirPods: ${message}`);
@@ -543,10 +548,7 @@ class Pods {
         /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
         this.advert = null;
         this._reset();
-        const modalias = this._get('Modalias') ?? '';
-        const match = /p([0-9a-f]{4})/i.exec(modalias);
-        this.product = match ? parseInt(match[1], 16) : 0;
-        this.model = MODELS.find(m => m.products.includes(this.product)) ?? null;
+        this.readModel();
 
         this._handoff = new Handoff(this.owner, {
             pause: then => manager.pauseFor('handoff', then),
@@ -567,6 +569,13 @@ class Pods {
             setOutput: volume => manager.setOutputOf(this, volume),
             send: (level, force) => manager.sendVolume(this, level, force),
         });
+    }
+
+    /** The model, from the product id, which BlueZ may learn after the services. */
+    readModel() {
+        const match = /p([0-9a-f]{4})/i.exec(this._get('Modalias') ?? '');
+        this.product = match ? parseInt(match[1], 16) : 0;
+        this.model = MODELS.find(m => m.products.includes(this.product)) ?? this.model ?? null;
     }
 
     _reset() {
@@ -1164,7 +1173,7 @@ class Pods {
         let source = 'none';
         if (type !== 0x00) {
             const address = addressOf(b.slice(6, 12).reverse());
-            source = address === this._manager.adapterAddress ? 'computer' : 'other';
+            source = address === this._manager.addressFor(this) ? 'computer' : 'other';
         }
         const was = this.owner.report(source);
         if (source !== was)
@@ -1202,7 +1211,7 @@ class Pods {
             `${h.address} status ${h.status} flags ${h.flags}`).join(', ') || 'none'}`);
         if (!this._manager.switching)
             return;
-        this.owner.hosts(hosts, this._manager.adapterAddress);
+        this.owner.hosts(hosts, this._manager.addressFor(this));
         this._tipi.hostsChanged();
     }
 
@@ -1401,7 +1410,6 @@ export class AirPods {
         // lowered to: {sink, before, lowered}.
         this._ducked = null;
         this._keys = {};
-        this.adapterAddress = '';
         this._adapterPath = null;
         this._scanning = false;
         // How the scan runs: 'monitor', 'discovery' or null.
@@ -1478,8 +1486,8 @@ export class AirPods {
                             this._adapterLost();
                         this._remove(object.get_object_path());
                     },
-                    'interface-proxy-properties-changed', (_m, _o, proxy, changed) =>
-                        this._propertiesChanged(proxy, changed),
+                    'interface-proxy-properties-changed', (_m, object, proxy, changed) =>
+                        this._propertiesChanged(object, proxy, changed),
                     this);
                 for (const object of this._objects.get_objects())
                     this._add(object);
@@ -1641,7 +1649,6 @@ export class AirPods {
         const adapter = object.get_interface('org.bluez.Adapter1');
         if (adapter && !this._adapterPath) {
             this._adapterPath = object.get_object_path();
-            this.adapterAddress = adapter.get_cached_property('Address')?.deepUnpack() ?? '';
             if (this._objects)
                 this._syncScan();
         }
@@ -1659,16 +1666,35 @@ export class AirPods {
             return;
         const pods = new Pods(this, path, proxy);
         this._pods.set(path, pods);
+        if (this._pods.size === 1)
+            this._useAdapter(adapterOf(path));
         proxy.connectObject('g-properties-changed', (_p, changed) => {
             const names = Object.keys(changed.deepUnpack());
             if (names.includes('Connected') || names.includes('ServicesResolved'))
                 pods.syncConnected();
-            if (names.includes('Alias'))
+            if (names.includes('Modalias'))
+                pods.readModel();
+            if (names.includes('Alias') || names.includes('Modalias'))
                 this.changed(pods);
         }, pods);
         if (this._registered)
             pods.syncConnected();
         this._syncScan();
+    }
+
+    /** Scan with the adapter the AirPods are paired with, where there are several. */
+    _useAdapter(path) {
+        if (path === this._adapterPath)
+            return;
+        this._stopScan();
+        this._adapterPath = path;
+        this._monitors = null;
+    }
+
+    /** The address of the adapter the AirPods are paired with: this computer, to them. */
+    addressFor(pods) {
+        return this._objects?.get_object(adapterOf(pods.path))?.get_interface('org.bluez.Adapter1')
+            ?.get_cached_property('Address')?.deepUnpack() ?? '';
     }
 
     /**
@@ -1707,7 +1733,7 @@ export class AirPods {
         return !!sink && Volume.getMixerControl().get_default_sink() === sink;
     }
 
-    _propertiesChanged(proxy, changed) {
+    _propertiesChanged(object, proxy, changed) {
         if (proxy.get_interface_name() === 'org.bluez.MediaTransport1') {
             const props = changed.deepUnpack();
             const state = props.State?.deepUnpack();
@@ -1725,6 +1751,9 @@ export class AirPods {
         if (proxy.get_interface_name() !== 'org.bluez.Device1')
             return;
         const names = Object.keys(changed.deepUnpack());
+        // AirPods that are being paired get their UUIDs after they appear.
+        if (names.includes('UUIDs'))
+            this._add(object);
         if (names.includes('ManufacturerData') || names.includes('RSSI'))
             this._maybeAdvert(proxy);
     }

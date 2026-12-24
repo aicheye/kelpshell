@@ -158,7 +158,11 @@ fi
 
 if [[ -n "${KELP_FAKES:-}" ]]; then
     pods='kelp.airpods.all[0]'
-    check "the paired AirPods are known" "$pods?.model.name === 'AirPods Pro 2' && !$pods.open"
+    check "AirPods that are not paired are not known" "kelp.airpods.all.length === 0"
+    fake Pair > /dev/null
+    check "AirPods paired while the shell runs are known" "$pods?.model?.name === 'AirPods Pro 2' && !$pods.open"
+    check "the adapter they are paired with looks for them" "kelp.airpods._scanning &&
+        kelp.airpods._adapterPath === '/org/bluez/hci1'"
     js "$pods.connect()"
     check "they connect, with battery and ears" "$pods.open && $pods.inEar === 2 &&
         $pods.battery.left.level === 80 && $pods.battery.right.level === 70 && $pods.battery.case.charging"
