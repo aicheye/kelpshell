@@ -165,9 +165,11 @@
    fingerprint.js draws it). Red for a finger that does not match, the
    accent for one that does. */
 .kelp-lock .kelp-lock-method {
-  width: 36px; /* own: large enough for its ridges at a scale of 1 */
-  height: 36px;
-  margin-top: $space-7;
+  /* own: 36px, large enough for its ridges at a scale of 1, and 4px on each
+     side for its shadow. The margins around it are 4px less for that. */
+  width: 44px;
+  height: 44px;
+  margin-top: $space-7 - $space-2;
   color: rgba(255, 255, 255, 0.92);
   -kelp-fail-color: #ff7b72;
   -kelp-done-color: -st-accent-color;
@@ -177,7 +179,7 @@
 /* The shell keeps 2.75em for the message. One line here. */
 .kelp-lock .login-dialog-message,
 .kelp-lock .login-dialog-message-hint {
-  margin-top: $space-5;
+  margin-top: $space-4;
   min-height: 16px;
   font-size: $text-body;
   font-weight: 500;
@@ -192,7 +194,7 @@
 /* Its room over the text is padding: the shell gives the label a height of
    0 while it is not shown, and a margin would stay. */
 .kelp-lock .caps-lock-warning-label {
-  padding: $space-5 0 0 0;
+  padding: $space-4 0 $space-2 0;
   font-size: $text-body;
 }
 /* The entry: a quarter black on the wallpaper, a light hairline, and the
