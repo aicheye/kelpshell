@@ -18,6 +18,7 @@
 // before it lacks in a new file, and add that to PATCHES.
 
 import Cogl from 'gi://Cogl';
+import Gio from 'gi://Gio';
 
 import {PACKAGE_VERSION} from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -95,6 +96,23 @@ const tools = {
     },
 };
 
+/**
+ * GNOME's own icons where the session has others: Ubuntu's has Yaru's in
+ * place of the shell's. The resource registered last is the one used.
+ */
+function useStockIcons() {
+    if (!Main.sessionMode.iconsResourceName ||
+        Main.sessionMode.iconsResourceName === 'gnome-shell-icons.gresource')
+        return;
+    try {
+        const icons = Gio.Resource.load(`${global.datadir}/gnome-shell-icons.gresource`);
+        icons._register();
+        undo.push(() => icons._unregister());
+    } catch (e) {
+        console.warn(`kelpshell: GNOME's icons: ${e.message}`);
+    }
+}
+
 /** Before anything else of the extension. path: the folder of the extension. */
 export function enableCompat(path) {
     disableCompat();
@@ -105,6 +123,7 @@ export function enableCompat(path) {
         WorkspaceBackground: WorkspaceAnimation.WorkspaceBackground,
         login: null,   // see gnome50.js
     });
+    useStockIcons();
     if (GNOME > 50) {
         tools.whenLoaded('gdm/authServices.js', ({AuthServices}) =>
             tools.whenLoaded('gdm/userVerifier.js', ({MessageType}) => {

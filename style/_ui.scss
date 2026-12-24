@@ -199,14 +199,13 @@
   font-feature-settings: "tnum";
 }
 /* The account button of Control Center (lib/control.js): the user's
-   picture fills the round button; without one, the shell's person glyph. */
+   picture fills the round button. Without one it has a glyph as the others. */
 .kelp-account-button {
   padding: 0;
 }
 .kelp-account-picture {
   icon-size: $tile-icon;
   border-radius: $radius-pill;
-  color: $icon;
 }
 /* The row that leads back from a page. */
 .kelp-row-back .kelp-row-title {
