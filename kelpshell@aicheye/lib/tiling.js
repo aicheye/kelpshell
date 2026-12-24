@@ -36,6 +36,7 @@ import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
 import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
+import {hide, isFadingIn, isHidden, show} from './veil.js';
 
 const MIN_COLUMN_WIDTH = 160;
 const MIN_PROPORTION = 0.1;
@@ -480,7 +481,7 @@ class Tile {
         // Where the tile was on each strip it has left, see Strip.placeOf.
         this.places = new WeakMap();
         this.placed = false;
-        this.arriving = false;  // sent from another monitor by a drop, see Tiling._leaveFor
+        this.arriving = null;   // sent from another monitor by a drop, see Tiling._leaveFor
         this.leftFrom = null;   // where it was drawn when sent to another monitor, see Tiling._leaveFor
         this.leftWorkspace = -1; // the workspace not on the screen it was sent from, see Tiling._leaveFor
         this.centre = false;    // goes to the middle of the view when it takes the focus, see Tiling.centreOn
@@ -907,12 +908,8 @@ class Tile {
         this.shrink.set(target + OPEN_SHRINK);
         this.shrink.target = target;
         this.wm.animator.add(this);
-        actor.opacity = 0;
-        actor.ease({
-            opacity: 255,
-            duration: OPEN_MS,
-            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-        });
+        hide(actor, 'opening');
+        show(actor, 'opening', OPEN_MS);
         this.sync();
     }
 
@@ -4110,8 +4107,8 @@ class FocusRing {
         // covered: the window picker of lib/shot.js draws the ring itself.
         if (!win || this.hidden || this.covered || !this.wm.config.values.focusRing.enabled)
             return false;
-        if (win.is_fullscreen() || win.minimized || this._held() || this.wm._flying?.has(win) ||
-            this.wm._settling?.has(win))
+        if (win.is_fullscreen() || win.minimized || this._held() ||
+            isHidden(win.get_compositor_private()))
             return false;
         // A window that is recorded or shared has the outline of
         // lib/privacy.js on it, with the focus and without.
@@ -4124,6 +4121,9 @@ class FocusRing {
 
     /** Follow the window: its strip position if tiled, else its frame. */
     sync() {
+        // A copy of a window can land after the extension is disabled.
+        if (this._destroyed)
+            return;
         if (!this._wanted()) {
             this.actor.hide();
             return;
@@ -4155,7 +4155,7 @@ class FocusRing {
         // the monitor. It fades in too, and is not there before the window.
         if (hidden && this.actor.visible) {
             const actor = this.win.get_compositor_private();
-            if (actor?.get_transition('opacity') && actor.opacity < 255)
+            if (actor && isFadingIn(actor))
                 this._fadeIn();
         }
     }
@@ -4401,7 +4401,6 @@ export class Tiling {
         // Windows that are drawn at full size without the focus too.
         this.fullSize = new Set();
         this._middleId = 0;      // see focusInMiddle
-        this._flying = new Set();   // windows a copy of which moves to their place, see _flyIn
         this.ring = new FocusRing(this);
         this.dropHint = new DropHint();
         // this.glass: the Glass of lib/glass.js, set by lib/kelpshell.js before
@@ -4622,7 +4621,6 @@ export class Tiling {
         if (this._middleId)
             global.display.disconnect(this._middleId);
         this._middleId = 0;
-        this._flying.clear();
         if (this._settleId)
             GLib.source_remove(this._settleId);
         this._settleId = 0;
@@ -6608,7 +6606,6 @@ export class Tiling {
             (mods & (M.BUTTON1_MASK | M.BUTTON2_MASK | M.BUTTON3_MASK)) !== 0;
     }
 
-    /** The window changed workspace or monitor: move it to that strip. */
     /**
      * A monitor that goes away has its windows remembered with their
      * places on it (_away, see _rehome), and when it comes back, known by
@@ -6651,7 +6648,7 @@ export class Tiling {
                 const actor = win.get_compositor_private();
                 if (actor && !this._settling.has(win)) {
                     this._settling.add(win);
-                    actor.opacity = 0;
+                    hide(actor, 'settling');
                     this.ring.sync();
                 }
                 win.move_to_monitor(monitor);
@@ -6698,7 +6695,7 @@ export class Tiling {
                 from = before[strip.monitor];
             this._settling.add(win);
             this._hiddenOn.set(win, from ?? now[win.get_monitor()] ?? null);
-            actor.opacity = 0;
+            hide(actor, 'settling');
         }
         const strips = [...this.strips.values()];
         // The windows of the strips without workspaces as they were before
@@ -6910,10 +6907,10 @@ export class Tiling {
         tile?.strip?.layout(true);
         const actor = win.get_compositor_private();
         const to = this._keyOf(tile?.strip);
-        if (!fly || !this._arriveFrom(win, from, to)) {
-            if (actor)
-                actor.opacity = 255;
-        }
+        if (fly)
+            this._arriveFrom(win, from, to);
+        if (actor)
+            show(actor, 'settling');
         this.ring.sync();
         this._changed();
     }
@@ -6938,39 +6935,36 @@ export class Tiling {
      * workspace's side (_flyIn). The sides come from where the two
      * monitors were before the change, as Mutter moves the ones that stay
      * when one goes. Only a window on the workspace on the screen moves.
-     * Returns whether it slides.
      */
     _arriveFrom(win, fromKey, toKey) {
         if (!fromKey || !toKey || fromKey === toKey)
-            return false;
+            return;
         // Seen where it goes: on a monitor without workspaces, or on the
         // workspace shown. Mutter puts a window on every workspace only
         // after it is on such a monitor, so the strip says where it goes.
         const strip = this.tiles.get(win)?.strip;
         const ws = global.workspace_manager.get_active_workspace();
         if (strip?.workspace && strip.workspace !== ws)
-            return false;
+            return;
         const rects = this._rectsBefore ?? this._monitorRects;
         const from = rects.get(fromKey) ?? this._monitorRects.get(fromKey);
         const to = rects.get(toKey) ?? this._monitorRects.get(toKey);
         if (!from || !to)
-            return false;
+            return;
         const dx = from.x + from.width / 2 - (to.x + to.width / 2);
         const dy = from.y + from.height / 2 - (to.y + to.height / 2);
         const horizontal = Math.abs(dx) >= Math.abs(dy);
         const side = Math.sign(horizontal ? dx : dy) || 1;
         const actor = win.get_compositor_private();
         if (actor && !(this._keysBefore ?? []).includes(toKey)) {
-            actor.opacity = 0;
+            hide(actor, 'dark');
             this._whenLit(win.get_monitor(), () => {
-                if (!this._flyIn(win, side, horizontal))
-                    actor.opacity = 255;
-            }, () => {
-                actor.opacity = 255;
-            }, actor);
-            return true;
+                this._flyIn(win, side, horizontal);
+                this._unhide(win, 'dark');
+            }, () => show(actor, 'dark'), actor);
+            return;
         }
-        return this._flyIn(win, side, horizontal);
+        this._flyIn(win, side, horizontal);
     }
 
     /**
@@ -7037,6 +7031,7 @@ export class Tiling {
         owner.connectObject('destroy', end, entry);
     }
 
+    /** The window changed workspace or monitor: move it to that strip. */
     _rehome(win) {
         const tile = this.tiles.get(win);
         if (!tile || tile.grabbed || this._rehomeHeld)
@@ -7063,7 +7058,7 @@ export class Tiling {
             if (actor && !this._settling.has(win)) {
                 this._settling.add(win);
                 this._hiddenOn.set(win, monitorKeys()[win.get_monitor()] ?? null);
-                actor.opacity = 0;
+                hide(actor, 'settling');
                 this.ring.sync();
                 this._changed();
             }
@@ -7303,7 +7298,7 @@ export class Tiling {
         if (drag.sunk && actor) {
             actor.remove_all_transitions();
             actor.set_scale(1, 1);
-            actor.opacity = 255;
+            show(actor, 'drag');
         }
     }
 
@@ -7327,10 +7322,11 @@ export class Tiling {
                 clamp((px - ax) / Math.max(1, aw), 0, 1),
                 clamp((py - ay) / Math.max(1, ah), 0, 1));
             actor.ease({
-                scale_x: 0.08, scale_y: 0.08, opacity: 0,
+                scale_x: 0.08, scale_y: 0.08,
                 duration: 180,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
+            hide(actor, 'drag', 180, Clutter.AnimationMode.EASE_OUT_CUBIC);
             const app = Shell.WindowTracker.get_default().get_window_app(drag.tile.win);
             drag.icon = app
                 ? app.create_icon_texture(SUNK_ICON_SIZE)
@@ -7341,10 +7337,11 @@ export class Tiling {
             drag.icon.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         } else {
             actor.ease({
-                scale_x: 1, scale_y: 1, opacity: 255,
+                scale_x: 1, scale_y: 1,
                 duration: 160,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
+            show(actor, 'drag', 160, Clutter.AnimationMode.EASE_OUT_CUBIC);
             drag.icon?.destroy();
             drag.icon = null;
         }
@@ -8682,9 +8679,7 @@ export class Tiling {
             return false;
         const monitor = global.display.get_monitor_geometry(win.get_monitor());
         const {clone, cut} = this._copyOn(actor, monitor);
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
-        this._flying.add(win);
+        hide(actor, clone);
         this.ring.sync();
         const place = () => this._copyPlace(win, monitor);
         const start = place();
@@ -8712,8 +8707,7 @@ export class Tiling {
             cut.destroy();
             if (gone)
                 return;
-            actor.opacity = 255;
-            this._landed(win);
+            this._unhide(win, clone);
         });
         actor.connectObject('destroy', () => {
             gone = true;
@@ -8724,13 +8718,13 @@ export class Tiling {
     }
 
     /**
-     * A copy of win has landed at its place and the window is drawn again:
-     * the focus ring, kept off it while the copy moved, comes back on it.
+     * reason hides win no more (lib/veil.js), as when a copy of it has
+     * landed at its place. The focus ring, kept off it meanwhile, comes back.
      */
-    _landed(win) {
-        // Emptied when the extension is disabled, with the ring gone.
-        if (!this._flying.delete(win))
-            return;
+    _unhide(win, reason, ms = 0) {
+        const actor = win.get_compositor_private();
+        if (actor)
+            show(actor, reason, ms);
         this.ring.sync();
     }
 
@@ -8838,9 +8832,9 @@ export class Tiling {
         tile.leftFrom = shown ? this._copyPlace(win, {x: 0, y: 0}, false) : null;
         tile.leftWorkspace = !shown && !win.is_on_all_workspaces()
             ? win.get_workspace()?.index() ?? -1 : -1;
-        tile.arriving = true;
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
+        // Each time another one: what waits for an earlier move ends nothing.
+        tile.arriving = {};
+        hide(actor, 'arriving');
     }
 
     /**
@@ -8879,9 +8873,11 @@ export class Tiling {
         else if (tile.strip && fromWs >= 0 && shown)
             moving = this._flyIn(win, Math.sign(fromWs - active));
         if (moving) {
-            tile.arriving = false;
+            tile.arriving = null;
+            this._unhide(win, 'arriving');
             return;
         }
+        const arriving = tile.arriving;
         let id = 0;
         actor.connectObject('destroy', () => {
             if (id)
@@ -8890,16 +8886,10 @@ export class Tiling {
         }, tile);
         id = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ARRIVE_HIDE_MS, () => {
             id = 0;
-            tile.arriving = false;
-            if (!tile.strip) {
-                actor.opacity = 255;
+            if (tile.arriving !== arriving)
                 return GLib.SOURCE_REMOVE;
-            }
-            actor.ease({
-                opacity: 255,
-                duration: ARRIVE_FADE_MS,
-                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
+            tile.arriving = null;
+            this._unhide(win, 'arriving', tile.strip ? ARRIVE_FADE_MS : 0);
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -8925,9 +8915,7 @@ export class Tiling {
         const clone = new Clutter.Clone({source, reactive: false});
         Main.layoutManager.uiGroup.add_child(clone);
         this._holdScanout(clone);
-        actor.remove_transition('opacity');
-        actor.opacity = 0;
-        this._flying.add(win);
+        hide(actor, clone);
         this.ring.sync();
         const timeline = new Clutter.Timeline({actor: clone, duration: FLY_IN_MS * St.Settings.get().slow_down_factor});
         timeline.set_progress_mode(Clutter.AnimationMode.EASE_OUT_CUBIC);
@@ -8948,12 +8936,10 @@ export class Tiling {
             clone.destroy();
             if (gone)
                 return;
-            actor.opacity = 255;
-            this._landed(win);
+            this._unhide(win, clone);
         });
         actor.connectObject('destroy', () => {
             gone = true;
-            this._flying.delete(win);
             timeline.stop();
         }, clone);
         timeline.start();
@@ -9122,9 +9108,8 @@ export class Tiling {
         for (const tile of tiles) {
             if (moved.includes(tile) || !tile.arriving)
                 continue;
-            tile.arriving = false;
-            if (tile.actor)
-                tile.actor.opacity = 255;
+            tile.arriving = null;
+            this._unhide(tile.win, 'arriving');
         }
         const lead = moved[0];
         if (!lead)
@@ -9658,16 +9643,9 @@ export class Tiling {
     /** While a copy of a window moves, the window and its ring are not drawn. */
     holdFlying(win, on) {
         const actor = win.get_compositor_private();
-        if (actor) {
-            actor.remove_transition('opacity');
-            actor.opacity = on ? 0 : 255;
-        }
-        if (on) {
-            this._flying.add(win);
-            this.ring.sync();
-        } else {
-            this._landed(win);
-        }
+        if (actor)
+            (on ? hide : show)(actor, 'copy');
+        this.ring.sync();
     }
 
     closeWindow() {

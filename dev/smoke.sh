@@ -11,38 +11,9 @@
 # AirPods and the lock screen, with the stand-ins of dev/fakes/system.py.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="kelpshell@aicheye"
 export KELP_TEST_NAME="${KELP_TEST_NAME:-kelp-smoke}"
-ROOT="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/$KELP_TEST_NAME"
-CONFIG="$ROOT/config/kelpshell/config.jsonc"
-FAILED=0
-
-headless() { "$REPO/dev/headless.sh" "$@"; }
-
-# check NAME 'EXPR': EXPR has to become true in the shell within 8 s.
-check() {
-    local out=""
-    for _ in $(seq 1 40); do
-        out="$(headless js "!!($2)" 2>&1)" || true
-        if [[ "$out" == "(true, 'true')" ]]; then
-            echo "ok   $1"
-            return
-        fi
-        sleep 0.2
-    done
-    echo "FAIL $1: $out"
-    FAILED=1
-}
-
-js() {
-    local out
-    out="$(headless js "$1; 1" 2>&1)" || true
-    if [[ "$out" != "(true,"* ]]; then
-        echo "FAIL $1: $out"
-        FAILED=1
-    fi
-}
+# shellcheck source=dev/smoke-lib.sh
+source "$(dirname "$0")/smoke-lib.sh"
 
 # settings [NAME=VALUE]: every setting with its value, without those that
 # dev/headless.sh sets and those the stock shell writes by itself.
@@ -51,11 +22,6 @@ settings() {
         '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]'
 }
 
-trap 'headless stop' EXIT
-# With dev/fakes/system.py only.
-fake() {
-    gdbus call --system -d org.bluez -o /fake -m "org.kelpshell.Fake.$1" "${@:2}"
-}
 if [[ -n "${KELP_FAKES:-}" ]]; then
     export KELP_BLUETOOTH=1
     fake Reset > /dev/null
@@ -267,23 +233,5 @@ fi
 js "Main.extensionManager.enableExtension('$UUID')"
 check "it enables again, with the windows" "$ACTIVE && $TILED.length === 3"
 
-# Errors with a line of the extension in their stack or about actors, and its
-# own warnings, but for those of the config files above and of a machine with
-# no wallpaper. The shell's own workspace slide sets a "value" that is not a
-# number when workspaces are stacked, for the dots of the panel.
-errors="$(awk '
-    function flush() { if (hit) printf "%s", block; block = ""; hit = 0 }
-    /CRITICAL|WARNING|Shell-Message:|^\*\* / { flush(); bad = /CRITICAL/; warning = /WARNING/ }
-    { block = block $0 "\n" }
-    bad && /kelpshell@aicheye|(St|Clutter|GObject)-CRITICAL/ &&
-        !/"-?nan" of type .gdouble. .* property .value./ { hit = 1 }
-    warning && /kelpshell: / && !/config\.jsonc|kelpshell: (backdrop|reload):/ { hit = 1 }
-    END { flush() }' "$ROOT/shell.log")"
-if [[ -z "$errors" ]]; then
-    echo "ok   no errors in the log"
-else
-    echo "FAIL errors in the log:"
-    head -c 6000 <<< "$errors"
-    FAILED=1
-fi
+no_errors
 exit "$FAILED"
