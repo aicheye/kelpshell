@@ -7,10 +7,12 @@
 
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {nativeObject} from './native.js';
@@ -121,9 +123,69 @@ function patchCursors(fill) {
     });
 }
 
-export function patch({fill, wrap, shell, whenLoaded}) {
+const ANSWER_MS = 100;    // for a window to take a new size on its own
+const PROMPT_MS = 1000;   // for one that does not take it at all
+
+/**
+ * A client draws when Mutter tells it that a frame was shown. From 50 on it
+ * is told so after each new size as well, also with its window out of view.
+ * Before, such a window kept its old size until it came into view. Mutter
+ * takes a window for shown when a clone of it is, so one that does not
+ * answer gets a clone that nobody sees until it has.
+ */
+function patchHiddenResize({wrap, onUndo}) {
+    const waiting = new Map();   // window -> {width, height, clone, timer}
+    const settle = win => {
+        const wait = waiting.get(win);
+        if (!wait)
+            return;
+        waiting.delete(win);
+        GLib.source_remove(wait.timer);
+        wait.clone?.destroy();
+        win.disconnectObject(waiting);
+    };
+    const later = (win, ms, fn) => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+        fn(win);
+        return GLib.SOURCE_REMOVE;
+    });
+    const prompt = win => {
+        const wait = waiting.get(win);
+        const source = win.get_compositor_private();
+        wait.timer = later(win, PROMPT_MS, settle);
+        if (!source)
+            return;
+        const {x, y} = Main.layoutManager.primaryMonitor ?? {x: 0, y: 0};
+        wait.clone = new Clutter.Clone({source, x, y, width: 1, height: 1, opacity: 0});
+        Main.layoutManager.uiGroup.insert_child_at_index(wait.clone, 0);
+    };
+    const answered = win => {
+        const {width, height} = win.get_frame_rect();
+        const wait = waiting.get(win);
+        if (wait && width === wait.width && height === wait.height)
+            settle(win);
+    };
+    wrap(Meta.Window.prototype, 'move_resize_frame', original => function (user, x, y, width, height) {
+        original.call(this, user, x, y, width, height);
+        const wait = waiting.get(this);
+        if (wait) {
+            // The time runs on: a size for each frame of an animation is not waited out.
+            Object.assign(wait, {width, height});
+            answered(this);
+            return;
+        }
+        const now = this.get_frame_rect();
+        if (now.width === width && now.height === height)
+            return;
+        waiting.set(this, {width, height, clone: null, timer: later(this, ANSWER_MS, prompt)});
+        this.connectObject('size-changed', answered, 'unmanaging', settle, waiting);
+    });
+    onUndo(() => [...waiting.keys()].forEach(settle));
+}
+
+export function patch({fill, wrap, shell, whenLoaded, onUndo}) {
     patchUniforms(wrap);
     patchCursors(fill);
+    patchHiddenResize({wrap, onUndo});
     fill(Clutter, {MotionController});
 
     // (rect, scale, color state, flags), with no colour state before 50.
