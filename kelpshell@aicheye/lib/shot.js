@@ -351,11 +351,14 @@ export class Shot {
                     (!ui._castButton.checked || this._recorder.available);
             },
             open: async (...args) => {
+                const [hot, before] = [global.backend.get_cursor_tracker().get_hot(), ui._cursor.content];
                 const opened = open.apply(ui, args);
                 // The shell has made its list by now, and a window is
                 // still where its entry says. Later it may have moved.
                 this._mapWindows();
                 await opened;
+                if (this._ui && ui._cursor.content && ui._cursor.content !== before)
+                    this._sizePointer(hot);
                 if (this._ui && ui.visible && ui._windowButton.checked)
                     this._showWindows(true);
             },
@@ -960,6 +963,42 @@ export class Shot {
             !taken.has(win) && !win.is_override_redirect() &&
             win.located_on_workspace(workspace) &&
             win.get_frame_rect().equal(widget.boundingBox)) ?? null;
+    }
+
+    /**
+     * The pointer in the picture of the screen, at the size it has on the
+     * screen. Its picture is in px of the monitor, and the shell takes them
+     * for px of the stage: at 200% the pointer is twice as large. hot: the
+     * point of the pointer in its picture.
+     */
+    _sizePointer([hotX, hotY]) {
+        // The stage has the px of the monitor where St has the scale.
+        if (St.ThemeContext.get_for_stage(global.stage).scale_factor > 1)
+            return;
+        const ui = this._ui;
+        const cursor = ui._cursor;
+        // x and y are of the last layout, which is gone after a close.
+        const {fixed_x: left, fixed_y: top} = cursor;
+        const [x, y] = [left + hotX * ui._cursorScale, top + hotY * ui._cursorScale];
+        const monitor = Main.layoutManager.monitors.find(m =>
+            x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height);
+        const scale = monitor ? global.display.get_monitor_scale(monitor.index) : 1;
+        if (scale === 1)
+            return;
+        const old = ui._cursorScale;
+        const k = old / scale;
+        const [dx, dy] = [hotX * (old - k), hotY * (old - k)];
+        ui._cursorScale = k;
+        const [, w, h] = cursor.content.get_preferred_size();
+        cursor.set_position(left + dx, top + dy);
+        cursor.set_size(w * k, h * k);
+        for (const {child} of this._windows()) {
+            if (!child?._cursor)
+                continue;
+            child._cursorScale = k;
+            child._cursorPoint = {x: child._cursorPoint.x + dx, y: child._cursorPoint.y + dy};
+            child.queue_relayout();
+        }
     }
 
     /**
