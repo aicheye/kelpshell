@@ -25,7 +25,7 @@
 // listening mode and each of their settings (a "control command": an id
 // and four bytes), and send each again when it changes.
 //
-// Switching (EarPort's handoff.c and tipi.c)
+// Switching (lib/handoff.js; EarPort's handoff.c and tipi.c)
 //
 // AirPods keep two hosts connected at once only when both are Apple
 // devices. A second profile publishes a Device ID record with Apple's
@@ -84,8 +84,11 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {aesDecrypt, aesEncrypt} from './aes.js';
 import {later} from './cleanup.js';
+import {shellClock} from './clock.js';
 import {DEFAULTS} from './config.js';
 import {debug} from './debug.js';
+import {Handoff, HANDOFF_LOST_MS, Owner, PodsVolume, Tipi} from './handoff.js';
+import {kept} from './kept.js';
 
 export const AAP_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a';
 const PNP_UUID = '00001200-0000-1000-8000-00805f9b34fb';
@@ -130,7 +133,7 @@ const NOTIFICATIONS = [...HEADER, 0x0f, 0x00, 0xff, 0xff, 0xff, 0xff];
 const KEYS_REQUEST = [...HEADER, 0x30, 0x00, 0x05, 0x00];
 // The state is asked for again when none came this long after the channel opened.
 const ASK_AGAIN_MS = 2000;
-// ms between the step and the level of _sendVolume with force.
+// ms between the step and the level of sendVolume with force.
 const VOLUME_NUDGE_MS = 50;
 // Still nothing this long, ms, after asking again: the AirPods are connected
 // again (Pods._reconnectSilent).
@@ -301,12 +304,11 @@ const MODELS = [
     },
 ];
 
-// The paths of the AirPods another device had last (Pods.leftForOther).
-// Kept on globalThis: the shell keeps it while the extension is turned off
-// and on again, and AirPods that BlueZ connects right after that would
-// otherwise take the sound from the other device.
-globalThis.kelpshellLeftForOther ??= new Set();
-const LEFT_FOR_OTHER = globalThis.kelpshellLeftForOther;
+// The paths of the AirPods another device had last (Owner.leftForOther).
+// Kept while the extension is turned off and on again: AirPods that BlueZ
+// connects right after that would otherwise take the sound from the other
+// device.
+const LEFT_FOR_OTHER = kept('leftForOther', () => new Set());
 
 export const PICTURE_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'airpods']);
 
@@ -356,21 +358,8 @@ const CONNECT_TRIES = 3;
 // does: the AirPods answer the first messages first.
 const KEYS_DELAY_MS = 2000;
 
-// Switching, ms (EarPort's handoff.c and tipi.c, where each is explained).
-// What plays here is paused only once another device has kept the AirPods
-// this long. A phone takes them for a short sound of its own, a
-// notification or its Spotify showing what plays here, and gives them
-// back about 2 s later: with 150 ms that paused the music here each time.
-const HANDOFF_KEEP_MS = 3000;
-// How long after the sound to the AirPods stopped they are taken for
-// another device's, unless they say they play from here.
-const HANDOFF_LOST_MS = 1500;
 // AVRCP's absolute volume, as BlueZ gives it on MediaTransport1.
 const TRANSPORT_VOLUME_MAX = 127;
-// After AirPods that another device had play from here again, the volume
-// kept here is sent back to them in place of one they send, see
-// AirPods.resendVolume.
-const VOLUME_KEEP_MS = 3000;
 // AirPods that are not worn give the sound back this long after their
 // channel opened (AirPods._defaultSinkChanged).
 const OUTPUT_GIVE_BACK_MS = 15000;
@@ -381,14 +370,6 @@ const OUTPUT_WAIT_STEP_MS = 250;
 // BlueZ connects again the devices connected before a suspend 2 s after the
 // wake; AirPods answered in 4.4 s.
 const WAKE_RECONNECT_MS = 15000;
-// After a claim: the AirPods answered one in 130 ms.
-const HANDOFF_PLAY_DELAY_MS = 150;
-// AirPods that go to another device this soon after playback started here
-// are taken back, at most HANDOFF_RECLAIMS times, and nothing is paused:
-// a phone whose Spotify shows that it plays on this computer takes them
-// for its own sound a second or two after it starts here, and pausing for
-// that stopped what had just started.
-const HANDOFF_SPURIOUS_MS = 5000;
 // AirPods that drop this computer while it plays to them, with a player
 // still playing here, are connected again this long after: an iPhone whose
 // Spotify shows that it plays here (Spotify Connect) takes them for a
@@ -398,23 +379,6 @@ const RETURN_MS = 1500;
 // keep going to the other device are left to it.
 const RETURN_TRIES = 2;
 const RETURN_WINDOW_MS = 60000;
-const HANDOFF_RECLAIMS = 2;
-const HANDOFF_SETTLE_MS = 1500;
-// A restart that did not bring the AirPods back is followed by the other
-// way this long after it started.
-const HANDOFF_CHECK_MS = 1200;
-const TIPI_RECONNECT_FIRST_MS = 2000;
-const TIPI_RECONNECT_NEXT_MS = 5000;
-const TIPI_RECONNECT_TRIES = 3;
-const TIPI_SWAP_WINDOW_MS = 10000;
-const TIPI_AGAIN_MS = 10000;
-// At most one claim of _claimIfPlaying in this long.
-const TIPI_CLAIM_EVERY_MS = 5000;
-
-// In the hosts table.
-const HOST_CONNECTED = 0x02;   // status
-const HOST_PLAYS = 0x02;       // flags: the one they play from
-
 // The BLE advertisement.
 const ADVERT_TYPE = 0x07;
 const ADVERT_IN_EAR = 0x02 | 0x08;
@@ -551,352 +515,6 @@ function parseAdvert(data) {
     return null;
 }
 
-/**
- * Pause and play again around another device having the AirPods
- * (EarPort's handoff.c). callbacks: pause(), resume(), restart(how),
- * hold(on), and kept(), called when another device has kept them.
- */
-class Handoff {
-    constructor(callbacks) {
-        this._cb = callbacks;
-        this._ids = {};
-        this.taken = false;     // another device had them since this one
-        // The sound to them stopped and nothing has played to them since:
-        // their output stays broken until it is started again, also after
-        // their channel closed and opened.
-        this._lostSound = false;
-        this.here = false;      // they play from this computer
-        this._source = null;
-        this._call = false;
-        this._paused = false;
-        this._triedAgain = false;
-        this._how = 'streams';
-        this._startedAt = 0;    // monotonic µs: playback last started here
-        this._reclaims = 0;     // times taken back since then
-    }
-
-    _cancel(name) {
-        if (this._ids[name])
-            GLib.source_remove(this._ids[name]);
-        this._ids[name] = 0;
-    }
-
-    _after(name, ms, fn) {
-        this._cancel(name);
-        this._ids[name] = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
-            this._ids[name] = 0;
-            fn();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    destroy() {
-        for (const name of Object.keys(this._ids))
-            this._cancel(name);
-    }
-
-    _restartIn(ms, how = 'output') {
-        this._cancel('check');
-        this._how = how;
-        this._after('restart', ms, () => {
-            this._triedAgain = false;
-            this._cb.restart(this._how);
-            this._after('check', HANDOFF_CHECK_MS, () => this._check());
-        });
-    }
-
-    _check() {
-        // AirPods that report no source give no sign the sound came back:
-        // one restart is enough.
-        if (this.here || this._triedAgain || this._source === null)
-            return;
-        // The AirPods did not come back: once more, with the streams.
-        this._triedAgain = true;
-        this._cb.restart('streams');
-        this._after('check', HANDOFF_CHECK_MS, () => this._check());
-    }
-
-    /** source: 'computer', 'other', 'none', or null once the channel closed. */
-    sourceChanged(source, call) {
-        // A ringing iPhone may start as media: a call until they are let go.
-        if (call && source === 'other' && !this._call)
-            this._call = true;
-        if (source === this._source)
-            return;
-        const wasHere = this._source === 'computer';
-        this._source = source;
-        this.here = source === 'computer';
-
-        if (source === 'other' && !call && this._startedAt &&
-            GLib.get_monotonic_time() - this._startedAt < HANDOFF_SPURIOUS_MS * 1000 &&
-            this._reclaims < HANDOFF_RECLAIMS) {
-            this._reclaims++;
-            log('another device took the AirPods as playback started here: taking them back');
-            this._cb.reclaim();
-            return;
-        }
-        if (source === 'other') {
-            this._cancel('restart');
-            this._cancel('resume');
-            this._cancel('check');
-            this.taken = true;
-            if (this._paused)
-                this._call ||= call;
-            else
-                this._call = call;
-            if (!this._ids.keep) {
-                this._after('keep', HANDOFF_KEEP_MS, () => {
-                    if (this._paused)
-                        return;
-                    log('another device kept the AirPods: pausing here');
-                    this._paused = true;
-                    this._cb.pause();
-                    this._cb.hold(true);
-                    this._cb.kept(wasHere);
-                });
-            }
-        } else if (source === 'none') {
-            if (this._ids.keep) {
-                // Only for a moment: what was playing here plays again.
-                this._cancel('keep');
-                this._restartIn(HANDOFF_SETTLE_MS);
-            } else if (this._paused && this._call) {
-                // A call on the other device ended: back here, as on a Mac.
-                // Not after media there: a pause between two tracks on the
-                // iPhone is no end of it.
-                this._after('resume', HANDOFF_SETTLE_MS, () => {
-                    log('the call on the other device ended: playing again here');
-                    this._paused = false;
-                    this._cb.hold(false);
-                    this._cb.resume();
-                    this._restartIn(HANDOFF_PLAY_DELAY_MS);
-                });
-            }
-        } else {
-            // Back here, or the channel closed.
-            for (const name of Object.keys(this._ids))
-                this._cancel(name);
-            this._cb.hold(false);
-            this.taken = false;
-            if (source === 'computer')
-                this._lostSound = false;
-            this._call = false;
-            this._paused = false;
-        }
-    }
-
-    /**
-     * The sound to the AirPods stopped while players here played, and the
-     * AirPods said nothing of another device: one took them all the same.
-     */
-    transportLost(playsHere) {
-        if (this._paused || this._source === 'other')
-            return;
-        // The sound stops for a moment also when the AirPods switch codec or
-        // the sound here is started again: they are taken only if they do
-        // not say a while later that they play from here.
-        this._after('lost', HANDOFF_LOST_MS, () => {
-            if (this._paused || this._source === 'other' || playsHere())
-                return;
-            this._lost();
-        });
-    }
-
-    _lost() {
-        log('the sound to the AirPods stopped while playing: another device took them');
-        this.taken = true;
-        this._lostSound = true;
-        this._call = false;
-        this._paused = true;
-        this._cb.pause(() => this._cb.kept(true));
-        this._cb.hold(true);
-    }
-
-    /** The user wants them here: what was paused plays, the sound comes back. */
-    useHere() {
-        this._cancel('resume');
-        this._cb.hold(false);
-        if (this._paused) {
-            this._paused = false;
-            this._cb.resume();
-        }
-        this._restartIn(HANDOFF_PLAY_DELAY_MS);
-    }
-
-    playbackStarted() {
-        const now = GLib.get_monotonic_time();
-        if (now - this._startedAt > HANDOFF_SPURIOUS_MS * 1000)
-            this._reclaims = 0;
-        this._startedAt = now;
-        // Only AirPods that report their source say whether another device
-        // still has them. After the sound to them stopped, playback started
-        // here starts their output again whatever they report: PipeWire
-        // leaves it in an error state until then.
-        if ((this.taken && this._source !== null) || this._lostSound) {
-            this._paused = false;
-            this._cb.hold(false);
-            this._restartIn(HANDOFF_PLAY_DELAY_MS);
-        }
-    }
-}
-
-/**
- * Keeping the AirPods shared with another Apple device (EarPort's tipi.c).
- * callbacks: send(list), reconnect().
- */
-class Tipi {
-    constructor(callbacks) {
-        this._cb = callbacks;
-        this._reconnectId = 0;
-        this._tries = 0;
-        this._reconnecting = false;
-        this._backAt = 0;
-        this._reset();
-    }
-
-    _reset() {
-        this._playingHere = false;
-        this._known = false;
-        this._myFlags = 0;
-        this._other = '';
-        this._otherConnected = false;
-        this._primaryIn = false;
-        this._secondaryIn = false;
-        this._primaryOutAt = 0;
-        this._inCase = false;
-    }
-
-    _cancelReconnect() {
-        if (this._reconnectId)
-            GLib.source_remove(this._reconnectId);
-        this._reconnectId = 0;
-        this._tries = 0;
-        this._reconnecting = false;
-    }
-
-    destroy() {
-        this._cancelReconnect();
-        this._reset();
-    }
-
-    /** Both buds are in the case. */
-    get inCase() {
-        return this._inCase;
-    }
-
-    /** The other host the AirPods are connected to, or ''. */
-    get other() {
-        return this._other;
-    }
-
-    linkOpened() {
-        this._backAt = this._reconnecting ? GLib.get_monotonic_time() : 0;
-        this._cancelReconnect();
-        this._reset();
-    }
-
-    /** hosts: [{address, status, flags}]; me: this computer's address. */
-    hostsChanged(hosts, me) {
-        this._known = false;
-        this._other = '';
-        this._otherConnected = false;
-        for (const host of hosts) {
-            if (me && host.address === me) {
-                this._known = true;
-                this._myFlags = host.flags;
-            } else if (host.status !== 0 && !this._otherConnected) {
-                this._other = host.address;
-                this._otherConnected = host.status === HOST_CONNECTED;
-            }
-        }
-        this._claimIfPlaying();
-    }
-
-    earsChanged(primaryIn, secondaryIn, inCase) {
-        this._inCase = inCase;
-        if (this._primaryIn && !primaryIn)
-            this._primaryOutAt = GLib.get_monotonic_time();
-        else if (primaryIn)
-            this._primaryOutAt = 0;
-        this._primaryIn = primaryIn;
-        this._secondaryIn = secondaryIn;
-    }
-
-    /** Tell the AirPods this computer plays. */
-    claim() {
-        this._cb.send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
-    }
-
-    /** A player started here: tell the AirPods this computer plays. */
-    playbackStarted() {
-        if (!this._known || !this._other || (this._myFlags & HOST_PLAYS))
-            return;
-        log('playback started here: claiming the AirPods');
-        this._cb.send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
-    }
-
-    sourceChanged(source) {
-        this._playingHere = source === 'computer';
-        this._claimIfPlaying();
-    }
-
-    /**
-     * They play from here while the hosts table has another device as the
-     * one they play from: claimed, as a Mac does. Unclaimed, they went back
-     * to the iPhone some 30 s later and dropped this computer.
-     */
-    _claimIfPlaying() {
-        if (!this._playingHere || !this._known || !this._other || (this._myFlags & HOST_PLAYS))
-            return;
-        const now = GLib.get_monotonic_time();
-        if (now - (this._claimedAt ?? 0) < TIPI_CLAIM_EVERY_MS * 1000)
-            return;
-        this._claimedAt = now;
-        log('playing from here with another device marked in use: claiming the AirPods');
-        this.claim();
-    }
-
-    /** Whether the hosts table has this computer as the one they play from. */
-    get playsHere() {
-        return this._known && (this._myFlags & HOST_PLAYS) !== 0;
-    }
-
-    /** left: the AirPods closed the channel, not this computer. */
-    linkClosed(left) {
-        const now = GLib.get_monotonic_time();
-        const swapping = this._secondaryIn && this._primaryOutAt > 0 &&
-            now - this._primaryOutAt < TIPI_SWAP_WINDOW_MS * 1000;
-        const again = this._backAt > 0 && now - this._backAt < TIPI_AGAIN_MS * 1000;
-        const dropped = left && this._known && this._other && !(this._myFlags & HOST_PLAYS) &&
-            swapping && !again;
-        this._reset();
-        if (!dropped || this._reconnectId)
-            return;
-        // Left for the other device as the pods switched: back, as an iPhone does.
-        this._tries = 0;
-        this._reconnecting = true;
-        const attempt = () => {
-            this._tries++;
-            this._cb.reconnect();
-            const last = this._tries >= TIPI_RECONNECT_TRIES;
-            this._reconnectId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
-                last ? TIPI_AGAIN_MS : TIPI_RECONNECT_NEXT_MS, () => {
-                    this._reconnectId = 0;
-                    if (last)
-                        this._reconnecting = false;
-                    else
-                        attempt();
-                    return GLib.SOURCE_REMOVE;
-                });
-        };
-        this._reconnectId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, TIPI_RECONNECT_FIRST_MS, () => {
-            this._reconnectId = 0;
-            attempt();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-}
-
 /** One pair of AirPods that BlueZ knows. */
 class Pods {
     constructor(manager, path, proxy) {
@@ -912,13 +530,9 @@ class Pods {
         this._keysId = 0;
         this._caseId = 0;
         this._connectedAt = 0;
-        /**
-         * Another device took them from here, and nothing has played here
-         * or chosen them here since: they are that device's, as AirPods
-         * stay with the device they were last used with. An opened case
-         * then leaves them to it (Manager._maybeConnect).
-         */
-        this._left = LEFT_FOR_OTHER.has(path);
+        /** Who has them, see Owner of lib/handoff.js. */
+        this.owner = new Owner(LEFT_FOR_OTHER.has(path),
+            left => LEFT_FOR_OTHER[left ? 'add' : 'delete'](path));
         /** The last advertisement of these AirPods: {lidOpen, inEar, hostState, battery, at}. */
         this.advert = null;
         this._reset();
@@ -927,17 +541,24 @@ class Pods {
         this.product = match ? parseInt(match[1], 16) : 0;
         this.model = MODELS.find(m => m.products.includes(this.product)) ?? null;
 
-        this._handoff = new Handoff({
+        this._handoff = new Handoff(this.owner, {
             pause: then => manager.pauseFor('handoff', then),
             resume: () => manager.resumeFor('handoff'),
             restart: how => manager.restartAudio(this, how),
             hold: on => manager.holdAudio(this, on),
             kept: wasHere => manager.moved(this, wasHere),
-            reclaim: () => this._tipi.claim(),
+            reclaim: () => this._claim(),
         });
-        this._tipi = new Tipi({
-            send: list => this._send(list),
+        this._tipi = new Tipi(this.owner, {
+            claim: () => this._claim(),
             reconnect: () => this.connect(),
+        });
+        /** Their volume around another device having them. */
+        this.volume = new PodsVolume({
+            output: () => manager.outputOf(this),
+            levelOf: volume => manager.levelOf(volume),
+            setOutput: volume => manager.setOutputOf(this, volume),
+            send: (level, force) => manager.sendVolume(this, level, force),
         });
     }
 
@@ -955,27 +576,12 @@ class Pods {
         this.speaking = false;
         /** Every part has reported its battery since the channel opened. */
         this.ready = false;
-        /** Where the AirPods play from: 'computer', 'other', 'none', or null. */
-        this.source = null;
         /** When the channel opened (monotonic µs). */
         this.openedAt = 0;
         /** The output before theirs, while their ears are not known yet. */
         this.outputBefore = null;
         /** The sound is kept off them (AirPods._defaultSinkChanged). */
         this.keptOff = false;
-    }
-
-    get leftForOther() {
-        return this._left;
-    }
-
-    /** Kept in LEFT_FOR_OTHER as well, for the extension after a reload. */
-    set leftForOther(left) {
-        this._left = left;
-        if (left)
-            LEFT_FOR_OTHER.add(this.path);
-        else
-            LEFT_FOR_OTHER.delete(this.path);
     }
 
     _get(name) {
@@ -1065,18 +671,17 @@ class Pods {
         return this.model?.name ?? (this.kind === 'max' ? 'AirPods Max' : 'AirPods');
     }
 
-    /** The name of the other device the AirPods are with, or null. */
     /** BlueZ's audio stream to the AirPods stopped or went away. */
     transportLost() {
         if (this.open && this._manager.switching && this._manager.playsTo(this) &&
             !this._manager.restarting) {
-            this._handoff.transportLost(() =>
-                this.source === 'computer' || this._tipi.playsHere);
+            this._handoff.transportLost();
         }
     }
 
+    /** The name of the other device the AirPods are with, or null. */
     get otherDevice() {
-        const other = this._tipi.other;
+        const {other} = this.owner;
         return other ? this._manager.deviceName(other) : null;
     }
 
@@ -1139,7 +744,7 @@ class Pods {
         if (this.connected || this.open)
             return true;
         const a = this.freshAdvert;
-        return !!a && (a.hostState & HOST_STATE_MASK) === HOST_STATE_NONE && !this.leftForOther;
+        return !!a && (a.hostState & HOST_STATE_MASK) === HOST_STATE_NONE && !this.owner.leftForOther;
     }
 
     /** ms since connect() was last called. */
@@ -1220,8 +825,7 @@ class Pods {
         this.openedAt = GLib.get_monotonic_time();
         this._logged = new Set();
         log(`${this.name}: channel open`);
-        // See _receiveSource: the volume shown here goes to them once they play from here.
-        this._playedHere = false;
+        this.owner.opened();
         this._send(HANDSHAKE);
         this._send(FEATURES);
         this._send(NOTIFICATIONS);
@@ -1343,23 +947,24 @@ class Pods {
         this._input = this._output = this._cancellable = null;
         this._queue = [];
         this._writing = false;
-        const playedHere = this.source === 'computer' || this._tipi.playsHere;
+        const {playsHere, lastHere} = this.owner;
         // They played from here last, the other device has not played since,
         // and they are worn: the AirPods dropped this computer some seconds
         // after the sound here stopped, with the iPhone marked as the one
         // in use but playing nothing. They are still this computer's.
-        const stillHere = this._playedHere && !this._wasOther && this.inEar > 0;
-        this._handoff.sourceChanged(null, false);
+        const stillHere = lastHere && this.inEar > 0;
+        this._handoff.sourceChanged(this.owner.report(null), false);
         // Closed by the AirPods with another host there and the buds not
         // put away: they went to that device, unless they played from here
         // and something still plays here, or stillHere.
-        if (left && this._tipi.other && !this._tipi.inCase) {
-            if (this._manager.switching && (stillHere || (playedHere && this._manager.playingHere)))
+        if (left && this.owner.other && !this._tipi.inCase) {
+            if (this._manager.switching && (stillHere || (playsHere && this._manager.playingHere)))
                 this._returnSoon(stillHere);
             else
-                this.leftForOther = true;
+                this.owner.leftForOther = true;
         }
         this._tipi.linkClosed(left && this._manager.switching);
+        this.owner.opened();
         this._reset();
         this._manager.changed(this);
     }
@@ -1555,29 +1160,25 @@ class Pods {
             const address = addressOf(b.slice(6, 12).reverse());
             source = address === this._manager.adapterAddress ? 'computer' : 'other';
         }
-        if (source !== this.source)
+        const was = this.owner.report(source);
+        if (source !== was)
             log(`${this.name}: playing from ${source}${type === 0x01 ? ' (call)' : ''}`);
         // Another device had them since they last played from here, or they
         // play from here for the first time since their channel opened (at
         // login, for one): their own level may not be the one shown here,
         // which the output of PipeWire restored without telling them.
-        if (source === 'other') {
-            this._wasOther = true;
-        } else if (source === 'computer' && (this._wasOther || !this._playedHere)) {
-            // Without an output yet nothing is sent: the next message from
-            // them that they play from here tries again.
-            if (this._manager.resendVolume(this)) {
-                this._wasOther = false;
-                this._playedHere = true;
-            }
+        // Without an output yet nothing is sent: the next message from them
+        // that they play from here tries again.
+        if (source === 'computer' && !this.owner.levelSent) {
+            const level = this.volume.back();
+            this.owner.levelSent = level !== null;
+            if (level !== null)
+                log(`${this.name}: playing from here: the volume here (${level}/${TRANSPORT_VOLUME_MAX})`);
         }
-        this.source = source;
-        if (source === 'computer')
-            this.leftForOther = false;
         if (!this._manager.switching)
             return;
-        this._handoff.sourceChanged(source, type === 0x01);
-        this._tipi.sourceChanged(source);
+        this._handoff.sourceChanged(was, type === 0x01);
+        this._tipi.sourceChanged();
     }
 
     /** 04 00 04 00 2E 00 01 [state] [count] ([address] [status] [flags])... */
@@ -1593,8 +1194,10 @@ class Pods {
         }
         log(`${this.name}: hosts ${hosts.map(h =>
             `${h.address} status ${h.status} flags ${h.flags}`).join(', ') || 'none'}`);
-        if (this._manager.switching)
-            this._tipi.hostsChanged(hosts, this._manager.adapterAddress);
+        if (!this._manager.switching)
+            return;
+        this.owner.hosts(hosts, this._manager.adapterAddress);
+        this._tipi.hostsChanged();
     }
 
     /** 04 00 04 00 31 00 [count], then per key: [type] 00 [length] 00 [key]. */
@@ -1626,15 +1229,21 @@ class Pods {
 
     /** Have them play from this computer, as "Move Back" on macOS. */
     claim() {
-        this.leftForOther = false;
+        this.owner.leftForOther = false;
         this._manager.useKeptOff(this);
         if (!this.open) {
             this.connect();
             return;
         }
         log(`${this.name}: moving them here`);
-        this._send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
+        this._claim();
         this._handoff.useHere();
+    }
+
+    /** Tell them that this computer plays. */
+    _claim() {
+        this.owner.claimedAt = shellClock.now();
+        this._send([...HEADER, OP_CONTROL, 0x00, CONTROL.ownsConnection, 0x01, 0x00, 0x00, 0x00]);
     }
 
     /** id: one of CONTROL. */
@@ -1740,7 +1349,7 @@ class Pods {
         const now = GLib.get_monotonic_time();
         this._returns = (this._returns ?? []).filter(at => now - at < RETURN_WINDOW_MS * 1000);
         if (this._returns.length >= RETURN_TRIES || this._returnId) {
-            this.leftForOther = true;
+            this.owner.leftForOther = true;
             return;
         }
         this._returns.push(now);
@@ -1766,12 +1375,12 @@ class Pods {
         this._sent.clear();
         this._handoff.destroy();
         this._tipi.destroy();
+        this.volume.destroy();
         this._proxy.disconnectObject(this);
     }
 }
 
 export class AirPods {
-    /** values(): the airpods part of the configuration, or null. */
     /** values(): the airpods section of the config. path: the folder of the extension. */
     constructor(values, path) {
         this._audioProgram = GLib.build_filenamev([path, 'scripts', 'airpods-audio.js']);
@@ -1912,7 +1521,6 @@ export class AirPods {
     }
 
     disable() {
-        this._keep?.clear();
         if (!this._cancellable)
             return;
         this._cancellable.cancel();
@@ -2104,26 +1712,8 @@ export class AirPods {
             // level is given here at once.
             const volume = props.Volume?.deepUnpack();
             const at = this._podsAt(proxy.get_object_path());
-            // A new level PipeWire sent, from the output's own: a key or
-            // the slider here. It ends the keeping; sent back, the slider
-            // jumped back to the kept level with each key. Not the kept
-            // level itself, which is the output's too.
-            let kept = at ? this._kept(at) : null;
-            if (kept !== null && volume !== undefined && Math.abs(volume - kept) > 1 &&
-                this._isOutputLevel(at, volume)) {
-                this._keep.delete(at);
-                kept = null;
-            }
-            if (kept !== null && (state === 'active' || (volume !== undefined && Math.abs(volume - kept) > 1))) {
-                // The level of the other device, or the transport started:
-                // the one kept here.
-                this._sendVolume(at, kept);
-                if (volume !== undefined)
-                    return;
-            }
-            const pods = volume === undefined ? null : at;
-            if (pods)
-                this._emit('volume', pods, volume / TRANSPORT_VOLUME_MAX);
+            if (at && at.volume.changed(volume ?? null, state === 'active'))
+                this._emit('volume', at, volume / TRANSPORT_VOLUME_MAX);
             return;
         }
         if (proxy.get_interface_name() !== 'org.bluez.Device1')
@@ -2414,12 +2004,12 @@ export class AirPods {
         const otherWorn = [...this._pods.values()].some(p => p !== pods && p.open && p.inEar > 0);
         if (otherWorn && !worn)
             return;
-        if (free && !pods.leftForOther) {
+        if (free && !pods.owner.leftForOther) {
             log(`${pods.name}: free and ${worn ? 'worn' : 'out of the case'}, connecting`);
             pods.connect();
         } else if (trigger === 'playback' && a.inEar && (free || idle)) {
             log(`${pods.name}: worn and ${free ? 'free' : 'idle elsewhere'}, playback started here: connecting`);
-            pods.leftForOther = false;
+            pods.owner.leftForOther = false;
             pods.connect();
         }
     }
@@ -2491,7 +2081,7 @@ export class AirPods {
 
     /** Another device kept the AirPods. wasHere: they played from this computer before. */
     moved(pods, wasHere) {
-        pods.leftForOther = true;
+        pods.owner.leftForOther = true;
         if (!wasHere || !this.values.switching)
             return;
         const other = pods.otherDevice ?? 'another device';
@@ -2586,51 +2176,24 @@ export class AirPods {
 
     // Output
 
-    /**
-     * Give the AirPods the volume kept here as soon as they play from here
-     * again, and for VOLUME_KEEP_MS after. The other device set theirs
-     * while it had them and did not tell this computer, so the slider
-     * showed one level and they played at another; and as they come back
-     * they send that level, which PipeWire would show. A level they send
-     * in that time is answered with the one kept here, and not shown.
-     * Sent to the transport, as BlueZ sends it on: the output of PipeWire
-     * may have that level already, and setting it there sends nothing.
-     * Returns whether a level was sent.
-     */
-    resendVolume(pods) {
-        const sink = this._sinkOf(pods);
-        const address = pods.address;
+    /** A volume of the mixer, of TRANSPORT_VOLUME_MAX. */
+    levelOf(volume) {
         const max = Volume.getMixerControl().get_vol_max_norm();
-        const volume = this._heldVolume?.get(address) ?? sink?.volume ?? null;
-        if (volume === null || sink?.is_muted)
-            return false;
-        const level = Math.round(Math.min(1, volume / max) * TRANSPORT_VOLUME_MAX);
-        this._keep ??= new Map();
-        this._keep.set(pods, {level, until: GLib.get_monotonic_time() + VOLUME_KEEP_MS * 1000});
-        log(`${pods.name}: playing from here: the volume here (${level}/${TRANSPORT_VOLUME_MAX})`);
-        this._sendVolume(pods, level, true);
-        return true;
+        return Math.round(Math.min(1, volume / max) * TRANSPORT_VOLUME_MAX);
     }
 
-    /** Whether level (of TRANSPORT_VOLUME_MAX) is the one of the AirPods' output. */
-    _isOutputLevel(pods, level) {
+    /** The volume of the AirPods' output, for PodsVolume: {volume, level, muted}, or null. */
+    outputOf(pods) {
         const sink = this._sinkOf(pods);
-        if (!sink || sink.is_muted)
-            return false;
-        const max = Volume.getMixerControl().get_vol_max_norm();
-        return Math.abs(Math.round(Math.min(1, sink.volume / max) * TRANSPORT_VOLUME_MAX) - level) <= 1;
+        return sink ? {volume: sink.volume, level: this.levelOf(sink.volume), muted: sink.is_muted} : null;
     }
 
-    /** The level kept for pods by resendVolume, while it is kept. */
-    _kept(pods) {
-        const keep = this._keep?.get(pods);
-        if (!keep)
-            return null;
-        if (GLib.get_monotonic_time() > keep.until) {
-            this._keep.delete(pods);
-            return null;
-        }
-        return keep.level;
+    setOutputOf(pods, volume) {
+        const sink = this._sinkOf(pods);
+        if (!sink)
+            return;
+        sink.volume = volume;
+        sink.push_volume();
     }
 
     /**
@@ -2641,7 +2204,7 @@ export class AirPods {
      * volume was changed. With force, a level BlueZ has already goes
      * through one step off first, then itself.
      */
-    _sendVolume(pods, level, force = false) {
+    sendVolume(pods, level, force = false) {
         const transport = this._objects?.get_objects().find(object =>
             object.get_object_path().startsWith(`${pods.path}/`) &&
             object.get_interface('org.bluez.MediaTransport1'));
@@ -2735,7 +2298,7 @@ export class AirPods {
         // Their output can come before their channel opens.
         const coming = [...this._pods.values()].find(p => p.connected && this._sinkOf(p) === sink);
         const woke = GLib.get_monotonic_time() - this._wokeAt < WAKE_RECONNECT_MS * 1000;
-        if (coming && woke && (fresh || !coming.open) && coming.leftForOther &&
+        if (coming && woke && (fresh || !coming.open) && coming.owner.leftForOther &&
             coming.sinceConnect > OUTPUT_GIVE_BACK_MS && !coming.keptOff &&
             this._giveBack(coming, this._output, 'another device had them last')) {
             coming.keptOff = true;
@@ -2766,7 +2329,6 @@ export class AirPods {
         return !!this._restarting;
     }
 
-    /** Start the sound to the AirPods again, see scripts/airpods-audio.js. */
     /** on: hold back the sound to the AirPods (scripts/airpods-audio.js), or let it go. */
     holdAudio(pods, on) {
         const address = pods.address.replace(/:/g, '_');
@@ -2778,24 +2340,10 @@ export class AirPods {
         else
             this._held.delete(address);
         log(`${on ? 'holding back' : 'letting go'} the sound to ${pods.name}`);
-        // The other device sets the AirPods' volume to its own, and they
-        // send it here when they come back: the volume here is kept and
-        // set again once they play from here, as a Mac does.
-        this._heldVolume ??= new Map();
-        const sink = this._sinkOf(pods);
-        if (on && sink) {
-            this._heldVolume.set(address, sink.volume);
-        } else if (!on && this._heldVolume.has(address)) {
-            const volume = this._heldVolume.get(address);
-            this._heldVolume.delete(address);
-            later(HANDOFF_SETTLE_MS, () => {
-                const now = this._sinkOf(pods);
-                if (now && now.volume !== volume) {
-                    now.volume = volume;
-                    now.push_volume();
-                }
-            }, {flush: true});
-        }
+        if (on)
+            pods.volume.hold();
+        else
+            pods.volume.letGo();
         // One at a time, in order: a release that ran before its hold
         // would leave the sound held.
         this._holdQueue ??= [];
@@ -2823,6 +2371,7 @@ export class AirPods {
         }
     }
 
+    /** Start the sound to the AirPods again, see scripts/airpods-audio.js. */
     restartAudio(pods, how) {
         // A second one may start once the first is done: the time after it
         // in which the sound is still taken for stopped by it is no reason

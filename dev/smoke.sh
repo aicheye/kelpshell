@@ -201,6 +201,25 @@ if [[ -n "${KELP_FAKES:-}" ]]; then
     fake Send 0400040006000001 > /dev/null
     check "short messages do no harm" "$pods.open && $pods.inEar === 1"
     check "they give their keys" "kelp.airpods.keysOf($pods)?.irk"
+    # From here, and then from a phone that keeps them (lib/handoff.js).
+    phone=665544332211 here=010000000002
+    fake Send "040004000e00${here}02" > /dev/null
+    check "they play from here" "$pods.owner.source === 'computer' && $pods.owner.lastHere"
+    fake Sent > /dev/null
+    # The table of hosts has its addresses the other way round.
+    fake Send 040004002e0001000202000000000102001122334455660202 > /dev/null
+    check "a phone marked in use is seen" "$pods.owner.other === '11:22:33:44:55:66' && !$pods.owner.markedHere"
+    if [[ "$(fake Sent)" == *0400040009000601000000* ]]; then
+        echo "ok   and they are claimed"
+    else
+        echo "FAIL and they are claimed"
+        FAILED=1
+    fi
+    fake Send "040004000e00${phone}02" > /dev/null
+    check "a phone that keeps them has the sound held back" "$pods.owner.source === 'other' && $pods._handoff._paused &&
+        kelp.airpods._held.size === 1"
+    fake Send "040004000e00${here}02" > /dev/null
+    check "and lets it go when they are back" "kelp.airpods._held.size === 0 && !$pods._handoff._paused"
     fake Send 0400040006000202 > /dev/null
     check "back in the case they disconnect" "!$pods.open && !$pods.connected"
     fake Case true true > /dev/null
