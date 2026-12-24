@@ -81,6 +81,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {setShade} from './corners.js';
 import {HAVE_GLASS, blurSigma} from './glass.js';
+import {setLayer} from './layers.js';
 import {liveBlurOn} from './saver.js';
 
 const SLICE = 2;        // px, fallback only
@@ -257,26 +258,15 @@ export class EdgeFade {
     }
 
     /**
-     * Draw the darkening and the blur over sibling, a cover of the
-     * windows in the same group, or back where they are with null.
+     * The layers of the darkening and the blur (lib/layers.js) while the
+     * overview is 'open' or 'closing', and with none (null).
      */
-    stackOver(sibling) {
+    setOverview(state) {
         if (!this.actor)
             return;
-        const ui = this.actor.get_parent();
-        const below = sibling ?? global.window_group;
-        ui.set_child_above_sibling(this.actor, below);
-        ui.set_child_above_sibling(this.frost, below);
-    }
-
-    /**
-     * The blur over everything under sibling, the darkening where it was:
-     * for the overview, whose copies of the windows are over the windows.
-     */
-    stackFrostOver(sibling) {
-        if (!this.frost)
-            return;
-        this.frost.get_parent().set_child_above_sibling(this.frost, sibling);
+        setLayer(this.actor, state ? 'overview-darkening' : 'darkening');
+        setLayer(this.frost, state === 'closing' ? 'overview-closing-blur'
+            : state ? 'overview-blur' : 'blur');
     }
 
     /**
@@ -335,12 +325,13 @@ export class EdgeFade {
         this.actor = new Clutter.Actor({
             reactive: false, visible: false, clip_to_allocation: true,
         });
-        Main.uiGroup.insert_child_above(this.actor, global.window_group);
+        Main.uiGroup.add_child(this.actor);
         // With theme.liveBlur: the windows under the sidebar, blurred.
         this.frost = new Clutter.Actor({
             reactive: false, visible: false, clip_to_allocation: true,
         });
-        Main.uiGroup.insert_child_above(this.frost, global.window_group);
+        Main.uiGroup.add_child(this.frost);
+        this.setOverview(null);
         this._frostKey = '';
         global.display.connectObject(
             'in-fullscreen-changed', () => this.sync(),

@@ -68,6 +68,20 @@ monitors 0
 monitors 0 1
 check "also when it was gone for a moment" "__m.get_monitor() === 1 && kelp.tiling._settling.size === 0 && $REST"
 
+# What is over what (lib/layers.js), as it is at first and after each part
+# that moves some of it.
+js "globalThis.__over = (...actors) => actors.map(a => Main.uiGroup.get_children().indexOf(a))
+    .every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]))"
+ORDER="__over(global.window_group, kelp.tiling.fade.frost, kelp.tiling.fade.actor, kelp.overview._overlay,
+    kelp.sidebar._airpodsPopup.actor, kelp.sidebar.actor, Main.layoutManager.modalDialogGroup)"
+js "kelp.sidebar._airpodsPopup._place()"
+check "the layers are in order" "$ORDER"
+js "kelp.overview.open()"
+check "with the overview open too" "kelp.overview.isOpen && __over(global.window_group, kelp.overview._base,
+    kelp.tiling.fade.frost, kelp.tiling.fade.actor, kelp.overview._overlay, kelp.sidebar.actor)"
+js "kelp.overview.close()"
+check "and once it is closed" "!kelp.overview.isOpen && !kelp.overview._base && $ORDER"
+
 if [[ -n "${KELP_FAKES:-}" ]]; then
     # A window hidden for another reason stays so through a lock (lib/veil.js).
     js "globalThis.__h = $TILES[0].win; kelp.tiling.holdFlying(__h, true)"
@@ -81,6 +95,8 @@ if [[ -n "${KELP_FAKES:-}" ]]; then
     js "kelp.tiling.holdFlying(__h, false)"
     check "and shows once it may" "$REST"
     check "the windows kept their places" "$TILES.every(t => t.win.get_frame_rect().equal(__places.get(t.win)))"
+    js "kelp.sidebar._airpodsPopup._place()"
+    check "the layers are in order after a lock" "$ORDER"
     # Locked with a monitor there that is gone at the unlock.
     js "Main.screenShield.lock(true)"
     check "it locks again" "Main.sessionMode.isLocked && kelp._lockOn && !kelp._locking"

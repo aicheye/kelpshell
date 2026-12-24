@@ -26,6 +26,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {CAST_PLACE} from './castplace.js';
+import {setLayer} from './layers.js';
 import {Spring, rubberBand} from './spring.js';
 import {ringColor} from './config.js';
 import {CLIP_EFFECT, Corners, PassEffect, clipOpaque, surfaceOf} from './corners.js';
@@ -7334,6 +7335,7 @@ export class Tiling {
             drag.icon.reactive = false;
             drag.icon.opacity = 0;
             Main.uiGroup.add_child(drag.icon);
+            setLayer(drag.icon, 'dragged');
             drag.icon.ease({opacity: 255, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         } else {
             actor.ease({

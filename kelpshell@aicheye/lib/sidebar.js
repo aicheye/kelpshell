@@ -28,6 +28,7 @@ import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, airpodsIcon, airpodsSymbol} from './airpods.js';
 import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus, brightnessShown} from './control.js';
+import {setLayer} from './layers.js';
 import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, Slider, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
@@ -1410,11 +1411,7 @@ function placeBeside(sidebar, actor, anchor) {
     const [, natH] = actor.get_preferred_height(natW);
     const {x, y} = besidePlace(sidebar, natW, natH, anchorRect(anchor));
     actor.set_position(x, y);
-    // Under the cards: its shadow, 36 px wide, reaches over the cards 8 px
-    // to its left, and darkened them for as long as it was shown.
-    const cards = sidebar.actor;
-    if (cards?.get_parent() === actor.get_parent())
-        actor.get_parent().set_child_below_sibling(actor, cards);
+    setLayer(actor, 'beside-sidebar');
 }
 
 /** Show a card placed with placeBeside(): it comes out of the sidebar (lib/motion.js). */
@@ -3448,9 +3445,7 @@ class Minimap {
         }
         this._insert.set_position(Math.round(mark.x), Math.round(mark.y));
         this._insert.set_size(Math.round(mark.width), Math.round(mark.height));
-        // Above the dragged icon, which is under the pointer and would
-        // cover the mark.
-        Main.uiGroup.set_child_above_sibling(this._insert, null);
+        setLayer(this._insert, 'drop-mark');
         this._insert.show();
     }
 
@@ -8553,9 +8548,7 @@ class AirPodsPopup {
             // window (besidePlace).
             : besidePlace(this._sidebar, width, height, anchor, {alignBottom: true});
         const x = at.x;
-        const cards = this._sidebar.actor;
-        if (cards?.get_parent() === this.actor.get_parent() && this.actor.get_next_sibling() !== cards)
-            this.actor.get_parent().set_child_below_sibling(this.actor, cards);
+        setLayer(this.actor, 'beside-sidebar');
         let y = at.y;
         const gap = AIRPODS_MENU_GAP * s;
         const top = monitor.y + margin;
@@ -8975,6 +8968,7 @@ export class Sidebar {
         // The shell would hide the cards in one frame when a window goes
         // fullscreen. They slide out and in here, see _syncFullscreen.
         Main.layoutManager.addChrome(this.actor, {affectsStruts: false, trackFullscreen: false});
+        setLayer(this.actor, 'sidebar');
         this._covered = false;
         // Indices of the monitor the cards are drawn on and of the one they
         // belong on, see _homeMonitor. They differ while the cards slide

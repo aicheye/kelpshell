@@ -53,6 +53,7 @@ import {isLight} from './config.js';
 import {CornerEffect, CornerOverlay, HAVE_SNIPPETS, OUTLINE, OUTLINE_LIGHT, Thumbnail} from './corners.js';
 import {visibleRect} from './crop.js';
 import {debug} from './debug.js';
+import {setLayer} from './layers.js';
 import {afterSettle} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {HOVER_MS} from './motion.js';
@@ -217,10 +218,8 @@ export class Overview {
         this._overlay.connect('button-release-event', (_a, event) => this._onRelease(event));
         this._overlay.connect('scroll-event', (_a, event) => this._onScroll(event));
         this._overlay.connect('key-press-event', (_a, event) => this._onKey(event));
-        // In the shell's group under the sidebar, put there at each open:
-        // the sidebar slides out over the overview and back in over it, as
-        // it is over the windows.
         Main.layoutManager.uiGroup.add_child(this._overlay);
+        setLayer(this._overlay, 'overview');
 
         this._tiling.onChanged(this._changedFn = () => this._queueSync());
         global.workspace_manager.connectObject(
@@ -327,7 +326,8 @@ export class Overview {
         this._press = this._drag = this._rowDrag = null;
         this._place(monitor);
         this._cover();
-        this._stack();
+        if (this._base)
+            this._tiling.fade?.setOverview('open');
 
         const active = global.workspace_manager.get_active_workspace();
         this._openedOn = active;
@@ -582,7 +582,7 @@ export class Overview {
         } else if (ms > 0 && fade && this._windowLayer) {
             this._endCloneBlur?.();
             this._endCloneBlur = fade.blurInstead([this._windowLayer]);
-            fade.stackFrostOver(this._overlay);
+            fade.setOverview('closing');
             fade.frostTo(1, ms, 0, Clutter.AnimationMode.EASE_OUT_CUBIC);
         } else {
             fade?.frostTo(1);
@@ -612,7 +612,7 @@ export class Overview {
         this._timeline = null;
         this._base?.destroy();
         this._base = null;
-        this._tiling.fade?.stackOver(null);
+        this._tiling.fade?.setOverview(null);
         this._endCloneBlur?.();
         this._endCloneBlur = null;
         for (const node of [...this._nodes]) {
@@ -673,24 +673,9 @@ export class Overview {
             return manager;
         });
         base.connect('destroy', () => managers.forEach(manager => manager.destroy()));
-        Main.uiGroup.insert_child_above(base, global.window_group);
+        Main.uiGroup.add_child(base);
+        setLayer(base, 'overview-wallpaper');
         this._base = base;
-    }
-
-    /** The overlay over the cover and under the sidebar. */
-    _stack() {
-        const ui = Main.layoutManager.uiGroup;
-        const sidebar = this.sidebar?.actor;
-        if (sidebar?.get_parent() === ui)
-            ui.set_child_below_sibling(this._overlay, sidebar);
-        else
-            ui.set_child_above_sibling(this._overlay, null);
-        if (this._base) {
-            ui.set_child_below_sibling(this._base, this._overlay);
-            // Over the picture of the wallpaper, so that they are seen as
-            // they slide.
-            this._tiling.fade?.stackOver(this._base);
-        }
     }
 
     // ---- the model and its layout ----

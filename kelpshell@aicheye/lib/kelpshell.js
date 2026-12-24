@@ -10,6 +10,7 @@ import * as Util from 'resource:///org/gnome/shell/misc/util.js';
 
 import {clearModules, dropLater} from './cleanup.js';
 import {Config} from './config.js';
+import {setLayer} from './layers.js';
 import {settleNow} from './settle.js';
 import {discardAll} from './discard.js';
 import {Animator} from './spring.js';
@@ -162,6 +163,9 @@ export default class Kelpshell extends Extension {
 
         this._userOn = this._lockOn = false;
         this._kept = null;   // what a lock keeps for the unlock, see _disableUser
+        // What lib/layers.js orders the parts around.
+        setLayer(global.window_group, 'windows');
+        setLayer(Main.layoutManager.modalDialogGroup, 'dialogs');
         Main.sessionMode.connectObject('updated', () => this._syncMode(), this);
         this._syncMode();
     }
@@ -222,16 +226,10 @@ export default class Kelpshell extends Extension {
     /**
      * The lock screen over the sidebar while it comes down and while it
      * waits to go up. The shell puts chrome over everything it added
-     * before, the lock screen too. Only the lock screen moves: under it,
-     * the sidebar was also under other chrome that covers the screen, and
-     * a drop on it found that chrome in its place.
+     * before, the lock screen too.
      */
     _shieldOverSidebar() {
-        const shield = Main.layoutManager.screenShieldGroup;
-        const sidebar = this.sidebar?.actor;
-        const ui = shield?.get_parent();
-        if (ui && sidebar?.get_parent() === ui)
-            ui.set_child_above_sibling(shield, sidebar);
+        setLayer(Main.layoutManager.screenShieldGroup, 'lock-screen');
     }
 
     /** The rest of a lock: the user's parts go, the lock screen's come. */
