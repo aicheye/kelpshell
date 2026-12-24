@@ -1,6 +1,6 @@
 # Kelpshell
 
-**GNOME as a scrolling, tiling desktop, with a sidebar in place of the top bar.**
+Sidebar and scrolling WM for GNOME Shell
 
 ![Kelpshell with its sidebar on the left and three windows side by side](docs/screenshots/desktop.png)
 
