@@ -21,7 +21,6 @@ import St from 'gi://St';
 
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
@@ -33,6 +32,7 @@ import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, Slider, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
+import {shell} from './compat.js';
 import {Drives} from './drives.js';
 import {Hotspots} from './hotspot.js';
 import {Thumbnail} from './corners.js';
@@ -3972,7 +3972,7 @@ class MediaCard {
 
         // The one of GNOME's own message list: a source cannot be ended.
         this._source = Main.panel.statusArea.dateMenu?._messageList?._messageView?._mediaSource ??
-            new Mpris.MprisSource();
+            new shell.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
         this._leaving = new Map();   // player that left -> timeout id, see _players()
         this._positions = new Map();   // player -> {position, length, at}, see _knownPosition()

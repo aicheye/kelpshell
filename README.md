@@ -11,7 +11,7 @@ Sidebar and scrolling WM for GNOME Shell
 
 ## Install
 
-Kelpshell runs on GNOME Shell 51 with Wayland.
+Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
 
 1. Check your version of GNOME:
 
@@ -104,6 +104,7 @@ npm test
 dev/smoke.sh
 dev/smoke-motion.sh
 dev/smoke-kept.sh
+dev/smoke-parity.sh
 shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 ```
 
@@ -116,9 +117,13 @@ shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 | options | `lib/defaults.js`, `config.example.jsonc`, `prefs/options.js` |
 | colours and sizes | `style/`, then `npm run css` |
 | native modules | `native/`, then `dev/build-native.sh` |
+| one version of GNOME | `lib/gnome46.js` to `lib/gnome50.js`, see `lib/compat.js` |
 | tests | `test/` for functions, `dev/smoke*.sh` for the shell |
 
 `lib/` and `prefs/` are in `kelpshell@aicheye/`.
+
+Write the code for the newest GNOME. What an older version does not have goes in
+the small file for that version, so that nothing else has to ask which one is running.
 
 Commit titles follow [Conventional Commits](https://www.conventionalcommits.org),
 such as `fix(launcher): keep the chosen row in view`.

@@ -27,6 +27,7 @@ import {Ornament} from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 import {onDisable} from './cleanup.js';
+import {shell} from './compat.js';
 import {SideMenu} from './menu.js';
 import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderEnd, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
@@ -756,7 +757,7 @@ export class ControlCenter extends SideMenu {
                     syncs.push(sync);
                     menu._list.add_child(brightnessRow(row.actor));
                 };
-                for (const scale of Main.brightnessManager?.scales ?? []) {
+                for (const scale of shell.brightnessManager?.scales ?? []) {
                     add(scale.name, 'computer-symbolic', () => scale.value, value => (scale.value = value),
                         (row, sync) => scale.connectObject('notify::value', sync, row.actor));
                 }

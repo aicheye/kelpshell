@@ -130,6 +130,11 @@ start)
         exit 1
     fi
     client_env
+    # On a busy machine it is on the bus later than its socket is there.
+    for _ in $(seq 1 60); do
+        shell_eval 1 > /dev/null 2>&1 && break
+        sleep 0.25
+    done
     shell_eval 'Main.overview.hide(); "extension state " + Main.extensionManager.lookup("'"$UUID"'")?.state + " (1 is active)"'
     ;;
 stop)
@@ -163,7 +168,7 @@ key)
         press+="v.notify_keyval(t(), C.KEY_$k, C.KeyState.PRESSED);"
         release="v.notify_keyval(t(), C.KEY_$k, C.KeyState.RELEASED);$release"
     done
-    shell_eval "const C = imports.gi.Clutter; globalThis._vk ??= global.stage.context.get_backend().get_default_seat().create_virtual_device(C.InputDeviceType.KEYBOARD_DEVICE); const v = globalThis._vk; const t = () => imports.gi.GLib.get_monotonic_time(); $press $release 1" > /dev/null
+    shell_eval "const C = imports.gi.Clutter; globalThis._vk ??= (global.stage.context?.get_backend() ?? C.get_default_backend()).get_default_seat().create_virtual_device(C.InputDeviceType.KEYBOARD_DEVICE); const v = globalThis._vk; const t = () => imports.gi.GLib.get_monotonic_time(); $press $release 1" > /dev/null
     ;;
 log)
     [[ -f "$ROOT/shell.log" ]] || { echo "no log" >&2; exit 1; }

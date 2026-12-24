@@ -45,20 +45,28 @@ jobs:
         run: npm test
 
   smoke-test:
-    name: Smoke test (${{ matrix.native }} native modules)
+    name: Smoke test (GNOME ${{ matrix.gnome }}, ${{ matrix.native }} native modules)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        gnome: [46, 47, 48, 49, 50, 51]
         native: [with, without]
-    # The first Ubuntu with GNOME 51.
-    container: ubuntu:26.10
+        # The first Ubuntu with each GNOME.
+        include:
+          - {gnome: 46, ubuntu: '24.04'}
+          - {gnome: 47, ubuntu: '24.10'}
+          - {gnome: 48, ubuntu: '25.04'}
+          - {gnome: 49, ubuntu: '25.10'}
+          - {gnome: 50, ubuntu: '26.04'}
+          - {gnome: 51, ubuntu: '26.10'}
+    container: ubuntu:${{ matrix.ubuntu }}
     env:
       PACKAGES: >-
         gnome-shell gjs gir1.2-gtk-4.0 gcc libc6-dev pkg-config libglib2.0-dev libglib2.0-bin
         dbus dbus-daemon python3-dbusmock python3-dbus python3-gi fonts-dejavu-core
-        libgl1-mesa-dri libegl1 fuse3 procps
+        libgl1-mesa-dri libegl1 fuse3 procps adwaita-icon-theme librsvg2-common
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -69,7 +77,11 @@ jobs:
         id: packages
         run: |
           rm /etc/apt/apt.conf.d/docker-clean
-          apt-get update
+          # An Ubuntu that is no longer supported moves to another server.
+          apt-get update || {
+            sed -i -E 's/(archive|security)\.ubuntu\.com/old-releases.ubuntu.com/' /etc/apt/sources.list.d/ubuntu.sources
+            apt-get update
+          }
           echo "hash=$(apt-get install --print-uris -qq --no-install-recommends $PACKAGES | sort | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Cache packages
         uses: actions/cache@v5
@@ -96,6 +108,8 @@ jobs:
           useradd -m tester
           install -d -o tester -m 700 "/run/user/$(id -u tester)"
           chown -R tester .
+          # Made by the system at boot. Mutter 46 does not make it.
+          install -d -m 1777 /tmp/.X11-unix
       - name: Build native modules
         if: matrix.native == 'with'
         run: su tester -c 'dev/build-native.sh'
@@ -105,6 +119,8 @@ jobs:
         run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke-motion.sh'
       - name: Run smoke test of what a lock keeps
         run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke-kept.sh'
+      - name: Run smoke test of what differs between GNOME versions
+        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke-parity.sh'
 
   shellcheck:
     name: ShellCheck
@@ -127,9 +143,15 @@ jobs:
       # running GNOME Shell provides.
       - name: Compile native modules
         run: |
-          for source in native/*.c; do
-            gcc -c -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Werror \
-              $(pkg-config --cflags gio-2.0) -o /dev/null "$source"
+          for version in 46 47 48 49 50 51; do
+            for source in native/*.c; do
+              # As dev/build-native.sh: a number at the end is the last version.
+              if [[ "$source" =~ -([0-9]+)\.c$ ]] && (( version > BASH_REMATCH[1] )); then
+                continue
+              fi
+              gcc -c -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Werror -DKELP_GNOME="$version" \
+                $(pkg-config --cflags gio-2.0) -o /dev/null "$source"
+            done
           done
 
   stylesheets:

@@ -31,7 +31,6 @@
 // recording does not see it, while its mark of what is recorded comes.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gettext from 'gettext';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
@@ -42,6 +41,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {holdInPlace} from './castplace.js';
+import {Color} from './compat.js';
 import {ringColor} from './config.js';
 import {visibleRect} from './crop.js';
 import {eventMatches} from './keybindings.js';
@@ -78,10 +78,10 @@ class KelpShotRing extends Clutter.Actor {
         super._init();
         const ring = config.values.focusRing;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
-        const [ok, color] = Cogl.Color.from_string(ringColor(config));
-        this._color = ok ? color : new Cogl.Color({red: 255, green: 255, blue: 255, alpha: 140});
+        const [ok, color] = Color.from_string(ringColor(config));
+        this._color = ok ? color : new Color({red: 255, green: 255, blue: 255, alpha: 140});
         if (!line)
-            this._color = new Cogl.Color({red: 0, green: 0, blue: 0, alpha: 0});
+            this._color = new Color({red: 0, green: 0, blue: 0, alpha: 0});
         this._shade = shade;
         this.reach = Math.max(1, Math.round(ring.width)) * scale;
         this._radii = [0, 0, 0, 0];

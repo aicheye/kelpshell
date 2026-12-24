@@ -42,6 +42,7 @@ import {Displays} from './ddc.js';
 import {Outputs} from './outputs.js';
 import {Privacy} from './privacy.js';
 import {AirPods} from './airpods.js';
+import {disableCompat, enableCompat} from './compat.js';
 import {Shot} from './shot.js';
 import {Dropdown} from './dropdown.js';
 import {ScreenTools} from './screentools.js';
@@ -85,6 +86,8 @@ export default class Kelpshell extends Extension {
 
         if (GLib.getenv('KELPSHELL_DEBUG'))
             globalThis.kelp = this;
+        // What this version of GNOME lacks, before anything uses it.
+        enableCompat(this.path);
         // The native modules, before any card is made: the cards are laid
         // out and drawn by them (native/layout.c, native/shapes.c).
         loadNative(this.path, 'layout');
@@ -516,6 +519,7 @@ export default class Kelpshell extends Extension {
         dropLater();
         if (!reload)
             clearModules();
+        disableCompat();
     }
 
     /**

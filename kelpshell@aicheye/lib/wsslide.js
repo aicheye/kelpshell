@@ -41,6 +41,7 @@ import St from 'gi://St';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {onDisable} from './cleanup.js';
+import {shell} from './compat.js';
 
 const BLUR = 40;   // px, blur radius in the middle of a join
 
@@ -209,7 +210,7 @@ function seam(axes, source, gap, radius) {
 export function decorateSwitch(group, monitor, fade, glass = null) {
     // Under everything, and still: the source of every copy, and what shows
     // wherever nothing else is drawn.
-    const source = new WorkspaceAnimation.WorkspaceBackground(
+    const source = new shell.WorkspaceBackground(
         global.workspace_manager.get_active_workspace(), monitor);
     group.insert_child_at_index(source, 0);
 

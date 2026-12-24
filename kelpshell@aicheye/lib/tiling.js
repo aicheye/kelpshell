@@ -26,6 +26,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceAnimation from 'resource:///org/gnome/shell/ui/workspaceAnimation.js';
 
 import {CAST_PLACE} from './castplace.js';
+import {shell} from './compat.js';
 import {setLayer} from './layers.js';
 import {Spring, rubberBand} from './spring.js';
 import {ringColor} from './config.js';
@@ -7598,8 +7599,12 @@ export class Tiling {
     // translation so windows appear where they are on the strip.
 
     _patchWorkspaceAnimation() {
-        const proto = Object.getPrototypeOf(WorkspaceAnimation.WorkspaceGroup.prototype);
-        if (!proto || typeof proto._createClone !== 'function')
+        // The class that has it: the one the group extends, and before
+        // GNOME 50 the group itself.
+        let proto = WorkspaceAnimation.WorkspaceGroup.prototype;
+        while (proto && !Object.hasOwn(proto, '_createClone'))
+            proto = Object.getPrototypeOf(proto);
+        if (!proto)
             return;
         const original = proto._createClone;
         this._wsAnimPatch = {proto, original};
@@ -7643,7 +7648,7 @@ export class Tiling {
         const monitorGroup = WorkspaceAnimation.MonitorGroup?.prototype;
         if (typeof group?._createBackground !== 'function' ||
             typeof monitorGroup?._init !== 'function' ||
-            !WorkspaceAnimation.WorkspaceBackground)
+            !shell.WorkspaceBackground)
             return;
         const createBackground = group._createBackground;
         const init = monitorGroup._init;

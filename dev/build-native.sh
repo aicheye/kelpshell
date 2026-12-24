@@ -12,6 +12,11 @@
 #   native/opaque.c        the opaque region of a masked window, without its corners
 #   native/shapes.c        the shapes, outlines and shades of windows and cards, drawn in C
 #   native/layout.c        the layouts of the cards' bins and their soft shadows
+#   native/minsize-49.c    the smallest size of a window, on GNOME 49 and before
+#   native/configure-47.c  the first size of a new window, on GNOME 47 and before
+#
+# A number at the end of a name is the last GNOME version a module is built
+# for. The sources are given the version as KELP_GNOME.
 #
 #   dev/build-native.sh
 #
@@ -38,10 +43,15 @@ trap 'rm -rf "$WORK"' EXIT
 # without one of them then refuses the module, and does not stop at the first
 # call of that function.
 for source in "$REPO"/native/*.c; do
+    name="$(basename "$source" .c)"
+    if [[ "$name" =~ ^(.+)-([0-9]+)$ ]]; then
+        (( VERSION <= BASH_REMATCH[2] )) || continue
+        name="${BASH_REMATCH[1]}"
+    fi
     # shellcheck disable=SC2046
     gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,now \
-        $(pkg-config --cflags gio-2.0) \
-        -o "$WORK/libkelp-$(basename "$source" .c).so" "$source"
+        -DKELP_GNOME="$VERSION" $(pkg-config --cflags gio-2.0) \
+        -o "$WORK/libkelp-$name.so" "$source"
 done
 for module in "$WORK"/*.so; do
     mv -f "$module" "$OUT/"

@@ -61,17 +61,9 @@
 //              libmutter: nothing is offered then.
 //
 // Clutter and Mutter are declared below and not included, as in
-// decorations.c, and the module is built for one version of the shell. Only
-// the two processor types Fedora builds the shell for are handled.
+// decorations.c, and the module is built for one version of the shell.
 
-#define _GNU_SOURCE
-#include <gio/gio.h>
-#include <elf.h>
-#include <link.h>
-#include <stdint.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
+#include "imports.h"
 
 // ------------------------------------------------------------------- clutter
 
@@ -103,7 +95,6 @@ extern gpointer clutter_event_get_source_device (gconstpointer event);
 extern gpointer clutter_event_get_device_tool (gconstpointer event);
 extern int clutter_event_get_scroll_direction (gconstpointer event);
 extern int clutter_event_get_scroll_source (gconstpointer event);
-extern int clutter_event_get_scroll_flags (gconstpointer event);
 extern int clutter_event_get_scroll_finish_flags (gconstpointer event);
 extern void clutter_event_get_scroll_delta (gconstpointer event, double *dx, double *dy);
 extern int clutter_event_get_gesture_phase (gconstpointer event);
@@ -112,8 +103,13 @@ extern void clutter_event_free (gpointer event);
 extern gpointer clutter_event_scroll_smooth_new (int flags, int64_t time_us,
                                                  gpointer source_device, gpointer tool,
                                                  int modifiers, Point coords, Point delta,
-                                                 int scroll_flags, int scroll_source,
-                                                 int finish_flags);
+#if KELP_GNOME >= 49
+                                                 int scroll_flags,
+#endif
+                                                 int scroll_source, int finish_flags);
+#if KELP_GNOME >= 49
+extern int clutter_event_get_scroll_flags (gconstpointer event);
+#endif
 
 // --------------------------------------------------------------------- state
 
@@ -200,7 +196,9 @@ kelp_scroll_send (GObject *object, double dx, double dy, guint finish,
                                              clutter_event_get_device_tool (from),
                                              modifiers, at,
                                              (Point) {(float) dx, (float) dy},
+#if KELP_GNOME >= 49
                                              clutter_event_get_scroll_flags (from),
+#endif
                                              clutter_event_get_scroll_source (from),
                                              finish);
     if (!event)
@@ -220,134 +218,6 @@ kelp_scroll_hooked (GObject *object)
 {
     return self.hooked;
 }
-
-// ------------------------------------------------- libmutter's import table
-
-#if defined (__x86_64__)
-#define RELOC_JUMP_SLOT R_X86_64_JUMP_SLOT
-#define RELOC_GLOB_DAT R_X86_64_GLOB_DAT
-#elif defined (__aarch64__)
-#define RELOC_JUMP_SLOT R_AARCH64_JUMP_SLOT
-#define RELOC_GLOB_DAT R_AARCH64_GLOB_DAT
-#endif
-
-#ifdef RELOC_JUMP_SLOT
-
-// libmutter-51.so.0, and not libmutter-clutter-51.so.0.
-static gboolean
-is_libmutter (const char *path)
-{
-    const char *name = path ? strrchr (path, '/') : NULL;
-
-    name = name ? name + 1 : path;
-    return name && g_str_has_prefix (name, "libmutter-") && g_ascii_isdigit (name[10]);
-}
-
-// The address in a dynamic section: glibc has added the address the object
-// is loaded at to it, on the two processor types above.
-static uintptr_t
-address (const struct dl_phdr_info *info, ElfW (Addr) value)
-{
-    return value < info->dlpi_addr ? info->dlpi_addr + value : value;
-}
-
-static void **
-find_in (const struct dl_phdr_info *info, const ElfW (Rela) *rela, size_t size,
-         const ElfW (Sym) *symbols, const char *strings, const char *wanted)
-{
-    size_t i;
-
-    for (i = 0; rela && i < size / sizeof (ElfW (Rela)); i++) {
-        unsigned long type = ELF64_R_TYPE (rela[i].r_info);
-
-        if (type != RELOC_JUMP_SLOT && type != RELOC_GLOB_DAT)
-            continue;
-        if (!strcmp (strings + symbols[ELF64_R_SYM (rela[i].r_info)].st_name, wanted))
-            return (void **) (info->dlpi_addr + rela[i].r_offset);
-    }
-    return NULL;
-}
-
-struct search {
-    const char *wanted;
-    void **entry;
-    gboolean read_only;   // the entry is in the part glibc has made read-only
-};
-
-static int
-search_object (struct dl_phdr_info *info, size_t size, void *data)
-{
-    struct search *search = data;
-    const ElfW (Dyn) *dynamic = NULL;
-    const ElfW (Sym) *symbols = NULL;
-    const ElfW (Rela) *plt = NULL, *rela = NULL;
-    const char *strings = NULL;
-    size_t plt_size = 0, rela_size = 0;
-    int i;
-
-    if (!is_libmutter (info->dlpi_name))
-        return 0;
-    for (i = 0; i < info->dlpi_phnum; i++) {
-        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
-            dynamic = (const ElfW (Dyn) *) (info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
-    }
-    for (; dynamic && dynamic->d_tag != DT_NULL; dynamic++) {
-        switch (dynamic->d_tag) {
-        case DT_SYMTAB: symbols = (gpointer) address (info, dynamic->d_un.d_ptr); break;
-        case DT_STRTAB: strings = (gpointer) address (info, dynamic->d_un.d_ptr); break;
-        case DT_JMPREL: plt = (gpointer) address (info, dynamic->d_un.d_ptr); break;
-        case DT_RELA: rela = (gpointer) address (info, dynamic->d_un.d_ptr); break;
-        case DT_PLTRELSZ: plt_size = dynamic->d_un.d_val; break;
-        case DT_RELASZ: rela_size = dynamic->d_un.d_val; break;
-        }
-    }
-    if (!symbols || !strings)
-        return 1;
-    search->entry = find_in (info, plt, plt_size, symbols, strings, search->wanted);
-    if (!search->entry)
-        search->entry = find_in (info, rela, rela_size, symbols, strings, search->wanted);
-    for (i = 0; search->entry && i < info->dlpi_phnum; i++) {
-        const ElfW (Phdr) *header = &info->dlpi_phdr[i];
-        uintptr_t start = info->dlpi_addr + header->p_vaddr;
-
-        if (header->p_type == PT_GNU_RELRO && (uintptr_t) search->entry >= start &&
-            (uintptr_t) search->entry < start + header->p_memsz)
-            search->read_only = TRUE;
-    }
-    return 1;
-}
-
-// Make libmutter call handle_event() where it calls
-// clutter_stage_handle_event(). The entry is changed only while it holds
-// the address of that function.
-static gboolean
-hook (void)
-{
-    struct search search = {"clutter_stage_handle_event", NULL, FALSE};
-    long page = sysconf (_SC_PAGESIZE);
-    void *start;
-
-    dl_iterate_phdr (search_object, &search);
-    if (!search.entry || *search.entry != (void *) clutter_stage_handle_event)
-        return FALSE;
-    start = (void *) ((uintptr_t) search.entry & ~((uintptr_t) page - 1));
-    if (search.read_only && mprotect (start, page, PROT_READ | PROT_WRITE) != 0)
-        return FALSE;
-    *search.entry = (void *) handle_event;
-    if (search.read_only)
-        mprotect (start, page, PROT_READ);
-    return TRUE;
-}
-
-#else
-
-static gboolean
-hook (void)
-{
-    return FALSE;
-}
-
-#endif
 
 // -------------------------------------------------------------------- object
 
@@ -411,7 +281,8 @@ g_io_module_load (GIOModule *module)
     // stays in memory for the life of the shell.
     g_type_module_use (G_TYPE_MODULE (module));
 
-    self.hooked = hook ();
+    self.hooked = replace_import ("clutter_stage_handle_event",
+                                  (void *) clutter_stage_handle_event, (void *) handle_event);
     g_type_register_static_simple (G_TYPE_OBJECT, "KelpScroll",
                                    sizeof (KelpScrollClass), kelp_scroll_class_init,
                                    sizeof (KelpScroll), kelp_scroll_init, 0);

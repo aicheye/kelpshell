@@ -108,9 +108,8 @@ typedef struct {
 
 typedef struct {
     ClutterEffectClass parent_class;
-    CoglTexture *(*create_texture) (ClutterOffscreenEffect *effect, gpointer cogl_context,
-                                    float width, float height);
-    CoglPipeline *(*create_pipeline) (ClutterOffscreenEffect *effect, CoglTexture *texture);
+    // Neither is called here.
+    gpointer create_texture, create_pipeline;
     void (*paint_target) (ClutterOffscreenEffect *effect, ClutterPaintNode *node,
                           ClutterPaintContext *paint_context);
 } ClutterOffscreenEffectClass;
@@ -172,12 +171,58 @@ static int alone_paints;
 
 static gboolean classes_ok;
 
+#if KELP_GNOME >= 50
+
+typedef int Location;
+
+static Location
+locate (CoglPipeline *pipeline, const char *name)
+{
+    return cogl_pipeline_get_uniform_location (pipeline, name);
+}
+
 static void
-uniform (CoglPipeline *pipeline, int location, int n, const float *value)
+uniform (CoglPipeline *pipeline, Location location, int n, const float *value)
 {
     if (location >= 0)
         cogl_pipeline_set_uniform_float (pipeline, location, n, 1, value);
 }
+
+#else
+
+// lib/gnome49.js has given every part of a vector a uniform of its own,
+// kelp_bounds_x and so on, as Cogl's own setter is out of reach there.
+typedef struct { int whole, part[4]; } Location;
+
+static Location
+locate (CoglPipeline *pipeline, const char *name)
+{
+    Location location = {cogl_pipeline_get_uniform_location (pipeline, name), {0}};
+
+    for (int i = 0; i < 4; i++) {
+        char part[64];
+
+        g_snprintf (part, sizeof part, "%s_%c", name, "xyzw"[i]);
+        location.part[i] = cogl_pipeline_get_uniform_location (pipeline, part);
+    }
+    return location;
+}
+
+static void
+uniform (CoglPipeline *pipeline, Location location, int n, const float *value)
+{
+    if (n == 1) {
+        if (location.whole >= 0)
+            cogl_pipeline_set_uniform_float (pipeline, location.whole, 1, 1, value);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (location.part[i] >= 0)
+            cogl_pipeline_set_uniform_float (pipeline, location.part[i], 1, 1, value + i);
+    }
+}
+
+#endif
 
 static double
 limit (double r, const double *f)
@@ -204,8 +249,8 @@ typedef struct {
     double line[4];
     double outline_width;
     // The uniforms the pipeline has, to set only those that changed.
-    int loc_bounds, loc_radius, loc_line, loc_width;
-    int loc_shade, loc_shade_ramp, loc_shade_color;
+    Location loc_bounds, loc_radius, loc_line, loc_width;
+    Location loc_shade, loc_shade_ramp, loc_shade_color;
     float set_shape[11];
     gboolean shape_set;
     float set_shade[9];
@@ -396,13 +441,13 @@ kelp_overlay_setup (GObject *object, GObject *pipeline, gboolean alone)
     if (!p)
         return;
     self->pipeline = (CoglPipeline *) g_object_ref (pipeline);
-    self->loc_bounds = cogl_pipeline_get_uniform_location (p, "kelp_bounds");
-    self->loc_radius = cogl_pipeline_get_uniform_location (p, "kelp_radius");
-    self->loc_line = cogl_pipeline_get_uniform_location (p, "kelp_line");
-    self->loc_width = cogl_pipeline_get_uniform_location (p, "kelp_width");
-    self->loc_shade = cogl_pipeline_get_uniform_location (p, "kelp_shade");
-    self->loc_shade_ramp = cogl_pipeline_get_uniform_location (p, "kelp_shade_ramp");
-    self->loc_shade_color = cogl_pipeline_get_uniform_location (p, "kelp_shade_color");
+    self->loc_bounds = locate (p, "kelp_bounds");
+    self->loc_radius = locate (p, "kelp_radius");
+    self->loc_line = locate (p, "kelp_line");
+    self->loc_width = locate (p, "kelp_width");
+    self->loc_shade = locate (p, "kelp_shade");
+    self->loc_shade_ramp = locate (p, "kelp_shade_ramp");
+    self->loc_shade_color = locate (p, "kelp_shade_color");
     self->shape_set = FALSE;
     self->shade_set = FALSE;
 }
@@ -610,12 +655,12 @@ shape_uniforms (GObject *effect, EffectState *s, const Hook *hook, CoglPipeline 
 
             memcpy (s->geometry_key, key, sizeof key);
             s->geometry_set = TRUE;
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_bounds"), 4, bounds);
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_size"), 2, size);
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_radius"), 2, radii);
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_line"), 4, line);
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_width"), 1, &width);
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_top"), 1, &content_top);
+            uniform (pipeline, locate (pipeline, "kelp_bounds"), 4, bounds);
+            uniform (pipeline, locate (pipeline, "kelp_size"), 2, size);
+            uniform (pipeline, locate (pipeline, "kelp_radius"), 2, radii);
+            uniform (pipeline, locate (pipeline, "kelp_line"), 4, line);
+            uniform (pipeline, locate (pipeline, "kelp_width"), 1, &width);
+            uniform (pipeline, locate (pipeline, "kelp_top"), 1, &content_top);
             s->shade_set = FALSE;
         }
     } else if (!s->has_geometry) {
@@ -631,7 +676,7 @@ shape_uniforms (GObject *effect, EffectState *s, const Hook *hook, CoglPipeline 
             memcpy (s->fade_key, key, sizeof key);
             s->fade_set = TRUE;
             s->fade_pipeline = pipeline;
-            uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_fade"), 2, key);
+            uniform (pipeline, locate (pipeline, "kelp_fade"), 2, key);
         }
     }
 }
@@ -679,9 +724,9 @@ shade_uniforms (GObject *effect, EffectState *s, CoglPipeline *pipeline)
         memcpy (s->shade_key, key, sizeof key);
         s->shade_set = TRUE;
     }
-    uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_shade"), 4, range);
-    uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_shade_ramp"), 1, &ramp);
-    uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_shade_color"), 4, color);
+    uniform (pipeline, locate (pipeline, "kelp_shade"), 4, range);
+    uniform (pipeline, locate (pipeline, "kelp_shade_ramp"), 1, &ramp);
+    uniform (pipeline, locate (pipeline, "kelp_shade_color"), 4, color);
 }
 
 /** CornerEffect.vfunc_paint_target, with GlassEffect's. */
@@ -696,8 +741,8 @@ shape_paint_target (GObject *effect, EffectState *s, const Hook *hook)
     // before the shader is added.
     if (hook->kind == KIND_GLASS && pipeline && s->has_look && pipeline != s->look_pipeline) {
         s->look_pipeline = pipeline;
-        uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_tint"), 3, s->tint);
-        uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_look"), 3, s->look);
+        uniform (pipeline, locate (pipeline, "kelp_tint"), 3, s->tint);
+        uniform (pipeline, locate (pipeline, "kelp_look"), 3, s->look);
     }
     if (pipeline && pipeline != s->pipeline) {
         g_set_object (&s->pipeline, pipeline);
@@ -775,8 +820,8 @@ blur_paint_target (GObject *effect, EffectState *s, const Hook *hook)
             steps[0] = step / tex_width;
             steps[1] = 0;
         }
-        uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_step"), 2, steps);
-        uniform (pipeline, cogl_pipeline_get_uniform_location (pipeline, "kelp_within"), 2, within);
+        uniform (pipeline, locate (pipeline, "kelp_step"), 2, steps);
+        uniform (pipeline, locate (pipeline, "kelp_within"), 2, within);
     }
 }
 

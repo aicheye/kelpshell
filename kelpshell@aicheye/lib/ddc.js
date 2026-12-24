@@ -39,6 +39,7 @@ import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {cancelLater, later} from './cleanup.js';
+import {shell} from './compat.js';
 
 const PROGRAM = 'ddcutil';
 const BRIGHTNESS = '10';
@@ -175,7 +176,7 @@ export class Displays {
 
     enable() {
         // The shell's brightness OSD, on every monitor.
-        const brightness = Main.brightnessManager;
+        const brightness = shell.brightnessManager;
         if (brightness) {
             brightness._showOSD = scales => {
                 const list = [...scales];
@@ -194,7 +195,7 @@ export class Displays {
             return;
         this._read();
         Main.layoutManager.connectObject('monitors-changed', () => this._detectSoon(DETECT_DELAY_MS), this);
-        Main.brightnessManager?.connectObject('changed', () => this._followScale(), this);
+        shell.brightnessManager?.connectObject('changed', () => this._followScale(), this);
         this._followScale();
         this._detectSoon(0);
     }
@@ -202,10 +203,10 @@ export class Displays {
     disable() {
         this.destroyed = true;
         // The prototype's method again.
-        if (Main.brightnessManager)
-            delete Main.brightnessManager._showOSD;
+        if (shell.brightnessManager)
+            delete shell.brightnessManager._showOSD;
         Main.layoutManager.disconnectObject(this);
-        Main.brightnessManager?.disconnectObject(this);
+        shell.brightnessManager?.disconnectObject(this);
         this._scale?.disconnectObject(this);
         this._scale = null;
         if (this._detectId)
@@ -318,7 +319,7 @@ export class Displays {
 
     /** Follow the shell's global brightness scale, which it makes again at a change of monitors. */
     _followScale() {
-        const scale = Main.brightnessManager?.globalScale ?? null;
+        const scale = shell.brightnessManager?.globalScale ?? null;
         if (scale === this._scale)
             return;
         this._scale?.disconnectObject(this);

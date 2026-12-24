@@ -253,7 +253,7 @@ Kelpshell works without these. Each one adds something:
 
 | Program | Adds |
 |---|---|
-| `gcc`, `pkg-config` and the GLib headers | smoother drawing and scrolling, and the glow around a recording |
+| `gcc`, `pkg-config` and the GLib headers | smoother drawing and scrolling, and the glow around a recording. On GNOME 49 and before, also the smallest width of a window; on 47 and before, new windows that open at their final size |
 | `tesseract` | copying text from the screen |
 | `ddcutil` | the brightness of external monitors |
 | `python3` | your Firefox history in the launcher |
