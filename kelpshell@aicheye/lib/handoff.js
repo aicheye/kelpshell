@@ -54,6 +54,15 @@ function log(message) {
 }
 
 /**
+ * Whether the PipeWire output called name is the one of the device at
+ * address: bluez_output.AA_BB_CC_DD_EE_FF.1, or bluez_output.AA:BB:CC:DD:EE:FF
+ * where WirePlumber puts a loopback before it, as with hands-free on.
+ */
+export function isOutputOf(address, name) {
+    return !!address && (name ?? '').toUpperCase().replace(/:/g, '_').includes(address.toUpperCase().replace(/:/g, '_'));
+}
+
+/**
  * Who has a pair of AirPods, as far as this computer knows. Every other
  * part asks this one: Handoff and Tipi below, and Pods and AirPods of
  * lib/airpods.js. What the AirPods report comes in through

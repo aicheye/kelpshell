@@ -87,7 +87,7 @@ import {later} from './cleanup.js';
 import {shellClock} from './clock.js';
 import {DEFAULTS} from './config.js';
 import {debug} from './debug.js';
-import {Handoff, HANDOFF_LOST_MS, Owner, PodsVolume, Tipi} from './handoff.js';
+import {Handoff, HANDOFF_LOST_MS, isOutputOf, Owner, PodsVolume, Tipi} from './handoff.js';
 import {kept} from './kept.js';
 
 export const AAP_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a';
@@ -2273,11 +2273,7 @@ export class AirPods {
     }
 
     _sinkOf(pods) {
-        const control = Volume.getMixerControl();
-        const address = pods.address.replace(/:/g, '_');
-        if (!address)
-            return null;
-        return control.get_sinks().find(s => (s.get_name() ?? '').includes(address)) ?? null;
+        return Volume.getMixerControl().get_sinks().find(s => isOutputOf(pods.address, s.get_name())) ?? null;
     }
 
     /** AirPods the sound was kept off (_defaultSinkChanged) get it now. */

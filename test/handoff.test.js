@@ -3,12 +3,20 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import {Handoff, Owner, PodsVolume, Tipi} from '../kelpshell@aicheye/lib/handoff.js';
+import {Handoff, isOutputOf, Owner, PodsVolume, Tipi} from '../kelpshell@aicheye/lib/handoff.js';
 import {TestClock} from './clock.js';
 
 const ME = 'AA:AA:AA:AA:AA:AA';
 const PHONE = 'BB:BB:BB:BB:BB:BB';
 const PLAYS = 0x02;
+
+test('the output of a device is known with and without a loopback before it', () => {
+    assert.ok(isOutputOf(ME, 'bluez_output.AA_AA_AA_AA_AA_AA.1'));
+    assert.ok(isOutputOf(ME, 'bluez_output.AA:AA:AA:AA:AA:AA'));
+    assert.ok(!isOutputOf(PHONE, 'bluez_output.AA:AA:AA:AA:AA:AA'));
+    assert.ok(!isOutputOf('', 'easyeffects_sink'));
+    assert.ok(!isOutputOf(ME, null));
+});
 
 /** A pair of AirPods as lib/airpods.js puts the parts together. */
 function pods({left = false} = {}) {
