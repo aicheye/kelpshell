@@ -8093,7 +8093,7 @@ class VolumeRow {
 // ---------------------------------------------------------------- AirPods
 
 // The listening modes of AirPods with the names macOS gives them, and their
-// icons in data/icons.
+// icons, see airpodsSymbol.
 const AIRPODS_MODES = {
     [MODE.OFF]: {name: 'Off', icon: 'off'},
     [MODE.ANC]: {name: 'Noise Cancellation', icon: 'anc'},
@@ -8162,7 +8162,7 @@ function airpodsModeIcon(mode) {
 
 /**
  * The picture of the AirPods, size logical px square, or a headphones icon
- * when its file is not there (install.sh downloads them).
+ * when the user has no file for it.
  */
 function airpodsPicture(pods, size) {
     const s = scaleFactor();
@@ -8185,7 +8185,7 @@ function airpodsPicture(pods, size) {
     return picture({key: `airpods:${file.get_path()}`, file, width: size * s, height: size * s, fallback});
 }
 
-// The arrival of the AirPods from dev/airpods-turntables.sh, as the iOS
+// The arrival of the AirPods, when the user has a file for it, as the iOS
 // card plays it: a sheet of this many pictures, this many a row, played
 // once at 60 a second.
 const AIRPODS_TURN_FRAMES = 100;
@@ -8194,8 +8194,8 @@ const AIRPODS_TURN_FPS = 60;
 
 /**
  * The arrival of the AirPods, size logical px square, from the sheet
- * dev/airpods-turntables.sh rendered next to their picture, or null when
- * there is none. play() starts it from the first picture; it then holds the
+ * NAME-turn.png next to their picture NAME.png, or null when there is
+ * none. play() starts it from the first picture; it then holds the
  * last. Returns {actor, play, destroy}.
  */
 function airpodsTurn(pods, size) {
@@ -8292,7 +8292,7 @@ class AirPodsBattery {
             pair: 'kelp-airpods-symbolic', case: 'kelp-airpods-case-symbolic',
             left: 'kelp-airpods-left-symbolic', right: 'kelp-airpods-right-symbolic',
             headset: 'kelp-airpods-max-symbolic',
-        }[part]) ?? (part === 'headset' ? Gio.ThemedIcon.new('audio-headphones-symbolic') : null);
+        }[part]);
         this._sign.visible = !!icon;
         if (icon)
             this._sign.gicon = icon;

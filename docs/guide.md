@@ -213,8 +213,6 @@ a bud out pauses your music.
 AirPods also move between this computer, your iPhone and your Mac: the device that starts
 playing gets them.
 
-`./install.sh --airpods-pictures` adds Apple's pictures of them.
-
 ## Settings
 
 ```sh
