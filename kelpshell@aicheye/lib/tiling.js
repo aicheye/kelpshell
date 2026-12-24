@@ -4381,6 +4381,8 @@ export class Tiling {
                 // waits for its key.
                 if ((this.tiles.get(win)?.saved && this._isNew(win)) || this.dropdown?.waits(win))
                     win.unset_demands_attention();
+                else if (this._needsFocus(win))
+                    win.activate(global.get_current_time());
                 this._changed();
             },
             'window-marked-urgent', () => this._changed(),
@@ -5811,6 +5813,17 @@ export class Tiling {
             return;
         this.raised.add(win);
         win.make_above();
+    }
+
+    /**
+     * Whether a new window that Mutter refused the focus gets it anyway: one
+     * always on top covers it, and it is of no use without the keyboard.
+     * wl-copy copies nothing until then, and Quick Access takes no search.
+     */
+    _needsFocus(win) {
+        return this._isNew(win) && !win.minimized &&
+            win.located_on_workspace(global.workspace_manager.get_active_workspace()) &&
+            (isHelper(win) || this._named(win, this.config.values.layout.above));
     }
 
     /**
