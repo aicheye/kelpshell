@@ -13,8 +13,8 @@
 //
 // The shell's network objects give their icon by name, so the getters of
 // the Wi-Fi device item and of a network are wrapped on their prototypes.
-// The icon is Apple's personalhotspot symbol where dev/sf-symbols.sh
-// installed it in ~/.local/share/icons, else Adwaita's hotspot icon.
+// The icon is the user's own kelp-hotspot-symbolic where the icon theme
+// has one, else Adwaita's hotspot icon.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -23,7 +23,7 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const APPLE = 'kelp-hotspot-symbolic';
+const OWN = 'kelp-hotspot-symbolic';
 const ADWAITA = 'network-wireless-hotspot-symbolic';
 // The shell's names of a connected network that the hotspot icon replaces.
 const REPLACED = /^network-wireless-(signal-|no-route)/;
@@ -59,10 +59,10 @@ export class Hotspots {
         this._bind();
     }
 
-    /** The icon name: Apple's symbol when installed. */
+    /** The icon name: the user's own when installed. */
     get _icon() {
         this._theme.rescan_if_needed();
-        return this._theme.has_icon(APPLE) ? APPLE : ADWAITA;
+        return this._theme.has_icon(OWN) ? OWN : ADWAITA;
     }
 
     _isPhone(ap) {

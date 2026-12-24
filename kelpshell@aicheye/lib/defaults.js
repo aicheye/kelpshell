@@ -129,7 +129,7 @@ export const DEFAULTS = {
         switching: true,      // share the AirPods with the user's iPhone and Mac: the device that starts playing gets them, as between Apple devices
         caseOpen: true,       // AirPods whose case opens nearby show their card, and connect once a bud is out when no other device uses them; an LE scan runs while none is connected
         maxColor: '',         // the colour of AirPods Max in their picture: 'midnight', 'starlight', 'blue', 'purple', 'orange' (AirPods Max 2 also 'red'); Lightning ones: 'spacegray', 'silver', 'skyblue', 'pink', 'green'
-        color: '',            // the colour of Beats in their picture, one of the model's in dev/airpods-pictures.sh ('black', 'ivory', 'sand', ...); empty: the first
+        color: '',            // the colour of Beats in their picture, one of the model's in lib/airpods.js ('black', 'ivory', 'sand', ...); empty: the first
     },
     commands: {
         terminal: '',         // empty: first of ptyxis, kgx, gnome-terminal, ...
