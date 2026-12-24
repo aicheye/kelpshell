@@ -2,7 +2,7 @@
 
 Sidebar and scrolling WM for GNOME Shell
 
-<a href="docs/showcase.mp4">
+<a href="docs/showcase.avif?raw=true">
   <picture>
     <source type="image/avif" srcset="docs/showcase.avif">
     <img src="docs/showcase.webp" width="100%" alt="Windows snap into a strip that scrolls through the monitor, then the overview, Alt+Tab, the launcher and the sidebar">
