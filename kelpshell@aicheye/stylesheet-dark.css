@@ -3191,13 +3191,15 @@
 /* The icon of the fingerprint reader, in the place of the password field
    while the reader waits (lib/fingerprint.js traces it in). */
 .kelp-dialog .kelp-dialog-fingerprint {
-  width: 48px; /* own: the reader is what to use, as large as the avatar */
-  height: 48px;
+  /* own: 48px, as large as the avatar, since the reader is what to use, and
+     4px on each side that lib/fingerprint.js leaves free. */
+  width: 56px;
+  height: 56px;
   color: rgba(255, 255, 255, 0.8);
   -kelp-fail-color: #ff7b72;
   -kelp-done-color: -st-accent-color;
   -kelp-check-color: #ffffff;
-  margin: 12px 0;
+  margin: 8px 0;
 }
 
 .kelp-dialog .caps-lock-warning-label {
@@ -3481,9 +3483,11 @@
    fingerprint.js draws it). Red for a finger that does not match, the
    accent for one that does. */
 .kelp-lock .kelp-lock-method {
-  width: 36px; /* own: large enough for its ridges at a scale of 1 */
-  height: 36px;
-  margin-top: 24px;
+  /* own: 36px, large enough for its ridges at a scale of 1, and 4px on each
+     side for its shadow. The margins around it are 4px less for that. */
+  width: 44px;
+  height: 44px;
+  margin-top: 20px;
   color: rgba(255, 255, 255, 0.92);
   -kelp-fail-color: #ff7b72;
   -kelp-done-color: -st-accent-color;
@@ -3494,7 +3498,7 @@
 /* The shell keeps 2.75em for the message. One line here. */
 .kelp-lock .login-dialog-message,
 .kelp-lock .login-dialog-message-hint {
-  margin-top: 12px;
+  margin-top: 8px;
   min-height: 16px;
   font-size: 13px;
   font-weight: 500;
@@ -3511,7 +3515,7 @@
 /* Its room over the text is padding: the shell gives the label a height of
    0 while it is not shown, and a margin would stay. */
 .kelp-lock .caps-lock-warning-label {
-  padding: 12px 0 0 0;
+  padding: 8px 0 4px 0;
   font-size: 13px;
 }
 

@@ -19,7 +19,7 @@
 // The colours are the node's: color for the ridges, -kelp-fail-color for a
 // miss, -kelp-done-color and -kelp-check-color for a match, and -kelp-shadow-color, if it has
 // one, for a soft shadow under what is drawn (see the stylesheet). Its size
-// is its width and height.
+// is its width and height, less ROOM on each side.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -73,6 +73,9 @@ const GHOST = 0.2;
 // in px.
 const SHADOW_SPREAD = 1;
 const SHADOW_DROP = 1;
+// px left free on each side for the shadow and for the disc past its size:
+// nothing is drawn outside the actor. The stylesheet counts it in.
+const ROOM = 4;
 
 // ms of the motions. A ridge is drawn in DRAW_MS, and each ring starts
 // STAGGER_MS after the one inside it.
@@ -307,7 +310,7 @@ class KelpFingerprintIcon extends St.DrawingArea {
             check: color(node, '-kelp-check-color', node.get_foreground_color()),
         };
         const [hasShadow, shadow] = node.lookup_color('-kelp-shadow-color', false);
-        const size = Math.min(w, h);
+        const size = Math.min(w, h) - 2 * ROOM;
         const now = GLib.get_monotonic_time();
         const width = Math.max(WIDTH, MIN_WIDTH / size);
 
