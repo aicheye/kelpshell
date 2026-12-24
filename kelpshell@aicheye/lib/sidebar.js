@@ -5885,7 +5885,7 @@ class ControlsCard {
             this._statusBox.add_child(this._indicators);
         } else {
             this._statusBox.add_child(new St.Icon({
-                icon_name: 'emblem-system-symbolic', style_class: 'kelp-icon',
+                icon_name: 'applications-system-symbolic', style_class: 'kelp-icon',
             }));
         }
         this._status.connect('clicked', () => this.toggleControlCenter());

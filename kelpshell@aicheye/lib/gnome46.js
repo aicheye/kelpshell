@@ -50,7 +50,16 @@ export function writeOutAccent(css) {
         css.replaceAll('-st-accent-fg-color', ON_ACCENT).replaceAll('-st-accent-color', ACCENT));
 }
 
-/** Give St a copy of the extension's stylesheet with the accent colour in it. */
+// GNOME 46 has margins around the two parts of a notification, and 47 a
+// padding of the whole, which style/ sets.
+const RULES = `
+.kelp-banner .message-header, .kelp-banner .message-box, .kelp-banner .message-box:first-child,
+.kelp-lock .message-header, .kelp-lock .message-box, .kelp-lock .message-box:first-child {
+  margin: 0;
+}
+`;
+
+/** Give St a copy of the extension's stylesheet with the accent colour and the rules in it. */
 function patchStylesheets({wrap, onUndo, path}) {
     const copies = new Map();   // path of a stylesheet -> the file with its copy
     const dir = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'kelpshell']);
@@ -70,7 +79,7 @@ function patchStylesheets({wrap, onUndo, path}) {
         const [, bytes] = file.load_contents(null);
         GLib.mkdir_with_parents(dir, 0o700);
         const copy = Gio.File.new_for_path(GLib.build_filenamev([dir, file.get_basename()]));
-        copy.replace_contents(writeOutAccent(new TextDecoder().decode(bytes)),
+        copy.replace_contents(writeOutAccent(new TextDecoder().decode(bytes)) + RULES,
             null, false, Gio.FileCreateFlags.NONE, null);
         copies.set(file.get_path(), copy);
         return original.call(this, copy);

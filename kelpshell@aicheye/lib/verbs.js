@@ -360,7 +360,7 @@ export class Verbs {
             const state = toggle.checked ? 'on' : 'off';
             const detail = toggle.subtitle && toggle.subtitle !== toggle.title ? `  ·  ${toggle.subtitle}` : '';
             add(score, {
-                gicon: toggle.gicon ?? themed(toggle.iconName ?? 'emblem-system-symbolic'),
+                gicon: toggle.gicon ?? themed(toggle.iconName ?? 'applications-system-symbolic'),
                 title: `Turn ${spec.title} ${want ? 'On' : 'Off'}`,
                 subtitle: want === toggle.checked ? `${spec.title} is ${state} already` : `${spec.title} is ${state}${detail}`,
                 kind: 'Setting',

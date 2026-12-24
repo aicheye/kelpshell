@@ -1001,7 +1001,7 @@ export class ControlCenter extends SideMenu {
             this.close(false);
             Screenshot.showScreenshotUI();
         });
-        add('emblem-system-symbolic', 'Settings', () => {
+        add('applications-system-symbolic', 'Settings', () => {
             this.close();
             Shell.AppSystem.get_default().lookup_app('org.gnome.Settings.desktop')?.activate();
         });
