@@ -35,12 +35,16 @@ REST="$TILES.every(t => t.actor.opacity === 255 && t.x.atRest && t.w.atRest && !
 check "the windows come to rest" "$REST"
 
 # A program that answers late: stopped while its window gets another width.
+js "kelp.keys._actions['maximize-column'].run()"
+check "a window fills the view" "kelp.tiling.focusTile.target.width > 1500 && $REST"
 js "globalThis.__t = kelp.tiling.focusTile; globalThis.__pid = __t.win.get_pid(); globalThis.__w = __t.target.width"
 pid="$(headless js "__pid" | grep -oE '[0-9]+')"
 kill -STOP "$pid"
-js "kelp.keys._actions['cycle-width'].run()"
-sleep 1
-check "a stopped program has no other width" "__t.target.width !== __w && __t.win.get_frame_rect().width === __w"
+js "kelp.keys._actions['maximize-column'].run()"
+sleep 0.6
+# Not taken for a window that cannot get narrower, which moves its neighbours.
+check "a program that is busy has not refused" "__t.target.width !== __w && __t.win.get_frame_rect().width === __w &&
+    __t.minWidth === 0"
 kill -CONT "$pid"
 check "and takes it once it goes on" "$REST"
 check "with no smallest width learned from the wait" "__t.minWidth === 0"

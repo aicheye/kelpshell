@@ -31,6 +31,7 @@ import {Spring, rubberBand} from './spring.js';
 import {ringColor} from './config.js';
 import {CLIP_EFFECT, Corners, PassEffect, clipOpaque, surfaceOf} from './corners.js';
 import {EdgeFade} from './edgefade.js';
+import {Frames} from './frames.js';
 import {decorateSwitch} from './wsslide.js';
 import {cropOf, hasRule, holdFrame, visibleRect} from './crop.js';
 import {Titlebars} from './titlebar.js';
@@ -118,9 +119,6 @@ const SETTLE_MS = 300;
 // The longest a window stays hidden on its way back to its monitor after
 // a change of the monitors, see Tiling._showSettled.
 const SETTLE_HIDE_MS = 1500;
-// A window that stands where a frame asked for in the last LATE_MS put
-// it, and not where the last one does, has answered late (Tile.landedLate).
-const LATE_MS = 2000;
 // Times a window is moved to its monitor when that is back, SETTLE_MS
 // apart, see Tiling._returnAway.
 const HOME_TRIES = 5;
@@ -147,12 +145,6 @@ const HOLD_OPEN_MS = 1000;
 // the place its column gave it did not take the size, see _refusedSize.
 const REFUSED_SIZE = 0.75;
 
-// Touchpad swipe. Distances are in touchpad units as libinput reports them
-// without acceleration, the same units the shell's own gestures use.
-// A client can refuse to become as narrow as its column without declaring a
-// minimum size (Firefox does). This long after a frame is requested, a frame
-// that is still wider than the request is taken as the window's minimum.
-const WIDTH_CHECK_MS = 350;
 // A window whose edge is dragged (Tile.holdResize): with the pointer still
 // and no new size from the client for this long, the size the client has is
 // the size for that place of the pointer.
@@ -174,6 +166,8 @@ const DROP_WINDOW_MS = 2000;
 const FLOAT_ANSWER_MS = 400;        // its client has this long to take a new size
 const FLOAT_STEP = 0.05;            // of the width of the work area: one press of a move key
 const FLOAT_MIN_HEIGHT = 120;       // px, the least the height keys give it
+// Touchpad swipe. Distances are in touchpad units as libinput reports them
+// without acceleration, the same units the shell's own gestures use.
 const SWIPE_FINGERS = 3;
 
 // Dragging a window. The pointer has to travel this far before a drop place
@@ -489,11 +483,14 @@ class Tile {
         this.grabbed = false;
         this._held = null;       // an edge is dragged with the pointer, see holdResize
         this._heldBack = false;  // the frame waits for its client's new width, see applyFrame
-        this._request = null;
+        // The frames the window is asked for, see lib/frames.js.
+        this.frames = framesOf(win, {
+            again: () => this.applyFrame(true),
+            settled: () => this._frameSettled(),
+            off: () => this.dead || this.grabbed || this.fullscreen || !this.strip,
+        });
         this.minWidth = 0;       // narrowest width the client took when asked for less
         this.cameFrom = null;    // the strip's scroll before this window came in over a fullscreen one
-        this._retries = 0;       // times the current request was sent again
-        this._checkId = 0;
         this._sizeChangeId = 0;
         // A new window that has not been mapped for OPEN_SIZE_MS yet. Its
         // first buffer often has another size than the one it was asked
@@ -521,12 +518,9 @@ class Tile {
         this.sync();
         // The window went under the minimum recorded for it, so that
         // minimum was wrong: the client answered after the check.
+        this.frames.changed();
         if (this.minWidth && visibleRect(this.wm.config, this.win).width < this.minWidth)
-            this._queueWidthCheck();
-        else if (this._missized())
-            this._queueWidthCheck();
-        else if (this._fits())
-            this._retries = 0;
+            this.frames.check();
     }
 
     /**
@@ -548,9 +542,9 @@ class Tile {
      * reads the corrected frame.
      */
     _unshift() {
-        const r = this._request;
+        const r = this.frames.asked;
         if (!r || this.dead || this.grabbed || this.fullscreen || !this.strip ||
-            this._unshifting || this._missized())
+            this._unshifting || this.frames.missized)
             return;
         const frame = this.win.get_frame_rect();
         if (frame.x === r.x && frame.y === r.y)
@@ -563,36 +557,9 @@ class Tile {
         }
     }
 
-    /**
-     * Whether the frame is not the one last asked for: smaller, or taller.
-     * A frame that is only wider is the client's minimum width, see
-     * _queueWidthCheck().
-     *
-     * A taller frame counts too. A client that sets a taller size of its
-     * own would otherwise keep it: a Firefox window made from a dragged
-     * tab, and Spotify when it opens, reach past the bottom of the view.
-     */
-    _missized() {
-        const r = this._request;
-        if (!r || this.dead || this.grabbed || this.fullscreen || !this.strip)
-            return false;
-        const frame = this.win.get_frame_rect();
-        return frame.width < r.width - 1 || Math.abs(frame.height - r.height) > 1;
-    }
-
     /** Whether the frame has the place and the size last asked for. */
-    _framed() {
-        const r = this._request;
-        return this._fits() && !this._heldBack && Math.abs(this.win.get_frame_rect().x - r.x) <= 1;
-    }
-
-    /** Whether the frame has the size last asked for. */
-    _fits() {
-        const r = this._request;
-        if (!r || this.dead)
-            return false;
-        const frame = this.win.get_frame_rect();
-        return Math.abs(frame.width - r.width) <= 1 && Math.abs(frame.height - r.height) <= 1;
+    get framed() {
+        return this.frames.placed && !this._heldBack;
     }
 
     /**
@@ -1103,85 +1070,32 @@ class Tile {
             x: x - c.left, y: t.y - top,
             width: width + c.left + c.right, height: t.height + top + c.bottom,
         };
-        const r = this._request;
-        if (!force && r && r.x === q.x && r.y === q.y && r.width === q.width && r.height === q.height)
-            return;
-        if (!force)
-            this._retries = 0;
-        // The frames asked for in the last LATE_MS, kept also when
-        // _request is cleared, see landedLate.
-        const t0 = GLib.get_monotonic_time() / 1000;
-        this._asked = (this._asked ?? []).filter(a => t0 - a.time < LATE_MS).slice(-3);
-        this._asked.push({x: q.x, y: q.y, time: t0});
-        this._request = q;
-        this.win.move_resize_frame(true, q.x, q.y, q.width, q.height);
-        this._queueWidthCheck();
+        this.frames.ask(q, force);
     }
 
-    /**
-     * The window stands where an earlier request of the last LATE_MS put
-     * it, not where the last one does. Spotify answers a move one request
-     * late this way.
-     */
-    landedLate() {
-        const asked = this._asked ?? [];
-        const last = asked.at(-1);
-        const f = this.win.get_frame_rect();
-        if (!last || (f.x === last.x && f.y === last.y))
-            return false;
-        const t0 = GLib.get_monotonic_time() / 1000;
-        return asked.some(a => t0 - a.time < LATE_MS && a.x === f.x && a.y === f.y);
-    }
-
-    /**
-     * Once the client has had time to answer, compare its width with the
-     * request. The wait matters: a frame from an earlier, wider request can
-     * arrive after a narrower one was made. A client can also take longer
-     * than the wait, so the recorded minimum is dropped again when the
-     * window later takes the requested width.
-     */
-    _queueWidthCheck() {
-        if (this._checkId)
-            GLib.source_remove(this._checkId);
-        this._checkId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WIDTH_CHECK_MS, () => {
-            this._checkId = 0;
-            const r = this._request;
-            if (this.dead || !r || this.grabbed || this.fullscreen || !this.strip)
-                return GLib.SOURCE_REMOVE;
-            // Not the size of its place: the client set a size of its own
-            // after it took the one it was given. Firefox does when it
-            // restores its last session, and would stay small in a
-            // full-size place. The same frame is asked for again, three
-            // times at most, so a client that cannot take the size is left
-            // alone after that. The count starts again once the client has
-            // taken the size (_onSizeChanged). Otherwise the fourth time a
-            // window changes its own size, it would keep it.
-            if (this._missized() && this._retries < 3) {
-                this._retries++;
-                this.applyFrame(true);
-                return GLib.SOURCE_REMOVE;
-            }
-            // A client that had not answered when the tile arrived with
-            // the sidebar is still drawn at the width of its place, see
-            // Tiling.glideEnd. A frame that is as it was asked for or wider
-            // by now, or was asked for three more times, is the one the
-            // window keeps.
-            if (this._sized && !this._glide &&
-                this.w.target !== visibleRect(this.wm.config, this.win).width) {
-                this._followSize();
-                this.sync();
-            }
-            const width = this.win.get_frame_rect().width;
-            const c = this.crop;
-            const min = width > r.width + 1 ? width - c.left - c.right : 0;
-            if (min !== this.minWidth) {
-                this.minWidth = min;
-                // The column takes the window's width, and its neighbours move over.
-                this.strip.layout(true);
-                this.wm.ring.sync();
-            }
-            return GLib.SOURCE_REMOVE;
-        });
+    /** The window keeps the frame it has, see lib/frames.js. */
+    _frameSettled() {
+        // A client that had not answered when the tile arrived with the
+        // sidebar is still drawn at the width of its place, see
+        // Tiling.glideEnd.
+        if (this._sized && !this._glide &&
+            this.w.target !== visibleRect(this.wm.config, this.win).width) {
+            this._followSize();
+            this.sync();
+        }
+        // A client can refuse to become as narrow as its column without
+        // declaring a minimum size (Firefox does): a frame that is still
+        // wider than the request is the window's minimum. It is dropped
+        // again when the window later takes the width.
+        const width = this.win.get_frame_rect().width;
+        const c = this.crop;
+        const min = width > this.frames.asked.width + 1 ? width - c.left - c.right : 0;
+        if (min !== this.minWidth) {
+            this.minWidth = min;
+            // The column takes the window's width, and its neighbours move over.
+            this.strip.layout(true);
+            this.wm.ring.sync();
+        }
     }
 
     /** Translate the actor from its real frame to its place on the strip. */
@@ -1469,9 +1383,7 @@ class Tile {
     destroy(resetActor = true) {
         this.dead = true;
         this.releaseResize();
-        if (this._checkId)
-            GLib.source_remove(this._checkId);
-        this._checkId = 0;
+        this.frames.destroy();
         if (this._sizeChangeId)
             GLib.source_remove(this._sizeChangeId);
         this._sizeChangeId = 0;
@@ -1501,6 +1413,22 @@ class Tile {
     }
 }
 
+/** The Frames of a window: callbacks has its again, settled and off. */
+function framesOf(win, callbacks, options) {
+    return new Frames({
+        ...callbacks,
+        frame: () => win.get_frame_rect(),
+        send: q => win.move_resize_frame(true, q.x, q.y, q.width, q.height),
+        // Only until the client draws once: a video draws in every frame.
+        watch: drew => {
+            let actor = win.get_compositor_private();
+            const owner = {};
+            actor?.connectObject('damaged', drew, 'destroy', () => (actor = null), owner);
+            return () => actor?.disconnectObject(owner);
+        },
+    }, options);
+}
+
 /**
  * A window that is on no strip, on its way to a place or a size a key gave
  * it. The frame is asked for at once, and the window is drawn from where it
@@ -1526,8 +1454,15 @@ class Floater {
         // key press starts from it, so a held key goes on from where the
         // window is going and not from where it is drawn.
         this.rect = r;
+        this.frames = framesOf(win, {
+            again: () => {},
+            settled: () => {
+                this._settled();
+                this._retarget();
+            },
+            off: () => this.dead,
+        }, {check: FLOAT_ANSWER_MS, silent: FLOAT_ANSWER_MS, tries: 0});
         this._pending = false;   // the client has not taken the size asked for
-        this._pendingId = 0;
         win.connectObject(
             'position-changed', () => this._onFrame(),
             'size-changed', () => this._onFrame(),
@@ -1542,19 +1477,11 @@ class Floater {
         const resized = q.width !== frame.width || q.height !== frame.height;
         this.rect = rect;
         this._pending = resized;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.forget();
         if (resized) {
             // A client that takes another size than the one asked for, or
             // none, keeps the frame it has.
-            this._pendingId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, FLOAT_ANSWER_MS, () => {
-                this._pendingId = 0;
-                this._settled();
-                this._retarget();
-                return GLib.SOURCE_REMOVE;
-            });
-            win.move_resize_frame(true, q.x, q.y, q.width, q.height);
+            this.frames.ask(q);
         } else {
             win.move_frame(true, q.x, q.y);
             // Where Mutter put it: it keeps a title bar on the monitor.
@@ -1564,9 +1491,7 @@ class Floater {
     }
 
     _onFrame() {
-        const frame = visibleRect(this.wm.config, this.win);
-        if (this._pending && Math.abs(frame.width - this.rect.width) <= 1 &&
-            Math.abs(frame.height - this.rect.height) <= 1)
+        if (this._pending && this.frames.fits)
             this._settled();
         this._retarget();
     }
@@ -1574,9 +1499,7 @@ class Floater {
     /** The frame the window has now is the one it keeps. */
     _settled() {
         this._pending = false;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.forget();
         this.rect = visibleRect(this.wm.config, this.win);
     }
 
@@ -1656,9 +1579,7 @@ class Floater {
         if (this.dead)
             return;
         this.dead = true;
-        if (this._pendingId)
-            GLib.source_remove(this._pendingId);
-        this._pendingId = 0;
+        this.frames.destroy();
         this.win.disconnectObject(this);
         this.wm.animator.remove(this);
         this.wm.floaters.delete(this.win);
@@ -5024,10 +4945,8 @@ export class Tiling {
             this.layoutAll(true);
         }
         for (const tile of this.tiles.values()) {
-            if (tile._missized()) {
-                tile._retries = 0;
-                tile.applyFrame(true);
-            }
+            if (tile.frames.missized)
+                tile.frames.retry();
         }
     }
 
@@ -5115,7 +5034,7 @@ export class Tiling {
         const start = GLib.get_monotonic_time();
         const wait = () => {
             const left = [...from.keys()].filter(tile =>
-                tile._glide === from.get(tile) && !tile._framed());
+                tile._glide === from.get(tile) && !tile.framed);
             if (left.length && GLib.get_monotonic_time() - start < GLIDE_WAIT_MS * 1000)
                 return GLib.SOURCE_CONTINUE;
             this._glideWaitId = 0;
@@ -5184,7 +5103,7 @@ export class Tiling {
             // the tile is drawn at, until it has (size-changed), or until
             // the check of its width. On the spring now, the window would
             // go back towards its old width first.
-            if (tile._fits())
+            if (tile.frames.fits)
                 tile._followSize();
             this.animator.add(tile);
         }
@@ -5617,7 +5536,7 @@ export class Tiling {
             const x = clamp(t.x, area.x, Math.max(area.x, area.x + area.width - t.width));
             config.set_position(x, t.y);
             config.set_size(t.width, t.height);
-            tile._request = {x, y: t.y, width: t.width, height: t.height};
+            tile.frames.given({x, y: t.y, width: t.width, height: t.height});
         } catch (e) {
             console.error(e);
         }
@@ -6793,7 +6712,7 @@ export class Tiling {
                     continue;
                 old.remove(tile);
                 tile.placed = false;
-                tile._request = null;
+                tile.frames.forget();
                 this._addSaved(strip, tile,
                     {strip: token, column: e.column, row: e.row, proportion: e.proportion});
                 if (win.has_focus()) {
@@ -7042,7 +6961,7 @@ export class Tiling {
         // went between the Dell and the laptop's screen five times a
         // second, each landing taking it to the strip of the other
         // monitor, whose layout sent it back.
-        if (tile.landedLate()) {
+        if (tile.frames.landedLate) {
             tile.applyFrame(true);
             return;
         }
@@ -7105,7 +7024,7 @@ export class Tiling {
         // another monitor it starts at its new place.
         if (old?.monitor !== strip.monitor)
             tile.placed = false;
-        tile._request = null;
+        tile.frames.forget();
         // Back on a workspace it has been on, it takes the place it had
         // there. On one it has not been on it goes right of the column
         // that had the focus there. A window sent down and up again went
@@ -7167,7 +7086,7 @@ export class Tiling {
             return;
         }
         if (!win.is_fullscreen()) {
-            tile._request = null;
+            tile.frames.forget();
             // Nothing is over a fullscreen window any more.
             for (const other of tile.strip?.tiles ?? [])
                 other.cameFrom = null;
@@ -7223,7 +7142,7 @@ export class Tiling {
             }
             return GLib.SOURCE_REMOVE;
         });
-        tile._request = null;
+        tile.frames.forget();
         // A window that is still opening asks for the maximized state it
         // had when it last closed. GNOME Settings sends 10 such requests in
         // the 8 ms after its first configure. Each toggled the column, so
@@ -7559,7 +7478,7 @@ export class Tiling {
         const held = tile.heldRect();
         tile.releaseResize();
         tile.grabbed = false;
-        tile._request = null;
+        tile.frames.forget();
         const drag = this._drag?.tile === tile ? this._drag : null;
         this._drag = null;
         win.disconnectObject(this.dropHint);
