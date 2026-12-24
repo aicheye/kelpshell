@@ -20,6 +20,7 @@ import {apartRect, windowRects} from './apart.js';
 import {later} from './cleanup.js';
 import {debug} from './debug.js';
 import {SWIPE_FINGERS as LAUNCHER_FINGERS} from './launcher.js';
+import {setLayer} from './layers.js';
 import {Overrides} from './overrides.js';
 import {comeOut, goIn} from './motion.js';
 import {PEEL_MS, SIDEBAR_AT, setOpening, sidebarIn, whenQuiet, windowsOut} from './peel.js';
@@ -587,6 +588,7 @@ export class Tweaks {
             const cover = wallpaperCover();
             cover.opacity = 0;
             global.stage.add_child(cover);
+            setLayer(cover, 'session-end');
             cover.ease({
                 opacity: 255,
                 delay: animate ? PEEL_BLUR_AT : 0,
@@ -630,7 +632,7 @@ export class Tweaks {
             debug('session ending: the desktop peels away');
             global.stage.connectObject('child-added', (_stage, child) => {
                 if (child !== cover)
-                    global.stage.set_child_above_sibling(cover, null);
+                    setLayer(cover, 'session-end');
             }, cover);
             cover.connect('destroy', () => global.stage.disconnectObject(cover));
             this._endingBackId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ENDING_BACK_MS, () => {

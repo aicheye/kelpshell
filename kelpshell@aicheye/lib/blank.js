@@ -23,6 +23,8 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
+import {setLayer} from './layers.js';
+
 // The fade to black, in ms, and the wait after it before the displays go
 // off: a display that turns off at once looks like a crash.
 const FADE_MS = 300;
@@ -128,9 +130,8 @@ export class Blank {
         cover.add_constraint(new Clutter.BindConstraint({
             source: global.stage, coordinate: Clutter.BindCoordinate.ALL,
         }));
-        // Over everything the shell draws, the cursor aside.
         Main.uiGroup.add_child(cover);
-        Main.uiGroup.set_child_above_sibling(cover, null);
+        setLayer(cover, 'blank-screen');
         this._cover = cover;
         // Keys and clicks come here while it is up, and not to a window.
         this._grab = Main.pushModal(cover, {actionMode: Shell.ActionMode.NONE});
