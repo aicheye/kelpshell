@@ -81,14 +81,16 @@ extern gpointer meta_window_get_display (gpointer window);
 extern gpointer meta_display_get_x11_display (gpointer display);
 extern gpointer meta_x11_display_get_xdisplay (gpointer x11_display);
 extern unsigned long meta_window_x11_get_xwindow (gpointer window);
-extern gpointer meta_window_x11_get_frame (gpointer window);
+extern unsigned long meta_window_x11_get_toplevel_xwindow (gpointer window);
 extern gboolean meta_window_is_override_redirect (gpointer window);
 extern gboolean meta_window_is_fullscreen (gpointer window);
 extern void meta_window_get_frame_rect (gpointer window, MtkRectangle *rect);
 extern void meta_window_get_buffer_rect (gpointer window, MtkRectangle *rect);
+#if KELP_GNOME >= 47
 extern void meta_window_stage_to_protocol_rect (gpointer window,
                                                 const MtkRectangle *stage_rect,
                                                 MtkRectangle *protocol_rect);
+#endif
 extern void mtk_x11_error_trap_push (gpointer xdisplay);
 extern void mtk_x11_error_trap_pop (gpointer xdisplay);
 
@@ -129,7 +131,8 @@ kelp_x11_size_resync (GObject *object, GObject *window, int trim)
     if (!xdisplay || !xwindow)
         return FALSE;
 
-    framed = meta_window_x11_get_frame (window) != NULL;
+    // The frame's window, or without a frame the client's own.
+    framed = meta_window_x11_get_toplevel_xwindow (window) != xwindow;
     if (framed) {
         if (!meta_window_is_fullscreen (window))
             return FALSE;
@@ -144,7 +147,12 @@ kelp_x11_size_resync (GObject *object, GObject *window, int trim)
     // With 1 px of the X server less at scale 2, VLC laid out nothing.
     if (trim > 0 && stage.height > trim)
         stage.height -= trim;
+#if KELP_GNOME >= 47
     meta_window_stage_to_protocol_rect (window, &stage, &protocol);
+#else
+    // Mutter 46 has one unit for both.
+    protocol = stage;
+#endif
     values.x = protocol.x;
     values.y = protocol.y;
     values.width = protocol.width;

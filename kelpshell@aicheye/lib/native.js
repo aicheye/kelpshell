@@ -25,7 +25,12 @@ export function loadNative(path, name) {
     const dir = GLib.build_filenamev([path, 'native', major]);
     if (!GLib.file_test(GLib.build_filenamev([dir, `libkelp-${name}.so`]), GLib.FileTest.EXISTS))
         return false;
-    Gio.io_modules_load_all_in_directory(dir);
+    try {
+        Gio.io_modules_load_all_in_directory(dir);
+    } catch {
+        // They are loaded. The GJS of GNOME 48 and before cannot make a
+        // JavaScript object of the modules that the call returns.
+    }
     return true;
 }
 

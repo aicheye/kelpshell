@@ -33,12 +33,11 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
-import {AuthServices} from 'resource:///org/gnome/shell/gdm/authServices.js';
-import {MessageType} from 'resource:///org/gnome/shell/gdm/userVerifier.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Backdrop} from './backdrop.js';
 import {CaretBlink} from './caret.js';
+import {GNOME, shell} from './compat.js';
 import {FingerprintIcon} from './fingerprint.js';
 
 // The shell draws its own blurred wallpaper at this share of its brightness.
@@ -124,6 +123,9 @@ function shortMessage(message) {
  * like the later ones.
  */
 export function findFingerprintReader() {
+    // Before GNOME 51 each prompt asks for itself.
+    if (GNOME < 51)
+        return;
     import('resource:///org/gnome/shell/gdm/fingerprintManager.js')
         .then(m => m.getFingerprintManager())
         .catch(e => console.warn(`kelpshell: lock screen, fingerprint reader: ${e.message}`));
@@ -403,7 +405,7 @@ export class LockScreen {
         // smart card). The shell lists them as icons with a text in the
         // bottom left corner of the monitor, and fills and empties that
         // list as the login service reports them.
-        this._methods = this._dialog._authIndicatorButton?._iconsBox ?? null;
+        this._methods = shell.login?.methodsOf(this._dialog) ?? null;
         this._methods?.connectObject(
             'child-added', () => this._syncMethod(),
             'child-removed', () => this._syncMethod(), this);
@@ -465,7 +467,7 @@ export class LockScreen {
      */
     _addMethodIcon(prompt, undo) {
         const well = prompt._inputWell;
-        const row = well?.get_first_child();
+        const row = prompt._mainBox;
         if (!row || this._methodIcon?.get_parent() === well)
             return;
         const icon = new FingerprintIcon({
@@ -507,8 +509,8 @@ export class LockScreen {
      * name. After a password the fingerprint fades out as the entry does.
      */
     _hookMatch() {
-        const proto = AuthServices.prototype;
-        const complete = proto._onVerificationComplete;
+        const proto = shell.login?.services;
+        const complete = proto?._onVerificationComplete;
         if (typeof complete !== 'function')
             return;
         this._byFinger = false;
@@ -546,12 +548,13 @@ export class LockScreen {
      *     can be read.
      */
     _hookMessages(prompt, undo) {
+        const {MessageType, named, completes} = shell.login ?? {};
         const verifier = prompt._userVerifier;
-        if (typeof verifier?._queueMessage !== 'function' ||
+        if (!named || typeof verifier?._queueMessage !== 'function' ||
             typeof verifier._clearMessageQueue !== 'function')
             return;
         // The shell calls this._queueMessage() by name.
-        verifier._queueMessage = args => {
+        verifier._queueMessage = named(args => {
             if (args?.messageType === MessageType.HINT)
                 return;
             // A finger that did not match: the icon by the entry is traced
@@ -559,14 +562,15 @@ export class LockScreen {
             if (args?.serviceName === 'gdm-fingerprint' && args.messageType === MessageType.ERROR)
                 this._methodIcon?.retrace();
             Object.getPrototypeOf(verifier)._queueMessage.call(verifier, args);
-        };
+        });
         // Before the shell drops the same message from the queue, by its text.
         const priority = verifier._queuePriorityMessage;
         if (typeof priority === 'function') {
-            verifier._queuePriorityMessage = args =>
-                priority.call(verifier, {...args, message: shortMessage(args.message)});
+            verifier._queuePriorityMessage = named(args =>
+                priority.call(verifier, {...args, message: shortMessage(args.message)}));
         }
-        const id = prompt.connect('verification-complete', () => {
+        const source = completes(prompt);
+        const id = source.connect('verification-complete', () => {
             try {
                 const queue = verifier._messageQueue ?? [];
                 if (queue.length > 0 && !queue.some(m => m.type === MessageType.INFO))
@@ -578,7 +582,7 @@ export class LockScreen {
         undo.push(() => {
             delete verifier._queueMessage;
             delete verifier._queuePriorityMessage;
-            prompt.disconnect(id);
+            source.disconnect(id);
         });
     }
 

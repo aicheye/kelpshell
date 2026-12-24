@@ -21,7 +21,6 @@ import St from 'gi://St';
 
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as Mpris from 'resource:///org/gnome/shell/ui/mpris.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
@@ -33,6 +32,7 @@ import {Today} from './today.js';
 import {SideMenu, anyMenuOpen, openMenuRects, watchMenus} from './menu.js';
 import {DISCLOSURE_MS, Slider, VOLUME_SETTLE_MS, VOLUME_WRITE_MS, disclosure, menuGroup, menuHeading, menuRow, menuSeparator, sliderRow, steadySlider} from './ui.js';
 import {BackgroundApps} from './bgapps.js';
+import {shell} from './compat.js';
 import {Drives} from './drives.js';
 import {Hotspots} from './hotspot.js';
 import {Thumbnail} from './corners.js';
@@ -3972,7 +3972,7 @@ class MediaCard {
 
         // The one of GNOME's own message list: a source cannot be ended.
         this._source = Main.panel.statusArea.dateMenu?._messageList?._messageView?._mediaSource ??
-            new Mpris.MprisSource();
+            new shell.MprisSource();
         this._since = new Map();   // player that plays -> when it started, monotonic us
         this._leaving = new Map();   // player that left -> timeout id, see _players()
         this._positions = new Map();   // player -> {position, length, at}, see _knownPosition()
@@ -5885,7 +5885,7 @@ class ControlsCard {
             this._statusBox.add_child(this._indicators);
         } else {
             this._statusBox.add_child(new St.Icon({
-                icon_name: 'emblem-system-symbolic', style_class: 'kelp-icon',
+                icon_name: 'applications-system-symbolic', style_class: 'kelp-icon',
             }));
         }
         this._status.connect('clicked', () => this.toggleControlCenter());
@@ -6638,8 +6638,8 @@ class OutputMenu extends SideMenu {
      * not enough: it has been seen empty while five streams were there.
      */
     _known() {
-        const shell = Main.panel.statusArea.quickSettings?._volumeOutput?._output?._deviceItems;
-        for (const id of shell?.keys() ?? [])
+        const items = Main.panel.statusArea.quickSettings?._volumeOutput?._output?._deviceItems;
+        for (const id of items?.keys() ?? [])
             this._ids.add(id);
         if (this._control.get_state() !== Gvc.MixerControlState.READY)
             return;

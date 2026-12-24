@@ -622,6 +622,11 @@ class Picture {
     setSliding(copies) {
         this.sliding.set(copies ?? []);
         this.sliding.actor.visible = copies !== null;
+        // An actor of a hidden picture loses its box as it is hidden, and
+        // Clutter before GNOME 50 then reads that box and complains, unless
+        // a new one is due.
+        if (copies)
+            this.windows.actor.queue_relayout();
         this.windows.actor.visible = copies === null;
         this._redraw();
     }

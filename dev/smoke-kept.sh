@@ -35,22 +35,32 @@ check "the windows come to rest" "$REST"
 # animations are slowed down for more frames.
 js "kelp.tiling.moveToWorkspace(1)"
 check "a window is on the second workspace" "$TILES.filter(t => t.strip.workspace?.index() === 1).length === 1 && $REST"
-# $1: what is checked. Fast switches, then a swipe that goes to and fro.
+# $1: what is checked. Fast switches, then a swipe that goes to and fro. Each
+# goes on until enough frames are drawn, which takes a busy machine longer.
 card_keeps_its_height() {
     check "the workspace card is at rest" "$CARD_REST"
     sleep 0.2
-    js "globalThis.__was = __card(); __heights.length = 0; globalThis.__n = 0;
+    js "globalThis.__was = __card(); __heights.length = 0; globalThis.__n = 0; globalThis.__done = false;
         imports.gi.St.Settings.get().slow_down_factor = 4;
-        imports.gi.GLib.timeout_add(0, 330, () => { kelp.tiling.gotoWorkspace(__n % 2); return ++__n < 7; })"
+        imports.gi.GLib.timeout_add(0, 330, () => { kelp.tiling.gotoWorkspace(__n % 2);
+            __done = ++__n >= 7 && __n % 2 === 1 && __heights.length > 30; return !__done; })"
     sleep 3.5
-    check "$1 keeps its height through switches" "__n === 7 && __heights.length > 30 && __heights.every(h => h === __was)"
+    check "$1 keeps its height through switches" "__done && __heights.every(h => h === __was)"
+    heights
     js "imports.gi.St.Settings.get().slow_down_factor = 1"
     check "and is at rest again" "$CARD_REST"
-    js "__heights.length = 0; __n = 0; imports.gi.GLib.timeout_add(0, 25, () => {
-            const share = 0.5 - 0.5 * Math.cos(__n / 6);
-            kelp.tiling.setBetween('workspaces', __n < 38 ? [0, 1, share] : null); return ++__n < 39; })"
+    js "__heights.length = 0; __n = 0; __done = false; imports.gi.GLib.timeout_add(0, 25, () => {
+            const share = 0.5 - 0.5 * Math.cos(__n % 38 / 6);
+            __done = __n > 0 && __n % 38 === 0 && __heights.length > 20; __n++;
+            kelp.tiling.setBetween('workspaces', __done ? null : [0, 1, share]); return !__done; })"
     sleep 1.5
-    check "$1 keeps its height through a swipe" "__n === 39 && __heights.length > 20 && __heights.every(h => h === __was)"
+    check "$1 keeps its height through a swipe" "__done && __heights.every(h => h === __was)"
+    heights
+}
+# What a failed check of the heights has seen.
+heights() {
+    [[ "$FAILED" == 0 ]] || headless js "JSON.stringify({done: __done, steps: __n, frames: __heights.length,
+        was: __was, others: __heights.map((h, i) => [i, h]).filter(([, h]) => h !== __was).slice(0, 20)})"
 }
 CARD_REST="kelp.sidebar._minimap._rows.progress === 1 && !kelp.sidebar._minimap._rows._from &&
     kelp.sidebar._minimap._rows.get_children().every(r => !r.closing && !r.between)"

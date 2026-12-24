@@ -69,15 +69,27 @@ extern void mtk_region_intersect_rectangle (MtkRegion *region, const MtkRectangl
 extern void mtk_region_subtract_rectangle (MtkRegion *region, const MtkRectangle *rect);
 extern GType meta_shaped_texture_get_type (void);
 
-// MetaShapedTexture of Mutter 51.
+// MetaShapedTexture of Mutter.
 typedef struct {
     GObject parent;
+#if KELP_GNOME >= 47
     gpointer clutter_context;
+#endif
     gpointer texture;
     gpointer mask_texture;
+#if KELP_GNOME >= 47
     gpointer color_state;
+#endif
+#if KELP_GNOME <= 50
+    gpointer snippet;
+#endif
     gpointer base_pipeline;
     gpointer combined_pipeline;
+#if KELP_GNOME == 46
+    gpointer unmasked_pipeline, unmasked_tower_pipeline;
+    gpointer masked_pipeline, masked_tower_pipeline;
+    gpointer unblended_pipeline, unblended_tower_pipeline;
+#endif
     gpointer texture_mipmap;
     gboolean is_y_inverted;
     MtkRegion *opaque_region;
@@ -95,8 +107,10 @@ typedef struct {
     int dst_width, dst_height;
     int buffer_scale;
     guint create_mipmaps : 1;
+#if KELP_GNOME >= 49
     int premult;
     int coeffs;
+#endif
 } ShapedTexture;
 
 // ---------------------------------------------------------------- the cuts
