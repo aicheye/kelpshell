@@ -100,11 +100,13 @@ export function setOpening(value) {
 
 /**
  * Whether the sidebar is where it stays: not under the cover of an opening
- * session, not off screen, and not on its way in.
+ * session, not off screen, and not on its way in. Its position is NaN from
+ * when it is made until its first layout.
  */
 export function sidebarSettled(sidebar) {
     const actor = sidebar?.actor;
-    return !opening && !!actor?.mapped && actor.translation_x === 0 &&
+    return !opening && !!actor?.mapped && !Number.isNaN(actor.get_transformed_position()[0]) &&
+        actor.translation_x === 0 &&
         actor.opacity === 255 && !actor.get_transition('translation-x');
 }
 
