@@ -1042,6 +1042,10 @@
   padding: 8px 6px;
 }
 
+.kelp-status.beside {
+  padding: 8px 0;
+}
+
 .kelp-status .system-status-icon {
   icon-size: 16px;
   padding: 0 4px;
@@ -1494,7 +1498,7 @@
 }
 
 /* The account button of Control Center (lib/control.js): the user's
-   picture fills the round button; without one, the shell's person glyph. */
+   picture fills the round button. Without one it has a glyph as the others. */
 .kelp-account-button {
   padding: 0;
 }
@@ -1502,7 +1506,6 @@
 .kelp-account-picture {
   icon-size: 32px;
   border-radius: 99px;
-  color: rgba(255, 255, 255, 0.8);
 }
 
 /* The row that leads back from a page. */
@@ -1720,12 +1723,18 @@
   padding: 0;
 }
 
+/* 8px between any two icons, also of two groups. */
 .kelp-tray {
-  spacing: 2px;
+  spacing: 0;
 }
 
 .kelp-tray-group {
-  padding: 6px 8px;
+  padding: 6px 4px;
+}
+
+/* Beside the status icons (lib/sidebar.js, _syncTop), as high as they are. */
+.kelp-tray-inline .kelp-tray-group {
+  padding: 8px 4px;
 }
 
 .kelp-tray-icons {
@@ -1747,7 +1756,7 @@
 }
 
 .collapsed .kelp-tray-group {
-  padding: 6px 2px;
+  padding: 4px 2px;
 }
 
 /* The list of either. The room between two rows is half over and half

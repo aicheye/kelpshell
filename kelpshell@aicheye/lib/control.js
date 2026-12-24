@@ -894,14 +894,21 @@ export class ControlCenter extends SideMenu {
             can_focus: true,
         });
         const avatar = new Avatar(user, {styleClass: 'kelp-account-picture', reactive: false});
-        avatar.update();
-        // The picture is read again once the account is loaded and when
-        // it changes.
-        user.connectObject(
-            'notify::is-loaded', () => avatar.update(),
-            'changed', () => avatar.update(),
-            button);
-        button.set_child(avatar);
+        const glyph = new St.Icon({
+            icon_name: 'avatar-default-symbolic', style_class: 'kelp-panel-button-icon',
+        });
+        // The picture is read again once the account is loaded and when it
+        // changes. Without one, a glyph as large as those beside it.
+        const update = () => {
+            avatar.update();
+            button.set_child(avatar.child ? glyph : avatar);
+        };
+        user.connectObject('notify::is-loaded', update, 'changed', update, button);
+        button.connect('destroy', () => {
+            avatar.destroy();
+            glyph.destroy();
+        });
+        update();
         return button;
     }
 

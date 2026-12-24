@@ -7,11 +7,16 @@
 .kelp-tray-slot {
   padding: 0;
 }
+/* 8px between any two icons, also of two groups. */
 .kelp-tray {
-  spacing: $space-1;
+  spacing: 0;
 }
 .kelp-tray-group {
-  padding: $space-3 $space-4;
+  padding: $space-3 $space-2;
+}
+/* Beside the status icons (lib/sidebar.js, _syncTop), as high as they are. */
+.kelp-tray-inline .kelp-tray-group {
+  padding: $space-4 $space-2;
 }
 .kelp-tray-icons {
   spacing: $space-4;
@@ -28,7 +33,7 @@
   font-size: $text-micro;
 }
 .collapsed .kelp-tray-group {
-  padding: $space-3 $space-1;
+  padding: $space-2 $space-1;
 }
 
 /* The list of either. The room between two rows is half over and half
