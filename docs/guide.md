@@ -189,10 +189,10 @@ out. Then:
 
 ### Copy a colour
 
-![The magnifier over a picture, with the colour under it](screenshots/colour.png)
+![The magnifier beside the pointer, with the colour under it](screenshots/colour.png)
 
-The arrow keys move the magnifier by one pixel, and the scroll wheel zooms. `Enter` or a
-click copies the colour.
+The magnifier stays beside the pointer. The arrow keys move the pointer by one pixel, and
+the scroll wheel zooms. `Enter` or a click copies the colour, and a notification shows it.
 
 ### Record or share
 
@@ -212,8 +212,6 @@ a bud out pauses your music.
 
 AirPods also move between this computer, your iPhone and your Mac: the device that starts
 playing gets them.
-
-`./install.sh --airpods-pictures` adds Apple's pictures of them.
 
 ## Settings
 

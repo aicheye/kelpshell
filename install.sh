@@ -2,14 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install or remove Kelpshell for the current user.
 #
-#   ./install.sh                     link the extension, build its native modules
-#                                    and create a config file
-#   ./install.sh --airpods-pictures  also download Apple's pictures of AirPods and
-#                                    Beats for their battery card
-#   ./install.sh --a2dp-only         also keep every Bluetooth headset out of the
-#                                    hands-free profile: better sound in calls, but
-#                                    the headset's own microphone is never used
-#   ./install.sh --uninstall         remove the links (the config file is kept)
+#   ./install.sh              link the extension, build its native modules
+#                             and create a config file
+#   ./install.sh --a2dp-only  also keep every Bluetooth headset out of the
+#                             hands-free profile: better sound in calls, but
+#                             the headset's own microphone is never used
+#   ./install.sh --uninstall  remove the links (the config file is kept)
 #
 # The extension is linked, not copied, so edits in this repository apply the
 # next time the shell loads it, and the repository has to stay where it is.
@@ -22,14 +20,13 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/kelpshell"
 WIREPLUMBER="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d/51-kelpshell-no-handsfree.conf"
 
 usage() {
-    sed -n '3,15p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,13p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-uninstall=no pictures=no a2dp=no
+uninstall=no a2dp=no
 for arg in "$@"; do
     case "$arg" in
     --uninstall) uninstall=yes ;;
-    --airpods-pictures) pictures=yes ;;
     --a2dp-only) a2dp=yes ;;
     -h | --help) usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
@@ -94,14 +91,6 @@ if [[ "$a2dp" == yes ]]; then
     mkdir -p "$(dirname "$WIREPLUMBER")"
     ln -sfn "$REPO/extras/wireplumber/51-kelpshell-no-handsfree.conf" "$WIREPLUMBER"
     echo "Linked $WIREPLUMBER. It applies at the next login."
-fi
-
-if [[ "$pictures" == yes ]]; then
-    if command -v curl > /dev/null; then
-        "$REPO/dev/airpods-pictures.sh" | sed 's/^/Downloaded /' || true
-    else
-        echo "AirPods pictures not downloaded: curl is missing." >&2
-    fi
 fi
 
 cat <<EOF

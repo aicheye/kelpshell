@@ -207,9 +207,9 @@ const PART = {0x01: 'headset', 0x02: 'right', 0x04: 'left', 0x08: 'case'};
 // modes: the listening modes, see Pods.modes: 'adaptive' (off, adaptive,
 // transparency, noise cancellation), 'anc' (off, transparency, noise
 // cancellation), 'ancOnly' (off, noise cancellation), or none.
-// symbol: the SF Symbol of the output list and the volume icon, 'buds' or
+// symbol: the icon of the output list and the volume icon, 'buds' or
 // 'max'; Beats have none and get the theme's headphones.
-// picture: the file in PICTURE_DIR, see dev/airpods-pictures.sh, with a
+// picture: the user's own file in PICTURE_DIR, which may not exist, with a
 // colour of colors after it where there are colours: the config's maxColor
 // for AirPods Max, its color for Beats, else the first.
 const MODELS = [
@@ -312,27 +312,34 @@ const LEFT_FOR_OTHER = kept('leftForOther', () => new Set());
 
 export const PICTURE_DIR = GLib.build_filenamev([GLib.get_user_data_dir(), 'kelpshell', 'airpods']);
 
-/**
- * An AirPods icon by its name: Apple's symbol where dev/sf-symbols.sh
- * wrote it, else the one in data/icons, else null.
- */
+// The theme's icon for each AirPods icon. A left or right bud has none: the
+// batteries show the letters L and R.
+const THEME_ICONS = {
+    'kelp-airpods-symbolic': 'audio-headphones-symbolic',
+    'kelp-airpods-max-symbolic': 'audio-headphones-symbolic',
+    'kelp-airpods-case-symbolic': 'package-x-generic-symbolic',
+    'kelp-airpods-off-symbolic': 'action-unavailable-symbolic',
+    'kelp-airpods-anc-symbolic': 'security-high-symbolic',
+    'kelp-airpods-adaptive-symbolic': 'security-medium-symbolic',
+    'kelp-airpods-transparency-symbolic': 'security-low-symbolic',
+    'kelp-airpods-conversation-symbolic': 'user-available-symbolic',
+};
+
+/** An AirPods icon by its name: the user's own file in PICTURE_DIR/symbols, else the theme's, else null. */
 export function airpodsSymbol(name) {
     const own = Gio.File.new_for_path(GLib.build_filenamev([PICTURE_DIR, 'symbols', `${name}.svg`]));
     if (own.query_exists(null))
         return Gio.FileIcon.new(own);
-    const uri = GLib.Uri.resolve_relative(import.meta.url, `../data/icons/${name}.svg`, GLib.UriFlags.NONE);
-    const file = Gio.File.new_for_uri(uri);
-    return file.query_exists(null) ? Gio.FileIcon.new(file) : null;
+    return THEME_ICONS[name] ? Gio.ThemedIcon.new(THEME_ICONS[name]) : null;
 }
 
-/** An icon of AirPods: a pair of buds, headphones for AirPods Max, the theme's headphones for Beats. */
+/** The icon of AirPods or Beats: the theme's headphones, unless the user has their own for AirPods. */
 export function airpodsIcon(pods) {
-    const headphones = Gio.ThemedIcon.new('audio-headphones-symbolic');
     if (pods.symbol === 'max')
-        return airpodsSymbol('kelp-airpods-max-symbolic') ?? headphones;
+        return airpodsSymbol('kelp-airpods-max-symbolic');
     if (pods.symbol === 'buds')
-        return airpodsSymbol('kelp-airpods-symbolic') ?? headphones;
-    return headphones;
+        return airpodsSymbol('kelp-airpods-symbolic');
+    return Gio.ThemedIcon.new('audio-headphones-symbolic');
 }
 
 const KEYS_FILE = GLib.build_filenamev([GLib.get_user_state_dir(), 'kelpshell', 'airpods-keys.json']);

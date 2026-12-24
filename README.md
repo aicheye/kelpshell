@@ -1,10 +1,13 @@
 # Kelpshell
 
-**GNOME as a scrolling, tiling desktop, with a sidebar in place of the top bar.**
+Sidebar and scrolling WM for GNOME Shell
 
-![Kelpshell with its sidebar on the left and three windows side by side](docs/screenshots/desktop.png)
-
-[Watch the one-minute video](docs/showcase.mp4)
+<a href="docs/showcase.avif?raw=true">
+  <picture>
+    <source type="image/avif" srcset="docs/showcase.avif">
+    <img src="docs/showcase.webp" width="100%" alt="Windows snap into a strip that scrolls through the monitor, then the overview, Alt+Tab, the launcher and the sidebar">
+  </picture>
+</a>
 
 ## Install
 

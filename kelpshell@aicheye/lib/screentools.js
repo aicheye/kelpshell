@@ -7,9 +7,10 @@
 // Both work on a still picture of the screen that lies over it (Sheet), so
 // what is read is what was seen at the key press. For the text the picture
 // is darkened around the area, and the lines that were read are marked
-// where they stand. For the colour a round loupe follows the pointer
-// (Loupe). What was copied is told on a chip next to the place, which stays
-// a moment after the picture has gone.
+// where they stand. For the colour a round loupe follows beside the pointer
+// (Loupe), so that what is under the pointer stays in view. The text that
+// was copied is told on a chip next to the place, which stays a moment after
+// the picture has gone, and a colour in a notification.
 
 import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -21,6 +22,7 @@ import St from 'gi://St';
 
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {cancelLater, later} from './cleanup.js';
 import {CardCorners} from './corners.js';
@@ -54,6 +56,8 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 
 const LENS = 152;              // px, the diameter of the loupe's picture
 const LENS_RING = 5;           // px around it
+const LENS_GAP = 20;           // px from the pointer to the loupe, across and down
+const TURN_MS = 160;           // to the other side of the pointer
 // Pixels of the monitor across the loupe: the scroll wheel's steps. Odd, so
 // that one is in the middle.
 const ACROSS = [31, 23, 17, 13, 9];
@@ -281,18 +285,19 @@ class KelpScreenChip extends St.BoxLayout {
         }
         this._label.text = text;
         if (this._place)
-            this.beside(this._place);
+            this.beside(this._place, this._over);
     }
 
-    /** Under the middle of rect, or over it where there is no room. */
-    beside(rect) {
+    /** Under the middle of rect, or over it with over or where there is no room. */
+    beside(rect, over = false) {
         this._place = rect;
+        this._over = over;
         const monitor = monitorAt(rect.x + rect.width / 2, rect.y + rect.height / 2);
         const [, , w, h] = this.get_preferred_size();
         const least = monitor.y + CHIP_MARGIN;
         const most = monitor.y + monitor.height - CHIP_MARGIN - h;
         let y = rect.y + rect.height + CHIP_GAP;
-        if (y > most)
+        if (over || y > most)
             y = rect.y - CHIP_GAP - h;
         // An area as high as the monitor has it inside.
         if (y < least)
@@ -308,13 +313,15 @@ class KelpScreenChip extends St.BoxLayout {
     }
 });
 
-/** The pixels around the pointer, enlarged, the one under it in a square. */
+/** The pixels around the pointer, enlarged, beside it. The one under it is in a square. */
 const Loupe = GObject.registerClass(
 class KelpLoupe extends St.Widget {
-    _init(sheet) {
+    _init(sheet, chip) {
         const size = LENS + 2 * LENS_RING;
         super._init({style_class: 'kelp-loupe', width: size, height: size});
         this._across = ACROSS_FIRST;
+        this._chip = chip;
+        this._side = null;     // [1 or -1, 1 or -1]: right or left, under or over
         this._lens = new Clutter.Actor({
             x: LENS_RING, y: LENS_RING, width: LENS, height: LENS, clip_to_allocation: true,
         });
@@ -350,11 +357,47 @@ class KelpLoupe extends St.Widget {
         const k = LENS / ACROSS[this._across] / at.unit;
         this._picture.set_scale(k, k);
         this._picture.set_position(LENS / 2 - at.x * k, LENS / 2 - at.y * k);
-        this.set_position(Math.round(at.x - this.width / 2), Math.round(at.y - this.height / 2));
+        this._stand(at);
     }
 
-    get rect() {
-        return {x: this.x, y: this.y, width: this.width, height: this.height};
+    /** Beside the pointer with the chip, on the same side for as long as there is room. */
+    _stand({x, y}) {
+        const monitor = monitorAt(x, y);
+        const [, , , chipHeight] = this._chip.get_preferred_size();
+        const across = LENS_GAP + this.width + CHIP_MARGIN;
+        const down = LENS_GAP + this.height + CHIP_GAP + chipHeight + CHIP_MARGIN;
+        const choose = (side, before, after, need) => {
+            if ((side > 0 ? after : before) >= need)
+                return side;
+            return after >= before ? 1 : -1;
+        };
+        const was = this._side;
+        const [right, under] = this._side = [
+            choose(was?.[0] ?? 1, x - monitor.x, monitor.x + monitor.width - x, across),
+            choose(was?.[1] ?? 1, y - monitor.y, monitor.y + monitor.height - y, down),
+        ];
+        const turned = was && (was[0] !== right || was[1] !== under);
+        const from = [this, this._chip].map(actor => [actor.x, actor.y]);
+        const rect = {
+            x: Math.round(right > 0 ? x + LENS_GAP : x - LENS_GAP - this.width),
+            y: Math.round(under > 0 ? y + LENS_GAP : y - LENS_GAP - this.height),
+            width: this.width, height: this.height,
+        };
+        this.set_position(rect.x, rect.y);
+        this._chip.beside(rect, under < 0);
+        if (!turned)
+            return;
+        [this, this._chip].forEach((actor, i) => {
+            const [dx, dy] = [actor.translation_x, actor.translation_y];
+            actor.remove_transition('translation-x');
+            actor.remove_transition('translation-y');
+            actor.translation_x = dx + from[i][0] - actor.x;
+            actor.translation_y = dy + from[i][1] - actor.y;
+            actor.ease({
+                translation_x: 0, translation_y: 0,
+                duration: TURN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        });
     }
 
     _drawGrid() {
@@ -399,6 +442,7 @@ export class ScreenTools {
         this._cancel = null;   // ends the choice of a place without one
         this._reading = null;  // Gio.Cancellable of the program that reads text
         this._layer = null;    // the Layer of the last use, until it has faded out
+        this._note = null;     // the notification of the last colour, while it is there
     }
 
     /** Also in the middle of a use, which then ends without a result. */
@@ -407,6 +451,7 @@ export class ScreenTools {
         this._cancel?.();
         this._reading?.cancel();
         this._forget();
+        this._note?.destroy();
     }
 
     _forget() {
@@ -612,9 +657,9 @@ export class ScreenTools {
     /** Choose a pixel and copy its colour, as #rrggbb. */
     pickColour(wait = 0) {
         return this._over(wait, async (sheet, layer) => {
-            const loupe = new Loupe(sheet);
             const swatch = new St.Widget({style_class: 'kelp-screen-swatch'});
             const chip = new Chip();
+            const loupe = new Loupe(sheet, chip);
             layer.add_child(loupe);
             layer.add_child(chip);
             let hex = '';
@@ -623,21 +668,44 @@ export class ScreenTools {
                 swatch.style = `background-color: ${hex};`;
                 chip.say(hex, swatch);
             };
-            const picked = await this._choosePixel(sheet, loupe, chip, show, () => layer.gone);
+            chip.appear();
+            const picked = await this._choosePixel(sheet, loupe, show, () => layer.gone);
             if (layer.gone)
                 return false;
             loupe.leave();
             if (picked) {
                 copy(hex);
-                chip.say(`Copied ${hex}`, swatch);
+                this._tellColour(hex);
             }
-            return picked;
+            // The chip goes with the loupe.
+            return false;
         });
     }
 
+    /** A notification with the colour as its icon, in place of the last one. */
+    _tellColour(hex) {
+        this._note?.destroy();
+        const disc = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' +
+            `<circle cx="32" cy="32" r="30" fill="${hex}" stroke="#808080" stroke-opacity="0.5" stroke-width="2"/></svg>`;
+        const source = MessageTray.getSystemSource();
+        const note = this._note = new MessageTray.Notification({
+            source,
+            title: `Copied ${hex}`,
+            gicon: Gio.BytesIcon.new(new TextEncoder().encode(disc)),
+            isTransient: true,
+            // Also over a fullscreen window.
+            forFeedback: true,
+        });
+        note.connect('destroy', () => {
+            if (this._note === note)
+                this._note = null;
+        });
+        source.addNotification(note);
+    }
+
     /** Move the loupe until a click or Return (true) or Escape (false). */
-    _choosePixel(sheet, loupe, chip, show, gone) {
-        sheet.set_cursor_type(Clutter.CursorType.NONE);
+    _choosePixel(sheet, loupe, show, gone) {
+        sheet.set_cursor_type(Clutter.CursorType.CROSSHAIR);
         return new Promise((resolve, reject) => {
             let at = null, reading = null, again = false, warped = null, over = false;
             const read = async () => {
@@ -664,7 +732,6 @@ export class ScreenTools {
                 const middle = (v, from) => from + (Math.floor((v - from) / unit) + 0.5) * unit;
                 at = {x: middle(x, monitor.x), y: middle(y, monitor.y), unit};
                 loupe.show_(at);
-                chip.beside(loupe.rect);
                 again = true;
                 reading ??= read().catch(reject);
             };
@@ -721,7 +788,6 @@ export class ScreenTools {
             });
 
             go(...global.get_pointer());
-            chip.appear();
         });
     }
 }
