@@ -56,7 +56,8 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 const LENS = 152;              // px, the diameter of the loupe's picture
 const LENS_RING = 5;           // px around it
 const LENS_GAP = 20;           // px from the pointer to the loupe, across and down
-const TURN_MS = 160;           // to the other side of the pointer
+const TURN_MS = 160;           // to another place at the pointer
+const POINTER = 24;            // px, the room for the pointer over its chip
 // Pixels of the monitor across the loupe: the scroll wheel's steps. Odd, so
 // that one is in the middle.
 const ACROSS = [31, 23, 17, 13, 9];
@@ -80,6 +81,19 @@ function monitorAt(x, y) {
     const {monitors, primaryMonitor} = Main.layoutManager;
     return monitors.find(m => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height) ??
         primaryMonitor;
+}
+
+/** Ease an actor to the place it has now from x, y, where it was before. */
+function glideFrom(actor, x, y) {
+    const [dx, dy] = [actor.translation_x, actor.translation_y];
+    actor.remove_transition('translation-x');
+    actor.remove_transition('translation-y');
+    actor.translation_x = dx + x - actor.x;
+    actor.translation_y = dy + y - actor.y;
+    actor.ease({
+        translation_x: 0, translation_y: 0,
+        duration: TURN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+    });
 }
 
 /** Run a program with bytes as its input: its output as text. Cancelled, it is ended. */
@@ -386,17 +400,15 @@ class KelpLoupe extends St.Widget {
         this._chip.beside(rect, under < 0);
         if (!turned)
             return;
-        [this, this._chip].forEach((actor, i) => {
-            const [dx, dy] = [actor.translation_x, actor.translation_y];
-            actor.remove_transition('translation-x');
-            actor.remove_transition('translation-y');
-            actor.translation_x = dx + from[i][0] - actor.x;
-            actor.translation_y = dy + from[i][1] - actor.y;
-            actor.ease({
-                translation_x: 0, translation_y: 0,
-                duration: TURN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-            });
-        });
+        [this, this._chip].forEach((actor, i) => glideFrom(actor, ...from[i]));
+    }
+
+    /** The place of the pointer, for a chip next to it. */
+    get pointer() {
+        return {
+            x: this._at.x - POINTER / 2, y: this._at.y - POINTER / 2,
+            width: POINTER, height: POINTER,
+        };
     }
 
     _drawGrid() {
@@ -672,7 +684,11 @@ export class ScreenTools {
             loupe.leave();
             if (picked) {
                 copy(hex);
+                // To the pointer, as the loupe goes.
+                const from = [chip.x, chip.y];
                 chip.say(`Copied ${hex}`, swatch);
+                chip.beside(loupe.pointer);
+                glideFrom(chip, ...from);
             }
             return picked;
         });
