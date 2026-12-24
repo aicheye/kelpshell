@@ -5993,7 +5993,13 @@ class ControlsCard {
         // The status row and the row of the background apps, which has
         // its spacing in itself, in a box with none.
         const head = new St.BoxLayout({orientation: VERTICAL, x_expand: true});
-        head.add_child(this._status);
+        // The apps and drives stand beside the status icons while they fit.
+        this._top = new St.BoxLayout({x_expand: true});
+        this._top.add_child(this._status);
+        this._top.add_child(this._background.inline);
+        this._background.inline.connect('notify::visible', () => this._syncTop());
+        this._syncTop();
+        head.add_child(this._top);
         head.add_child(this._background.actor);
         surface.add_child(head);
         surface.add_child(this._volume.actor);
@@ -6125,6 +6131,19 @@ class ControlsCard {
             }
         }
         this._syncing = false;
+        // The battery's time takes the width of the rest.
+        this._background?.setRoom(this._batteryBox.visible && this._batteryTime.visible ? 0 : ROW_PLACES - places);
+    }
+
+    /** Beside the apps and drives, the status icons are only as wide as they are. */
+    _syncTop() {
+        const beside = this._background.inline.visible;
+        this._status.x_expand = !beside;
+        if (beside)
+            this._status.add_style_class_name('beside');
+        else
+            this._status.remove_style_class_name('beside');
+        this._top.x_align = beside ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.FILL;
     }
 
     /** The config has changed. */
@@ -7096,6 +7115,9 @@ const TRAY_PLACES = 5;
 const TRAY_PLACES_COLLAPSED = 3;
 const DRIVE_PLACES = 2;
 const DRIVE_PLACES_COLLAPSED = 1;
+// Icons that fit in one row of the expanded sidebar: the status icons and,
+// while there is room, those of the apps and drives.
+const ROW_PLACES = 6;
 
 /**
  * Icons of one kind in the row of the controls card, in a button that
@@ -7225,9 +7247,15 @@ class TrayRow {
         // The spacing to the row over this one is part of what closes, so
         // a closed row takes no room. The volume row under it stays where
         // it is, and so do the icons: the card gets higher at its top.
-        this._full = new FullHeight(new St.Bin({
+        this._slot = new St.Bin({
             style_class: 'kelp-tray-slot', child: this._box, x_expand: true,
-        }));
+        });
+        this._full = new FullHeight(this._slot);
+        // The place beside the status icons, see _syncPlace().
+        this.inline = new St.Bin({
+            style_class: 'kelp-tray-inline', y_align: Clutter.ActorAlign.CENTER, visible: false,
+        });
+        this._room = 0;
         this.actor = new Reveal(this._full, true);
         this.actor.share = 0;
         this.actor.hide();
@@ -7242,8 +7270,44 @@ class TrayRow {
         return {apps: this._apps.source?.apps ?? null};
     }
 
+    /** room: how many icons fit beside the status icons. */
+    setRoom(room) {
+        if (room === this._room)
+            return;
+        this._room = room;
+        this._sync(false);
+    }
+
+    /**
+     * Beside the status icons while every icon fits there, and else in the
+     * row under them. Returns whether they are beside.
+     */
+    _syncPlace() {
+        const count = this._groups.reduce((n, group) => n + group.source.items.length, 0);
+        const beside = !this._collapsed && count > 0 && count <= this._room;
+        const [from, to] = beside ? [this._slot, this.inline] : [this.inline, this._slot];
+        if (this._box.get_parent() !== to) {
+            from.set_child(null);
+            to.set_child(this._box);
+        }
+        this.inline.visible = beside;
+        return beside;
+    }
+
     _sync(animate) {
-        const show = this._groups.some(group => group.source.items.length > 0);
+        const any = this._groups.some(group => group.source.items.length > 0);
+        if (any && this._syncPlace()) {
+            this._setShown(false, false);
+            this._build(false);
+            return;
+        }
+        // The last one went: a row closes with its icons, the place beside
+        // the status icons goes at once.
+        if (!any && this.inline.visible) {
+            this._build(false);
+            this._syncPlace();
+        }
+        const show = any;
         // The row itself is hidden while it is closed, so the card tells
         // whether it is on the screen.
         animate &&= !!this.actor.get_parent()?.mapped && St.Settings.get().enable_animations;
@@ -7332,8 +7396,7 @@ class TrayRow {
         this._box.orientation = orientation;
         for (const group of this._groups)
             group.orientation = orientation;
-        if (this._shown)
-            this._build(false);
+        this._sync(false);
     }
 
     destroy() {

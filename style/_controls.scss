@@ -9,6 +9,9 @@
 .kelp-status {
   padding: $space-4 $space-3;
 }
+.kelp-status.beside {
+  padding: $space-4 0;
+}
 .kelp-status .system-status-icon {
   icon-size: $icon-body;
   padding: 0 $space-2;
