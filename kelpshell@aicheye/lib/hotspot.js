@@ -13,18 +13,14 @@
 //
 // The shell's network objects give their icon by name, so the getters of
 // the Wi-Fi device item and of a network are wrapped on their prototypes.
-// The icon is the user's own kelp-hotspot-symbolic where the icon theme
-// has one, else Adwaita's hotspot icon.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import NM from 'gi://NM';
-import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-const OWN = 'kelp-hotspot-symbolic';
-const ADWAITA = 'network-wireless-hotspot-symbolic';
+const ICON = 'network-wireless-hotspot-symbolic';
 // The shell's names of a connected network that the hotspot icon replaces.
 const REPLACED = /^network-wireless-(signal-|no-route)/;
 // Scans come in bursts while the Wi-Fi page is shown.
@@ -55,14 +51,7 @@ export class Hotspots {
         this._tries = 0;
         this._cancellable = new Gio.Cancellable();
         this._iw = GLib.find_program_in_path('iw');
-        this._theme = new St.IconTheme();
         this._bind();
-    }
-
-    /** The icon name: the user's own when installed. */
-    get _icon() {
-        this._theme.rescan_if_needed();
-        return this._theme.has_icon(OWN) ? OWN : ADWAITA;
     }
 
     _isPhone(ap) {
@@ -92,13 +81,13 @@ export class Hotspots {
         }
         this._wrap(Object.getPrototypeOf(item), (self, name) =>
             !self.is_hotspot && REPLACED.test(name ?? '') && this._deviceOnPhone(self._device)
-                ? this._icon : name);
+                ? ICON : name);
         this._wrap(Object.getPrototypeOf(network), (self, name) => {
             if (!(name ?? '').startsWith('network-wireless-signal-'))
                 return name;
             const phone = [...self._accessPoints].some(ap => this._isPhone(ap)) ||
                 (self.is_active && self._device.metered === NM.Metered.GUESS_YES);
-            return phone ? this._icon : name;
+            return phone ? ICON : name;
         });
         this._toggle = toggle;
         this._watchDevices();
