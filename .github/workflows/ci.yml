@@ -103,6 +103,8 @@ jobs:
         run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke.sh'
       - name: Run smoke test with animations and two monitors
         run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke-motion.sh'
+      - name: Run smoke test of what a lock keeps
+        run: su tester -c 'XDG_RUNTIME_DIR=/run/user/$(id -u) KELP_FAKES=1 dev/smoke-kept.sh'
 
   shellcheck:
     name: ShellCheck

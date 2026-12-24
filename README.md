@@ -100,6 +100,7 @@ npm run lint
 npm test
 dev/smoke.sh
 dev/smoke-motion.sh
+dev/smoke-kept.sh
 shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 ```
 
@@ -112,7 +113,7 @@ shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 | options | `lib/defaults.js`, `config.example.jsonc`, `prefs/options.js` |
 | colours and sizes | `style/`, then `npm run css` |
 | native modules | `native/`, then `dev/build-native.sh` |
-| tests | `test/` for functions, `dev/smoke.sh` and `dev/smoke-motion.sh` for the shell |
+| tests | `test/` for functions, `dev/smoke*.sh` for the shell |
 
 `lib/` and `prefs/` are in `kelpshell@aicheye/`.
 

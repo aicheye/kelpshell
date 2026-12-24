@@ -38,6 +38,7 @@ import {Titlebars} from './titlebar.js';
 import {Widths} from './widths.js';
 import {Session, ensureWorkspace} from './session.js';
 import {kept as keptStore} from './kept.js';
+import {makeKnown, notePlace, placeOn, prune} from './known.js';
 import {hide, isFadingIn, isHidden, show} from './veil.js';
 
 const MIN_COLUMN_WIDTH = 160;
@@ -234,10 +235,10 @@ const ARRIVE_FADE_MS = 150;
 // (Tiling._glideAcross).
 const FLY_IN_MS = 250;
 
-// The strips as they were at the last disable(), for the next enable(), and
-// the windows waiting for their monitor (Tiling._away, _splitHome): a
+// The strips as they were at the last disable(), for the next enable(): a
 // lock of the screen takes the tiling down and an unlock starts it again
-// (lib/kelpshell.js). See Tiling._save() for what is kept.
+// (lib/kelpshell.js). See Tiling._save(). What is known about the windows
+// themselves is in one object that stays, see lib/known.js.
 const layoutStore = keptStore('tiling', () => ({savedLayout: null}));
 
 /**
@@ -258,7 +259,7 @@ export function dropSavedLayout() {
         clearClip(actor);
     }
     const live = new Set(global.display.list_all_windows());
-    for (const win of [...saved.floating, ...saved.raised]) {
+    for (const win of [...layoutStore.known.floating, ...layoutStore.known.raised]) {
         if (live.has(win) && win.is_above())
             win.unmake_above();
     }
@@ -473,8 +474,6 @@ class Tile {
         this.strip = null;
         this.column = null;
         this.weight = 1;         // share of the column height
-        // Where the tile was on each strip it has left, see Strip.placeOf.
-        this.places = new WeakMap();
         this.placed = false;
         this.arriving = null;   // sent from another monitor by a drop, see Tiling._leaveFor
         this.leftFrom = null;   // where it was drawn when sent to another monitor, see Tiling._leaveFor
@@ -1887,8 +1886,8 @@ class Strip {
 
     /**
      * Where a tile is on this strip, for restore(): the index of its
-     * column, the tiles above and below it, and the tiles of the columns
-     * on either side.
+     * column, the windows above and below it, and the windows of the
+     * columns on either side.
      */
     placeOf(tile) {
         const col = tile.column;
@@ -1897,10 +1896,10 @@ class Strip {
         return {
             index,
             weight: tile.weight,
-            above: col.tiles[row - 1] ?? null,
-            below: col.tiles[row + 1] ?? null,
-            before: [...this.columns[index - 1]?.tiles ?? []],
-            after: [...this.columns[index + 1]?.tiles ?? []],
+            above: col.tiles[row - 1]?.win ?? null,
+            below: col.tiles[row + 1]?.win ?? null,
+            before: (this.columns[index - 1]?.tiles ?? []).map(t => t.win),
+            after: (this.columns[index + 1]?.tiles ?? []).map(t => t.win),
         };
     }
 
@@ -1913,17 +1912,21 @@ class Strip {
      * the index it had.
      */
     restore(tile, place, proportion = null) {
-        const here = t => t?.strip === this && t.column !== null;
-        const mate = [place.above, place.below].find(here);
+        const here = win => {
+            const t = this.wm.tiles.get(win);
+            return t?.strip === this && t.column !== null ? t : null;
+        };
+        const above = here(place.above);
+        const mate = above ?? here(place.below);
         if (mate) {
             const col = mate.column;
             const row = col.tiles.indexOf(mate);
-            this.addToColumn(tile, col, mate === place.above ? row + 1 : row);
+            this.addToColumn(tile, col, mate === above ? row + 1 : row);
             tile.weight = place.weight;
             return;
         }
-        const before = place.before.find(here);
-        const after = place.after.find(here);
+        const before = place.before.map(here).find(Boolean);
+        const after = place.after.map(here).find(Boolean);
         let index = place.index;
         if (before)
             index = this.columns.indexOf(before.column) + 1;
@@ -4274,27 +4277,22 @@ export class Tiling {
         this.strips = new Map();
         this.dropdown ??= null;        // the Dropdown of lib/dropdown.js
         this._ruled = new WeakSet();   // new windows sent where their rule says
-        this.floating = new Set();     // floated by hand in this session
+        // What a lock does not take, see lib/known.js.
+        const known = this._known = layoutStore.known ??= makeKnown();
+        this.floating = known.floating;
+        this.raised = known.raised;
+        this.refused = known.refused;
+        this.forced = known.forced;
+        this._away = known.away;
+        this._splitHome = known.splitHome;
         this.floaters = new Map();     // window on no strip -> its Floater, while a key moves it
-        // window -> the count of minimizes when it was minimized, so that
-        // unminimizeWindow() brings back the last one first.
-        this._minimizedAt = new WeakMap();
-        this._minimizes = 0;
-        // window on no strip -> the place it had before maximize-column
-        // made it fill the view, see _toggleFloatFill.
-        this._floatRestore = new WeakMap();
-        this.raised = new Set();       // put over the other windows by layout.above
         // window -> the dialogs attached to it and to its dialogs, and each
         // of those dialogs -> that window. See Tile._syncDialogs.
         this.attached = new Map();
         this._hosts = new Map();
         this._recentring = new Map();  // window -> id of its size-changed handler, see _floatLate
-        this.refused = new Set();      // did not take the size of a column, see _refusedSize
-        this.forced = new Set();       // tiled by hand against the automatic rules
         this._born = new Map();        // window -> ms when it was created
         this._unmapped = new WeakSet();   // new windows the shell has not mapped yet
-        // The apps of the windows closed last, newest last: {id, monitor}.
-        this._closed = [];
         this._wantOpen = new WeakSet();   // mapped without the shell's animation, not faded in yet
         this._holds = new Map();          // tile -> id of its HOLD_OPEN_MS timeout, see _holdStrip
         this._centred = new WeakSet(); // new floating windows already centred
@@ -4349,9 +4347,6 @@ export class Tiling {
         this.widths.enable();
         this.session = new Session(this);
         this.session.enable();
-        // window -> the share of the view its column had when it last left a
-        // strip without closing: minimized, floated, set always on top.
-        this._lastWidth = new WeakMap();
 
         this._patchWorkspaceAnimation();
         this._patchMapAnimation();
@@ -4428,14 +4423,6 @@ export class Tiling {
         // window -> key of the monitor it was hidden on, see _rehome.
         this._hiddenOn = new Map();
         this._lighting = new Set();   // slides waiting for a monitor to light, see _whenLit
-        // Kept across a lock, which takes the tiling down while a monitor
-        // can go or come: without them a window whose monitor was
-        // unplugged before a lock stayed on the laptop's screen when the
-        // monitor came back after it.
-        this._away = layoutStore.away ??= new Map();
-        // window -> {key, place, proportion}: a window of a secondary
-        // monitor that became the primary one, see _settleMonitors.
-        this._splitHome = layoutStore.splitHome ??= new Map();
         this._change = null;
         this._settleId = 0;
         // Windows hidden while they wait for _settleMonitors.
@@ -4590,16 +4577,11 @@ export class Tiling {
         this._unpatchMapAnimation();
         this.tiles.clear();
         this.strips.clear();
-        this.floating.clear();
-        this.raised.clear();
         this.attached.clear();
         this._hosts.clear();
-        this.refused.clear();
-        this.forced.clear();
         this._born.clear();
         for (const tile of [...this._holds.keys()])
             this._releaseStrip(tile);
-        this._closed = [];
         this._home.clear();
         this._expected = null;
         this._dragPid = 0;
@@ -4611,15 +4593,15 @@ export class Tiling {
     /**
      * What _adopt() needs to build the strips again as they are now: per
      * strip its columns with their windows, widths and heights, the scroll
-     * and the window in focus, and for the whole the current tile and the
-     * windows floated or tiled by hand.
+     * and the window in focus, and for the whole the current tile. What
+     * was done with a window by hand is not in here, see lib/known.js.
      *
      * The order of the columns and their widths are not enough. With
      * those alone every strip would start at scroll 0 after an unlock,
      * with no focus and no current tile, and move to where the focus is
      * on the springs: a full-width window was measured 112 px to the left
-     * of its place in the first frame. A window floated by hand would be
-     * tiled again, and a fullscreen window would leave its strip.
+     * of its place in the first frame. A fullscreen window would leave
+     * its strip.
      */
     _save(kept) {
         const current = this._currentPending ? this._wantCurrent : this.currentTile;
@@ -4650,12 +4632,6 @@ export class Tiling {
                 })),
             })),
             current: current?.win ?? null,
-            floating: [...this.floating],
-            raised: [...this.raised],
-            refused: [...this.refused],
-            forced: [...this.forced],
-            lastWidth: this._lastWidth,
-            closed: this._closed,
             activeMonitor: this._activeMonitor,
         };
     }
@@ -5947,9 +5923,9 @@ export class Tiling {
         const app = Shell.WindowTracker.get_default().get_window_app(win);
         if (!app || app.is_window_backed())
             return;
-        this._closed.push({id: app.get_id(), monitor: win.get_monitor()});
-        if (this._closed.length > CLOSED_MAX)
-            this._closed.shift();
+        this._known.closed.push({id: app.get_id(), monitor: win.get_monitor()});
+        if (this._known.closed.length > CLOSED_MAX)
+            this._known.closed.shift();
     }
 
     /**
@@ -5960,7 +5936,7 @@ export class Tiling {
      */
     reopenClosed() {
         for (;;) {
-            const closed = this._closed.pop();
+            const closed = this._known.closed.pop();
             if (!closed)
                 return;
             const app = Shell.AppSystem.get_default().lookup_app(closed.id);
@@ -5981,7 +5957,7 @@ export class Tiling {
      */
     _rememberedWidth(win) {
         const ruled = this._rule(win)?.width;
-        return this._lastWidth.get(win) ??
+        return this._known.lastWidth.get(win) ??
             (typeof ruled === 'number' && ruled > 0 ? clamp(ruled, 0.1, 1) : this.widths.get(win));
     }
 
@@ -6100,7 +6076,7 @@ export class Tiling {
         this._releaseStrip(tile);
         const strip = tile.strip;
         if (!closing && tile.column)
-            this._lastWidth.set(win, tile.column.proportion);
+            this._known.lastWidth.set(win, tile.column.proportion);
         // The window that is in view once this one is gone: the one the
         // focus goes to, see _onUnmanaging.
         const stays = strip && tile.column && strip.focus === tile
@@ -6179,19 +6155,9 @@ export class Tiling {
         const live = new Set(wins);
         const saved = layoutStore.savedLayout;
         layoutStore.savedLayout = null;
-        if (saved) {
-            for (const win of saved.floating.filter(w => live.has(w)))
-                this.floating.add(win);
-            for (const win of (saved.raised ?? []).filter(w => live.has(w)))
-                this.raised.add(win);
-            for (const win of (saved.refused ?? []).filter(w => live.has(w)))
-                this.refused.add(win);
-            for (const win of saved.forced.filter(w => live.has(w)))
-                this.forced.add(win);
-            this._lastWidth = saved.lastWidth;
-            this._closed = saved.closed;
+        prune(this._known, live);
+        if (saved)
             this._activeMonitor = saved.activeMonitor;
-        }
         // After a lock the tiles start where they were drawn before it,
         // so a tile moves only if its place has changed: a window was
         // closed or opened while the screen was locked. After any other
@@ -7017,7 +6983,7 @@ export class Tiling {
         if (oldKey && !now.includes(oldKey) && !away && old.columns.includes(tile.column))
             this._away.set(win, {key: oldKey, place: old.placeOf(tile), proportion});
         if (old?.columns.includes(tile.column))
-            tile.places.set(old, old.placeOf(tile));
+            notePlace(this._known, win, old.workspace, fromKey, old.placeOf(tile));
         old?.remove(tile);
         // To another workspace of the same monitor, the window glides from
         // where it is drawn to its new place while the workspaces slide. On
@@ -7030,7 +6996,7 @@ export class Tiling {
         // that had the focus there. A window sent down and up again went
         // to the end of the strip it came from: that strip has no focus
         // once its focused window has left.
-        let place = old?.monitor === strip.monitor ? tile.places.get(strip) : null;
+        let place = old?.monitor === strip.monitor ? placeOn(this._known, win, strip.workspace, key) : null;
         let width = proportion;
         const home = away && key === away.key;
         if (home) {
@@ -7065,7 +7031,7 @@ export class Tiling {
     _onMinimized(win) {
         this.floaters.get(win)?.stop();
         if (win.minimized)
-            this._minimizedAt.set(win, ++this._minimizes);
+            this._known.minimizedAt.set(win, ++this._known.minimizes);
         if (win.minimized)
             this._untrack(win, true);
         else
@@ -8201,12 +8167,12 @@ export class Tiling {
         const fills = rect => b.width - rect.width <= FULL_SLACK * b.width &&
             b.height - rect.height <= FULL_SLACK * b.height;
         if (!fills(r)) {
-            this._floatRestore.set(win, r);
+            this._known.floatRestore.set(win, r);
             this._floatTo(win, {x: b.x, y: b.y, width: b.width, height: b.height});
             return;
         }
-        const saved = this._floatRestore.get(win);
-        this._floatRestore.delete(win);
+        const saved = this._known.floatRestore.get(win);
+        this._known.floatRestore.delete(win);
         const area = b.strip.area;
         const size = saved && !fills(saved)
             ? saved : {width: area.width * 0.55, height: area.height * 0.7};
@@ -9496,7 +9462,7 @@ export class Tiling {
         const win = workspace.list_windows()
             .filter(w => w.minimized && w.get_window_type() === Meta.WindowType.NORMAL &&
                 !w.skip_taskbar && !this.dropdown?.is(w))
-            .sort((a, b) => ((this._minimizedAt.get(b) ?? 0) - (this._minimizedAt.get(a) ?? 0)) ||
+            .sort((a, b) => ((this._known.minimizedAt.get(b) ?? 0) - (this._known.minimizedAt.get(a) ?? 0)) ||
                 b.get_user_time() - a.get_user_time())[0];
         if (win)
             Main.activateWindow(win);
