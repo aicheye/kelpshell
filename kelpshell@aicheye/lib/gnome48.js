@@ -2,6 +2,9 @@
 
 // What GNOME 48 lacks of GNOME 49, see lib/compat.js.
 
+// In a method given to a class `this` is the object it is called on.
+/* eslint-disable no-invalid-this */
+
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
@@ -110,7 +113,7 @@ function patchOsd({define, shell}) {
     const both = fn => {
         if (made.has(fn))
             return fn;
-        const show = function (first, ...rest) {
+        function show(first, ...rest) {
             if (typeof first !== 'number')
                 return fn.call(this, first, ...rest);
             const [icon, label, level, maxLevel] = rest;
@@ -120,7 +123,7 @@ function patchOsd({define, shell}) {
             return first < 0
                 ? this.showAll(icon, label, level, maxLevel)
                 : this.showOne(first, icon, label, level, maxLevel);
-        };
+        }
         made.add(show);
         return show;
     };
@@ -131,12 +134,18 @@ function patchOsd({define, shell}) {
             window.cancel();
     }));
     define(osd, 'show', {get: () => current, set: fn => (current = both(fn))});
-    define(osd, 'showOne', {writable: true, value(monitor, icon, label, level, maxLevel) {
-        this.show(icon, label, {[monitor]: {level, maxLevel}});
-    }});
-    define(osd, 'showAll', {writable: true, value(icon, label, level, maxLevel) {
-        osd._osdWindows.forEach((_w, i) => showWindow(i, icon, label, {level, maxLevel}));
-    }});
+    define(osd, 'showOne', {
+        writable: true,
+        value(monitor, icon, label, level, maxLevel) {
+            this.show(icon, label, {[monitor]: {level, maxLevel}});
+        },
+    });
+    define(osd, 'showAll', {
+        writable: true,
+        value(icon, label, level, maxLevel) {
+            osd._osdWindows.forEach((_w, i) => showWindow(i, icon, label, {level, maxLevel}));
+        },
+    });
 }
 
 export function patch(tools) {
@@ -159,10 +168,11 @@ export function patch(tools) {
             unmaximize.call(this, flags);
         },
     });
-    for (const name of ['maximize', 'unmaximize'])
+    for (const name of ['maximize', 'unmaximize']) {
         wrap(Meta.Window.prototype, name, original => function (flags = BOTH) {
             original.call(this, flags);
         });
+    }
 
     // What 49 calls a sprite is a device and, for a finger, a sequence.
     fill(Clutter.Backend.prototype, {

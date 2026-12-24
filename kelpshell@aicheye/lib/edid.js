@@ -108,15 +108,16 @@ function read(path) {
 
 /** Meta.MonitorManager.get_logical_monitors(): get_number() and get_monitors() of each. */
 export function logicalMonitors() {
+    const manager = global.backend.get_monitor_manager();
     const shown = Array.from({length: global.display.get_n_monitors()}, () => []);
     for (const connector of VIRTUAL)
-        shown[this.get_monitor_for_connector(connector)]?.push(new Monitor(connector, null));
+        shown[manager.get_monitor_for_connector(connector)]?.push(new Monitor(connector, null));
     for (const name of list(DRM)) {
         // "card1-HDMI-A-1": Mutter says HDMI-1.
         const connector = name.match(/^card\d+-(.+)$/)?.[1].replace(/^HDMI-A-/, 'HDMI-');
         if (!connector || !/^connected/.test(new TextDecoder().decode(read(`${DRM}/${name}/status`))))
             continue;
-        const index = this.get_monitor_for_connector(connector);
+        const index = manager.get_monitor_for_connector(connector);
         shown[index]?.push(new Monitor(connector, parseEdid(read(`${DRM}/${name}/edid`))));
     }
     return shown.map((monitors, i) => ({get_number: () => i, get_monitors: () => monitors}));

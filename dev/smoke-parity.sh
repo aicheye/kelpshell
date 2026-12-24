@@ -49,6 +49,8 @@ check "a window that asks to be maximized has a column of the full width" "(() =
 # Mutter does not always give it to a window that opens right after another.
 check "and the tiles know which window has the focus" "global.display.focus_window &&
     kelp.tiling.focusTile?.win === global.display.focus_window"
+# A window that still opens keeps the width it opens with (Tiling._onMaximized).
+check "the windows have opened" "[...kelp.tiling.tiles.values()].every(t => !t.opening)"
 js "$(win First).maximize(imports.gi.Meta.MaximizeFlags.BOTH)"
 check "maximizing one does the same" "$(win First).get_maximize_flags() === 0 &&
     kelp.tiling.tiles.get($(win First)).column.proportion === 1"

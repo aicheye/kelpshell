@@ -2,6 +2,9 @@
 
 // What GNOME 47 lacks of GNOME 48, see lib/compat.js.
 
+// In a method given to a class `this` is the object it is called on.
+/* eslint-disable no-invalid-this */
+
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';

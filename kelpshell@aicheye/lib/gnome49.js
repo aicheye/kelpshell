@@ -2,6 +2,9 @@
 
 // What GNOME 49 lacks of GNOME 50, see lib/compat.js.
 
+// In a method given to a class `this` is the object it is called on.
+/* eslint-disable no-invalid-this */
+
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GObject from 'gi://GObject';
@@ -84,8 +87,9 @@ function patchUniforms(wrap) {
 /** The cursor over an actor, which the actors of GNOME 50 have a property for. */
 function patchCursors(fill) {
     // The values are the names in Meta.Cursor.
-    fill(Clutter, {CursorType: Object.fromEntries(['DEFAULT', 'POINTER', 'CROSSHAIR', 'TEXT',
-        ...['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].map(edge => `${edge}_RESIZE`)].map(n => [n, n]))});
+    const edges = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].map(edge => `${edge}_RESIZE`);
+    const names = ['DEFAULT', 'POINTER', 'CROSSHAIR', 'TEXT', ...edges];
+    fill(Clutter, {CursorType: Object.fromEntries(names.map(name => [name, name]))});
     const states = new WeakMap();   // actor -> {type, over}
     const show = type => global.display.set_cursor(Meta.Cursor[type] ?? Meta.Cursor.DEFAULT);
     fill(Clutter.Actor.prototype, {

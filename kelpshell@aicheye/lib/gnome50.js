@@ -2,6 +2,9 @@
 
 // What GNOME 50 lacks of GNOME 51, see lib/compat.js.
 
+// In a method given to a class `this` is the object it is called on.
+/* eslint-disable no-invalid-this */
+
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';

@@ -794,18 +794,18 @@ export class ControlCenter extends SideMenu {
      * write(value): what it sets in place of the shell's slider.
      */
     _mirrorSlider(item, {page = null, write = null} = {}) {
-        const shell = item.slider;
+        const theirs = item.slider;
         const hasMenu = !!page || (item.menuEnabled && item.menu && menuItems(item.menu).length > 1);
         const row = sliderRow({more: hasMenu});
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
             if (!row.slider.held)
-                row.slider.value = shell.value;
+                row.slider.value = theirs.value;
         };
         sync();
-        this._watch(shell, ['notify::value', sync]);
+        this._watch(theirs, ['notify::value', sync]);
         this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
-        this._steady(row.slider, write ?? (value => (shell.value = value)), sync);
+        this._steady(row.slider, write ?? (value => (theirs.value = value)), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)

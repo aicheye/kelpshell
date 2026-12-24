@@ -6638,8 +6638,8 @@ class OutputMenu extends SideMenu {
      * not enough: it has been seen empty while five streams were there.
      */
     _known() {
-        const shell = Main.panel.statusArea.quickSettings?._volumeOutput?._output?._deviceItems;
-        for (const id of shell?.keys() ?? [])
+        const items = Main.panel.statusArea.quickSettings?._volumeOutput?._output?._deviceItems;
+        for (const id of items?.keys() ?? [])
             this._ids.add(id);
         if (this._control.get_state() !== Gvc.MixerControlState.READY)
             return;

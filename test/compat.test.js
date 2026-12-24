@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
+import {URL} from 'node:url';
 
 import {parseEdid} from '../kelpshell@aicheye/lib/edid.js';
 import {writeOutAccent} from '../kelpshell@aicheye/lib/gnome46.js';
