@@ -8,9 +8,9 @@
 // takes 0.7 s to open, and waits minimized. Any other dropdown.command is
 // started by the first press as it is, and the window it opens is taken.
 //
-// The window is on all workspaces, above the others and on no strip. Hidden,
-// it is minimized, so the focus goes to the window under it at the press. A
-// copy of it moves meanwhile: a minimized window is not drawn.
+// The window is on all workspaces, above the others while it is down, and on
+// no strip. Hidden, it is minimized, so the focus goes to the window under it
+// at the press. A copy of it moves meanwhile: a minimized window is not drawn.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -306,8 +306,9 @@ export class Dropdown {
         store.win = win;
         this._tiling.keepOffStrip(win);
         win.stick();
-        win.make_above();
+        this._syncAbove();
         win.connectObject(
+            'notify::minimized', () => this._syncAbove(),
             'size-changed', () => this._align(),
             'unmanaging', () => {
                 this._endSlide();
@@ -318,6 +319,20 @@ export class Dropdown {
                 if (store.shown)
                     this._readyLater(AGAIN_MS);
             }, this);
+    }
+
+    /**
+     * On top only while it is down: Mutter refuses the focus to a new window
+     * that one always on top would cover, and counts minimized ones too.
+     */
+    _syncAbove() {
+        const win = store.win;
+        if (win.minimized === !win.is_above())
+            return;
+        if (win.minimized)
+            win.unmake_above();
+        else
+            win.make_above();
     }
 
     _place(monitor) {

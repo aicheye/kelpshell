@@ -56,6 +56,15 @@ js "globalThis.__f = global.display.focus_window; kelp.tiling.focusColumn(-1)"
 check "focus-left moves the focus" "global.display.focus_window !== __f"
 js "kelp.tiling.toggleFloat()"
 check "toggle-float takes a window off the strip" "$TILED.length === 2"
+# Mutter refuses the focus to a window that one always on top covers.
+js "globalThis.__top = global.display.focus_window; __top.move_resize_frame(true, 0, 0, 1920, 1080)"
+check "the floating window is on top and covers the work area" "__top.is_above() &&
+    __top.get_frame_rect().width >= __top.get_work_area_current_monitor().width"
+headless run gjs "$REPO/dev/bench/anim.js" io.github.bugaevc.wl-clipboard static
+check "wl-copy gets the focus under it" "global.display.focus_window?.get_wm_class() === 'io.github.bugaevc.wl-clipboard'"
+check "with no \"is ready\"" "!global.display.focus_window.demands_attention && Main.messageTray.getSources().length === 0"
+js "global.display.focus_window.delete(global.get_current_time()); __top.activate(global.get_current_time())"
+check "and gives it back" "global.display.focus_window === __top"
 js "kelp.tiling.toggleFloat()"
 check "toggle-float puts it back" "$TILED.length === 3"
 
@@ -215,6 +224,14 @@ echo '{"sidebar": {"width": -5, "gap": "x"}, "layout": {"presetWidths": ["a", 9]
 check "bad values are reported and not used" "kelp.config.problems.length === 9 &&
     kelp.config.values.sidebar.width === 40 && kelp.config.values.layout.gap === 8"
 check "and it still runs" "$ACTIVE && $TILED.length === 3"
+echo "{\"dropdown\": {\"command\": \"gjs $REPO/dev/bench/anim.js Drop static\"}}" > "$CONFIG"
+check "a drop-down command applies" "kelp.config.values.dropdown.command.startsWith('gjs') && !kelp.config.problems.length"
+js "globalThis.__d = kelp.tiling.dropdown; __d.toggle()"
+check "the drop-down is on top while it is down" "__d.win?.has_focus() && __d.win.is_above()"
+js "__d.toggle()"
+check "and not while it is hidden" "__d.win.minimized && !__d.win.is_above()"
+js "__d.win.delete(global.get_current_time())"
+check "and closes" "!__d.win"
 rm "$CONFIG"
 check "without a file the defaults apply" "kelp.config.values.sidebar.width === 164 && !kelp.config.problems.length"
 
