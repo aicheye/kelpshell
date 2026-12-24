@@ -189,10 +189,10 @@ out. Then:
 
 ### Copy a colour
 
-![The magnifier over a picture, with the colour under it](screenshots/colour.png)
+![The magnifier beside the pointer, with the colour under it](screenshots/colour.png)
 
-The arrow keys move the magnifier by one pixel, and the scroll wheel zooms. `Enter` or a
-click copies the colour.
+The magnifier stays beside the pointer. The arrow keys move the pointer by one pixel, and
+the scroll wheel zooms. `Enter` or a click copies the colour.
 
 ### Record or share
 
