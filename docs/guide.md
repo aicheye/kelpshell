@@ -192,7 +192,7 @@ out. Then:
 ![The magnifier beside the pointer, with the colour under it](screenshots/colour.png)
 
 The magnifier stays beside the pointer. The arrow keys move the pointer by one pixel, and
-the scroll wheel zooms. `Enter` or a click copies the colour.
+the scroll wheel zooms. `Enter` or a click copies the colour, and a notification shows it.
 
 ### Record or share
 

@@ -8,9 +8,9 @@
 // what is read is what was seen at the key press. For the text the picture
 // is darkened around the area, and the lines that were read are marked
 // where they stand. For the colour a round loupe follows beside the pointer
-// (Loupe), so that what is under the pointer stays in view. What was copied
-// is told on a chip next to the place, which stays a moment after the
-// picture has gone.
+// (Loupe), so that what is under the pointer stays in view. The text that
+// was copied is told on a chip next to the place, which stays a moment after
+// the picture has gone, and a colour in a notification.
 
 import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
@@ -22,6 +22,7 @@ import St from 'gi://St';
 
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {cancelLater, later} from './cleanup.js';
 import {CardCorners} from './corners.js';
@@ -56,8 +57,7 @@ const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
 const LENS = 152;              // px, the diameter of the loupe's picture
 const LENS_RING = 5;           // px around it
 const LENS_GAP = 20;           // px from the pointer to the loupe, across and down
-const TURN_MS = 160;           // to another place at the pointer
-const POINTER = 24;            // px, the room for the pointer over its chip
+const TURN_MS = 160;           // to the other side of the pointer
 // Pixels of the monitor across the loupe: the scroll wheel's steps. Odd, so
 // that one is in the middle.
 const ACROSS = [31, 23, 17, 13, 9];
@@ -81,19 +81,6 @@ function monitorAt(x, y) {
     const {monitors, primaryMonitor} = Main.layoutManager;
     return monitors.find(m => x >= m.x && x < m.x + m.width && y >= m.y && y < m.y + m.height) ??
         primaryMonitor;
-}
-
-/** Ease an actor to the place it has now from x, y, where it was before. */
-function glideFrom(actor, x, y) {
-    const [dx, dy] = [actor.translation_x, actor.translation_y];
-    actor.remove_transition('translation-x');
-    actor.remove_transition('translation-y');
-    actor.translation_x = dx + x - actor.x;
-    actor.translation_y = dy + y - actor.y;
-    actor.ease({
-        translation_x: 0, translation_y: 0,
-        duration: TURN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-    });
 }
 
 /** Run a program with bytes as its input: its output as text. Cancelled, it is ended. */
@@ -400,15 +387,17 @@ class KelpLoupe extends St.Widget {
         this._chip.beside(rect, under < 0);
         if (!turned)
             return;
-        [this, this._chip].forEach((actor, i) => glideFrom(actor, ...from[i]));
-    }
-
-    /** The place of the pointer, for a chip next to it. */
-    get pointer() {
-        return {
-            x: this._at.x - POINTER / 2, y: this._at.y - POINTER / 2,
-            width: POINTER, height: POINTER,
-        };
+        [this, this._chip].forEach((actor, i) => {
+            const [dx, dy] = [actor.translation_x, actor.translation_y];
+            actor.remove_transition('translation-x');
+            actor.remove_transition('translation-y');
+            actor.translation_x = dx + from[i][0] - actor.x;
+            actor.translation_y = dy + from[i][1] - actor.y;
+            actor.ease({
+                translation_x: 0, translation_y: 0,
+                duration: TURN_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        });
     }
 
     _drawGrid() {
@@ -453,6 +442,7 @@ export class ScreenTools {
         this._cancel = null;   // ends the choice of a place without one
         this._reading = null;  // Gio.Cancellable of the program that reads text
         this._layer = null;    // the Layer of the last use, until it has faded out
+        this._note = null;     // the notification of the last colour, while it is there
     }
 
     /** Also in the middle of a use, which then ends without a result. */
@@ -461,6 +451,7 @@ export class ScreenTools {
         this._cancel?.();
         this._reading?.cancel();
         this._forget();
+        this._note?.destroy();
     }
 
     _forget() {
@@ -684,14 +675,32 @@ export class ScreenTools {
             loupe.leave();
             if (picked) {
                 copy(hex);
-                // To the pointer, as the loupe goes.
-                const from = [chip.x, chip.y];
-                chip.say(`Copied ${hex}`, swatch);
-                chip.beside(loupe.pointer);
-                glideFrom(chip, ...from);
+                this._tellColour(hex);
             }
-            return picked;
+            // The chip goes with the loupe.
+            return false;
         });
+    }
+
+    /** A notification with the colour as its icon, in place of the last one. */
+    _tellColour(hex) {
+        this._note?.destroy();
+        const disc = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">' +
+            `<circle cx="32" cy="32" r="30" fill="${hex}" stroke="#808080" stroke-opacity="0.5" stroke-width="2"/></svg>`;
+        const source = MessageTray.getSystemSource();
+        const note = this._note = new MessageTray.Notification({
+            source,
+            title: `Copied ${hex}`,
+            gicon: Gio.BytesIcon.new(new TextEncoder().encode(disc)),
+            isTransient: true,
+            // Also over a fullscreen window.
+            forFeedback: true,
+        });
+        note.connect('destroy', () => {
+            if (this._note === note)
+                this._note = null;
+        });
+        source.addNotification(note);
     }
 
     /** Move the loupe until a click or Return (true) or Escape (false). */
