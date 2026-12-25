@@ -29,6 +29,7 @@ import {QuickMenuToggle, QuickSlider, QuickToggle} from 'resource:///org/gnome/s
 import {onDisable} from './cleanup.js';
 import {shell} from './compat.js';
 import {SideMenu} from './menu.js';
+import {MicLevel} from './miclevel.js';
 import {VOLUME_SETTLE_MS, VOLUME_WRITE_MS, iconButton, menuHeading, menuRow, menuSeparator, panelGroup, sliderEnd, sliderRow, steadySlider, tile, toggleButton} from './ui.js';
 
 // The shell's toggles that kelpshell shows otherwise: Focus is in place of
@@ -432,6 +433,10 @@ export class ControlCenter extends SideMenu {
         this._control = Volume.getMixerControl();
         this._focus = sidebar.focus;
         this._awake = new KeepAwake();
+        // The slider of the microphone while the panel has one, and how
+        // loud it is.
+        this._mic = null;
+        this._micLevel = new MicLevel(level => this._mic?.setLevel(level));
         // What _fill() connected to, given back when it fills again or the
         // panel closes: [object, ...].
         this._watched = [];
@@ -458,6 +463,18 @@ export class ControlCenter extends SideMenu {
         if (!this.isOpen)
             this._sidebar.displays?.refresh();
         super.open(anchor);
+        this._listen();
+    }
+
+    close(animate = true) {
+        super.close(animate);
+        this._listen();
+    }
+
+    /** Listen to the microphone while its slider is on screen, and only then. */
+    _listen() {
+        const source = this.isOpen && this._mic ? this._control.get_default_source() : null;
+        this._micLevel.listen(source?.name ?? null);
     }
 
     /**
@@ -500,6 +517,7 @@ export class ControlCenter extends SideMenu {
     _fillPage() {
         this._unwatch();
         super._fillPage();
+        this._listen();
     }
 
     /** The shell's quick settings items, in the order the shell has them. */
@@ -544,13 +562,14 @@ export class ControlCenter extends SideMenu {
         smallGroup.add_child(toggleRow.actor);
         this._list.add_child(smallGroup);
 
-        // Sliders: brightness and the microphone as the shell shows them,
-        // the volume with the devices as its page. Brightness has the
-        // monitors on a cable with it.
+        // Sliders: brightness as the shell shows it, with the monitors on
+        // a cable, the volume with the devices as its page, and the
+        // microphone, which the shell shows only while an app records.
         const sliders = panelGroup('kelp-panel-sliders');
         let brightness = false;
         for (const item of this._items()) {
-            if (!(item instanceof QuickSlider) || !item.visible || item.constructor.name === 'OutputStreamSlider')
+            if (!(item instanceof QuickSlider) || !item.visible ||
+                ['OutputStreamSlider', 'InputStreamSlider'].includes(item.constructor.name))
                 continue;
             if (item.constructor.name === 'BrightnessItem' && !brightness) {
                 brightness = true;
@@ -564,7 +583,11 @@ export class ControlCenter extends SideMenu {
             if (monitors)
                 sliders.insert_child_at_index(monitors, 0);
         }
-        sliders.insert_child_at_index(this._volumeSlider(), Math.min(1, sliders.get_n_children()));
+        const volume = this._volumeSlider();
+        sliders.insert_child_at_index(volume, Math.min(1, sliders.get_n_children()));
+        const microphone = this._microphoneSlider();
+        if (microphone)
+            sliders.insert_child_above(microphone, volume);
         // A slider without a › puts its knob at full in line with the ›s.
         const hasMore = row => row.get_children().some(c => c.has_style_class_name?.('kelp-tile-more'));
         for (const row of sliders.get_children().filter(r => !hasMore(r)))
@@ -791,12 +814,14 @@ export class ControlCenter extends SideMenu {
     /**
      * A slider that sets what a shell slider sets (brightness, the
      * microphone). page: what its › opens in place of the shell's menu;
-     * write(value): what it sets in place of the shell's slider.
+     * write(value): what it sets in place of the shell's slider; onSlider:
+     * told the slider, which then shows a level too (LevelSlider).
      */
-    _mirrorSlider(item, {page = null, write = null} = {}) {
+    _mirrorSlider(item, {page = null, write = null, onSlider = null} = {}) {
         const theirs = item.slider;
         const hasMenu = !!page || (item.menuEnabled && item.menu && menuItems(item.menu).length > 1);
-        const row = sliderRow({more: hasMenu});
+        const row = sliderRow({more: hasMenu, level: !!onSlider});
+        onSlider?.(row.slider);
         const sync = () => {
             row.icon.gicon = item.gicon ?? themed(item.iconName);
             if (!row.slider.held)
@@ -804,13 +829,41 @@ export class ControlCenter extends SideMenu {
         };
         sync();
         this._watch(theirs, ['notify::value', sync]);
-        this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync], ['notify::visible', () => this._soon()]);
+        this._watch(item, ['notify::gicon', sync], ['notify::icon-name', sync],
+            ['notify::visible', () => this._soon()], ['notify::menu-enabled', () => this._soon()]);
         this._steady(row.slider, write ?? (value => (theirs.value = value)), sync);
         row.button.connect('clicked', () => item.emit('icon-clicked'));
         row.button.reactive = item._iconButton?.reactive ?? false;
         if (row.more)
             this._rows.push(this._row({actor: row.more, run: page ?? (() => this.push(this._mirrorPage(item.menu, item.menu._headerTitle?.text ?? '')))}));
         return row.actor;
+    }
+
+    /** The microphone and how loud it is, with the inputs as its page. null without one. */
+    _microphoneSlider() {
+        const item = this._items().find(i => i.constructor.name === 'InputStreamSlider');
+        if (!item)
+            return null;
+        const had = !!item.stream;
+        this._watch(this._control, ['default-source-changed', () => {
+            if (!!this._control.get_default_source() !== had)
+                this._soon();
+            else
+                this._listen();
+        }]);
+        if (!had)
+            return null;
+        return this._mirrorSlider(item, {
+            onSlider: slider => {
+                this._mic = slider;
+                slider.accessible_name = 'Microphone';
+                slider.add_style_class_name('kelp-mic-slider');
+                slider.connect('destroy', () => {
+                    if (this._mic === slider)
+                        this._mic = null;
+                });
+            },
+        });
     }
 
     /** The output volume, with the devices of the sound menu as its page. */

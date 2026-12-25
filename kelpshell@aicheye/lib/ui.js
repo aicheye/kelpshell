@@ -239,14 +239,53 @@ class KelpSlider extends ShellSlider.Slider {
 });
 
 /**
+ * A slider that also shows how loud what it sets is, in its bar before the
+ * knob, in -kelp-level-color. The level is on the scale of the slider.
+ */
+const LevelSlider = GObject.registerClass(
+class KelpLevelSlider extends Slider {
+    /** level: 0 to 1. One past the knob is drawn up to it. */
+    setLevel(level) {
+        if (level === this._level)
+            return;
+        this._level = level;
+        this.queue_repaint();
+    }
+
+    vfunc_repaint() {
+        super.vfunc_repaint();
+        const [width, height] = this.get_surface_size();
+        const knob = this._handleRadius;
+        const at = value => knob + (width - 2 * knob) * value;
+        const end = Math.min(at(this._level ?? 0), at(this.value) - knob);
+        const radius = this._barLevelHeight / 2;
+        // No colour while a change of the colour scheme swaps the stylesheets.
+        const [found, color] = this.get_theme_node().lookup_color('-kelp-level-color', false);
+        if (!this._level || !found || end < 2 * radius)
+            return;
+        const cr = this.get_context();
+        if (this.get_text_direction() === Clutter.TextDirection.RTL) {
+            cr.translate(width, 0);
+            cr.scale(-1, 1);
+        }
+        cr.setSourceColor(color);
+        cr.arc(radius, height / 2, radius, Math.PI / 2, Math.PI * 3 / 2);
+        cr.arc(end - radius, height / 2, radius, -Math.PI / 2, Math.PI / 2);
+        cr.fill();
+        cr.$dispose();
+    }
+});
+
+/**
  * A slider with the icon of what it sets before it, as the sliders of
  * Control Center: a click on the icon mutes, more adds a › that opens its
- * page. Returns {actor, button, icon, slider, more}.
+ * page, level makes it a LevelSlider. Returns {actor, button, icon, slider,
+ * more}.
  */
-export function sliderRow({more = false} = {}) {
+export function sliderRow({more = false, level = false} = {}) {
     const icon = new St.Icon({style_class: 'kelp-icon'});
     const button = new St.Button({style_class: 'kelp-slider-icon', child: icon, can_focus: true});
-    const slider = new Slider(0);
+    const slider = level ? new LevelSlider(0) : new Slider(0);
     slider.add_style_class_name('kelp-slider');
     slider.x_expand = true;
     slider.y_align = CENTER;
