@@ -158,6 +158,10 @@
 .kelp-slider-end {
   width: $space-3 + $icon-small * 0.5 - $space-2 - 6px;
 }
+/* How loud the microphone is, over the filled part of its bar. */
+.kelp-mic-slider {
+  -kelp-level-color: $microphone;
+}
 .kelp-slider-row .kelp-tile-more {
   padding: $space-3;
 }

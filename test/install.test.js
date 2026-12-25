@@ -79,6 +79,11 @@ test('--auto-update follows the releases and leaves the folder it is run from', 
     assert.equal(version(), 'v0.2.0');
     assert.ok(existsSync(timer));
 
+    // Without a terminal the packages that are missing are only named.
+    program(join(bin, 'apt-get'), 'exit 1');
+    program(join(bin, 'dpkg-query'), 'case "$*" in *ddcutil|*iw) exit 1;; esac; echo install ok installed');
+    assert.match(run(releases, './install.sh'), /To install them later: sudo apt-get install -y iw ddcutil\n/);
+
     // GitHub sends the address on to /releases when there is none.
     program(join(bin, 'python3'), 'echo releases');
     assert.throws(() => run(releases, './install.sh', '--auto-update'), /No release found/);

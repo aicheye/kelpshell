@@ -6414,16 +6414,27 @@ function outputKindIcon(device, stream, pods = null) {
 }
 
 /**
+ * The device of a stream, or null. A headset that changes between music and
+ * calls has another port, and libgvc keeps the ports the stream had: its
+ * lookup of a stream with a port that is not one of them crashes the shell.
+ */
+function deviceOf(control, stream) {
+    if (stream.get_ports().length > 0 && !stream.get_port())
+        return null;
+    return control.lookup_device_from_stream(stream);
+}
+
+/**
  * The AirPods whose audio is connected that a device or its stream stands
  * for, or null. Their control channel opens a moment after the audio, so
  * the output is known as AirPods before it: their icon from the first
  * frame, no headphones icon until the channel is open.
  */
 function airpodsOf(airpods, device, stream) {
-    if (!airpods || !device)
+    if (!airpods || !(device || stream))
         return null;
     const name = stream?.get_name();
-    const description = device.get_description();
+    const description = device?.get_description();
     return airpods.all.filter(pods => pods.connected || pods.open).reverse()
         .find(pods => isOutputOf(pods.address, name) || description === pods.name) ?? null;
 }
@@ -6635,7 +6646,7 @@ class OutputMenu extends SideMenu {
             const control = this._control;
             const sink = control.get_state() === Gvc.MixerControlState.READY
                 ? control.get_default_sink() : null;
-            const device = sink ? control.lookup_device_from_stream(sink) : null;
+            const device = sink ? deviceOf(control, sink) : null;
             const pods = device ? this._podsOf(device, sink) : null;
             if (pods && pods.source !== 'other')
                 this._opened.add(pods.address ?? outputNames(device, sink)[0]);
@@ -6662,7 +6673,7 @@ class OutputMenu extends SideMenu {
         if (this._control.get_state() !== Gvc.MixerControlState.READY)
             return;
         for (const sink of this._control.get_sinks()) {
-            const device = this._control.lookup_device_from_stream(sink);
+            const device = deviceOf(this._control, sink);
             if (device)
                 this._ids.add(device.get_id());
         }
@@ -6689,7 +6700,7 @@ class OutputMenu extends SideMenu {
         const control = this._control;
         const sink = control.get_state() === Gvc.MixerControlState.READY
             ? control.get_default_sink() : null;
-        const active = sink ? control.lookup_device_from_stream(sink)?.get_id() ?? -1 : -1;
+        const active = sink ? deviceOf(control, sink)?.get_id() ?? -1 : -1;
         const ids = [...this._ids].sort((a, b) => a - b);
         for (const id of ids) {
             const device = control.lookup_output_id(id);
@@ -7903,7 +7914,7 @@ class VolumeRow {
         const stream = this._stream;
         if (!stream)
             return null;
-        const device = this._control.lookup_device_from_stream(stream);
+        const device = deviceOf(this._control, stream);
         const kind = outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream));
         return typeof kind === 'string' ? Gio.ThemedIcon.new(kind) : kind;
     }
@@ -7923,7 +7934,7 @@ class VolumeRow {
             this._slider.value = level;
         this._tell(level);
         const names = ['muted', 'low', 'medium', 'high'];
-        const device = this._control.lookup_device_from_stream(stream);
+        const device = deviceOf(this._control, stream);
         const kind = level > 0
             ? outputKindIcon(device, stream, airpodsOf(this._airpods, device, stream)) : null;
         const icon = kind ?? `audio-volume-${names[level <= 0 ? 0 : Math.ceil(level * 3)]}-symbolic`;
@@ -7977,7 +7988,7 @@ class VolumeRow {
         const stream = this._stream;
         if (!stream || stream.is_muted)
             return;
-        const device = this._control.lookup_device_from_stream(stream);
+        const device = deviceOf(this._control, stream);
         if (airpodsOf(this._airpods, device, stream) !== pods || this._slider.held)
             return;
         this._slider.value = Math.min(1, level);

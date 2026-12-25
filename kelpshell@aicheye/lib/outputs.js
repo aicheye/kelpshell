@@ -54,12 +54,14 @@
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Gvc from 'gi://Gvc';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {DEFAULTS} from './config.js';
+import {loadNative, nativeObject} from './native.js';
 
 const EFFECTS_SINK = 'easyeffects_sink';
 const EFFECTS_PROGRAM = 'easyeffects';
@@ -69,9 +71,13 @@ const SAVE_DELAY_MS = 1000;
 const ASK_TIMEOUT_MS = 5000;
 
 export class Outputs {
-    /** settings: returns the "sound" section of the configuration, or null. */
-    constructor(settings) {
+    /**
+     * settings: returns the "sound" section of the configuration, or null.
+     * path: the folder of the extension.
+     */
+    constructor(settings, path) {
         this._settings = settings;
+        this._extension = path;
         this._dir = GLib.build_filenamev([GLib.get_user_state_dir(), 'kelpshell']);
         this.path = GLib.build_filenamev([this._dir, 'outputs.json']);
         this._map = new Map();
@@ -96,10 +102,35 @@ export class Outputs {
             'state-changed', () => this._sync(),
             'default-sink-changed', () => this._sync(),
             // The sink of an EasyEffects that was started later.
-            'stream-added', () => this._sync(),
+            'stream-added', (control, id) => {
+                this._keepPorts(control.lookup_stream_id(id));
+                this._sync();
+            },
             this);
+        this._completePorts();
         this._sync();
         this._answerJack();
+    }
+
+    /**
+     * A headset that goes from music to calls has a port that libgvc does
+     * not know, and libgvc crashes the shell: see native/ports.c.
+     */
+    _completePorts() {
+        // The module finds the classes by name, once they are registered.
+        GObject.type_ensure(Gvc.MixerSink.$gtype);
+        GObject.type_ensure(Gvc.MixerSource.$gtype);
+        this._ports = loadNative(this._extension, 'ports') ? nativeObject('KelpPorts') : null;
+        if (!this._ports?.emit('complete', true))
+            this._ports = null;
+        for (const stream of this._control.get_streams())
+            this._keepPorts(stream);
+    }
+
+    /** The module is told of a change only for a stream with a handler of it. */
+    _keepPorts(stream) {
+        if (this._ports && (stream instanceof Gvc.MixerSink || stream instanceof Gvc.MixerSource))
+            stream.connectObject('notify::port', () => {}, this._ports);
     }
 
     /** Answer the jack's question with headphones, see the top of this file. */
@@ -128,6 +159,12 @@ export class Outputs {
         if (this._jackService) {
             delete this._jackService.OpenAsync;
             this._jackService = null;
+        }
+        if (this._ports) {
+            for (const stream of this._control.get_streams())
+                stream.disconnectObject(this._ports);
+            this._ports.emit('complete', false);
+            this._ports = null;
         }
         this._control?.disconnectObject(this);
         this._stream?.disconnectObject(this);
