@@ -16,10 +16,11 @@ export KELP_TEST_NAME="${KELP_TEST_NAME:-kelp-smoke}"
 source "$(dirname "$0")/smoke-lib.sh"
 
 # settings [NAME=VALUE]: every setting with its value, without those that
-# dev/headless.sh sets and those the stock shell writes by itself.
+# dev/headless.sh sets and those the stock shell, its calendar and
+# the terminal write by themselves.
 settings() {
     headless exec env "$@" gsettings list-recursively | sort -u | grep -vE \
-        '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.notifications application-children |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]'
+        '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.notifications application-children |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]|^org.gnome.evolution-data-server migrated |^org.gnome.Ptyxis[. ]'
 }
 
 if [[ -n "${KELP_FAKES:-}" ]]; then
