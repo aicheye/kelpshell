@@ -29,6 +29,6 @@ jobs:
       - name: Pack extension
         run: dev/pack.sh
       - name: Create release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes get.sh kelpshell.tar.gz ./*.shell-extension.zip ./*.sha256
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes get.sh kelpshell.tar.gz kelpshell.tar.gz.sha256
         env:
           GH_TOKEN: ${{ github.token }}
