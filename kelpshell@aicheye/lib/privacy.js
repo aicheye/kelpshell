@@ -81,6 +81,27 @@ const SOURCE_IN_USE = [Gvc.MixerStreamState.RUNNING, Gvc.MixerStreamState.INVALI
 // How many times webcams are open now, from the kernel. GNOME's camera
 // monitor has only the apps that use PipeWire, not those that open /dev/video0.
 const WEBCAMS_OPEN = '/sys/module/uvcvideo/refcnt';
+// The USB webcams, by the names of their interfaces (3-1:1.0).
+const WEBCAMS = '/sys/bus/usb/drivers/uvcvideo';
+
+/** How many USB transfers all webcams together have had, from the kernel. */
+function webcamTransfers() {
+    const webcams = new Set();
+    const dir = GLib.Dir.open(WEBCAMS, 0);
+    for (let name = dir.read_name(); name; name = dir.read_name()) {
+        if (name.includes(':'))
+            webcams.add(name.split(':')[0]);
+    }
+    dir.close();
+    let sum = 0;
+    for (const webcam of webcams)
+        sum += readNumber(`/sys/bus/usb/devices/${webcam}/urbnum`);
+    return sum;
+}
+
+function readNumber(path) {
+    return parseInt(new TextDecoder().decode(GLib.file_get_contents(path)[1]));
+}
 
 const STREAM_IFACE = 'org.gnome.Mutter.ScreenCast.Stream';
 
@@ -325,7 +346,8 @@ export class Privacy {
         this._cameras = Main.panel.statusArea.quickSettings?._camera?._cameraMonitor ??
             new Shell.CameraMonitor();
         this._cameras.connectObject('notify::cameras-in-use', () => this._changed(), this);
-        this._webcamReads = 0;   // readings in a row with a webcam open
+        this._webcamReads = 0;   // readings in a row with a webcam in use
+        this._webcamSent = null; // webcamTransfers() at the last reading
         this._webcamId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
             this._readWebcams();
             return GLib.SOURCE_CONTINUE;
@@ -491,14 +513,18 @@ export class Privacy {
     }
 
     _readWebcams() {
-        let open = 0;
+        // WirePlumber can keep a webcam open without using it. One in use
+        // sends pictures, so its count of transfers goes up all the time.
+        let sent = null;
         try {
-            open = parseInt(new TextDecoder().decode(GLib.file_get_contents(WEBCAMS_OPEN)[1]));
+            if (readNumber(WEBCAMS_OPEN) > 0)
+                sent = webcamTransfers();
         } catch {
-            // No webcam has been connected: the driver is not loaded.
+            // No webcam: the driver is not loaded, or it was unplugged now.
         }
         const before = this.camera;
-        this._webcamReads = open > 0 ? this._webcamReads + 1 : 0;
+        this._webcamReads = sent !== null && sent !== this._webcamSent ? this._webcamReads + 1 : 0;
+        this._webcamSent = sent;
         if (this.camera !== before)
             this._changed();
     }
