@@ -75,6 +75,13 @@ const OUTLINE = 3;
 // Apps that record sound only to show its level.
 const LEVEL_METERS = ['org.gnome.VolumeControl', 'org.PulseAudio.pavucontrol'];
 
+// GNOME 50 and older give no state for a source: it is always INVALID.
+const SOURCE_IN_USE = [Gvc.MixerStreamState.RUNNING, Gvc.MixerStreamState.INVALID];
+
+// How many times webcams are open now, from the kernel. GNOME's camera
+// monitor has only the apps that use PipeWire, not those that open /dev/video0.
+const WEBCAMS_OPEN = '/sys/module/uvcvideo/refcnt';
+
 const STREAM_IFACE = 'org.gnome.Mutter.ScreenCast.Stream';
 
 // Lets its actor be painted into the picture of a monitor only. A screen
@@ -318,6 +325,11 @@ export class Privacy {
         this._cameras = Main.panel.statusArea.quickSettings?._camera?._cameraMonitor ??
             new Shell.CameraMonitor();
         this._cameras.connectObject('notify::cameras-in-use', () => this._changed(), this);
+        this._webcamReads = 0;   // readings in a row with a webcam open
+        this._webcamId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            this._readWebcams();
+            return GLib.SOURCE_CONTINUE;
+        });
 
         // The marks: key -> {actor, tone, win}. The ones of monitors and
         // areas are children of the root, which the native module paints.
@@ -354,6 +366,9 @@ export class Privacy {
         this._source = null;
         this._cameras.disconnectObject(this);
         this._cameras = null;
+        if (this._webcamId)
+            GLib.source_remove(this._webcamId);
+        this._webcamId = 0;
         global.display.disconnectObject(this);
         Main.layoutManager.disconnectObject(this);
         if (this._tickId)
@@ -470,7 +485,22 @@ export class Privacy {
     // ----------------------------------------------------------- microphone
 
     get camera() {
-        return this._cameras?.cameras_in_use ?? false;
+        // An app that lists the cameras opens each for a moment, which is
+        // one reading at most.
+        return (this._cameras?.cameras_in_use ?? false) || this._webcamReads > 1;
+    }
+
+    _readWebcams() {
+        let open = 0;
+        try {
+            open = parseInt(new TextDecoder().decode(GLib.file_get_contents(WEBCAMS_OPEN)[1]));
+        } catch {
+            // No webcam has been connected: the driver is not loaded.
+        }
+        const before = this.camera;
+        this._webcamReads = open > 0 ? this._webcamReads + 1 : 0;
+        if (this.camera !== before)
+            this._changed();
     }
 
     toggleMicrophone() {
@@ -490,7 +520,7 @@ export class Privacy {
             source?.connectObject('notify::is-muted', () => this._syncMic(), this);
         }
         const used = !!source &&
-            this._mixer.get_sources().some(s => s.state === Gvc.MixerStreamState.RUNNING) &&
+            this._mixer.get_sources().some(s => SOURCE_IN_USE.includes(s.state)) &&
             this._mixer.get_source_outputs().some(
                 output => !LEVEL_METERS.includes(output.get_application_id()));
         let state = null;
