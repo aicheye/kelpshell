@@ -6,7 +6,8 @@
 //
 //   airpods-audio.js ADDRESS ACTION
 //
-// ADDRESS is the one in PipeWire's sink names, with "_". ACTION:
+// ADDRESS is the one in PipeWire's sink names, with "_". The name of a
+// loopback that WirePlumber puts before the sink has ":". ACTION:
 //
 //   output    start the sound again, so that it comes from this computer
 //             (EarPort's audio_route.c): the sink is suspended for a moment,
@@ -118,7 +119,7 @@ function release(sink) {
 }
 
 const actions = {output: restartOutput, streams: restartStreams, hold, release};
-const airpods = list('sinks').find(s => s.name.startsWith(`bluez_output.${address}.`));
+const airpods = list('sinks').find(s => `${s.name.replace(/:/g, '_')}.`.startsWith(`bluez_output.${address}.`));
 if (!Object.hasOwn(actions, action))
     System.exit(1);
 System.exit(airpods || action === 'release' ? actions[action](airpods) : 2);

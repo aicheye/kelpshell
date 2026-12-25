@@ -25,6 +25,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {Spinner} from 'resource:///org/gnome/shell/ui/animation.js';
 
 import {CONTROL, HOLD_BIT, MODE, OFF, ON, airpodsIcon, airpodsSymbol} from './airpods.js';
+import {isOutputOf} from './handoff.js';
 import {anchorRect, besidePlace} from './apart.js';
 import {ControlCenter, Focus, brightnessShown} from './control.js';
 import {setLayer} from './layers.js';
@@ -6421,12 +6422,10 @@ function outputKindIcon(device, stream, pods = null) {
 function airpodsOf(airpods, device, stream) {
     if (!airpods || !device)
         return null;
-    const name = (stream?.get_name() ?? '').toUpperCase();
+    const name = stream?.get_name();
     const description = device.get_description();
-    return airpods.all.filter(pods => pods.connected || pods.open).reverse().find(pods => {
-        const address = pods.address.replace(/:/g, '_');
-        return (address && name.includes(address)) || description === pods.name;
-    }) ?? null;
+    return airpods.all.filter(pods => pods.connected || pods.open).reverse()
+        .find(pods => isOutputOf(pods.address, name) || description === pods.name) ?? null;
 }
 
 /**
