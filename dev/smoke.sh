@@ -19,7 +19,7 @@ source "$(dirname "$0")/smoke-lib.sh"
 # dev/headless.sh sets and those the stock shell writes by itself.
 settings() {
     headless exec env "$@" gsettings list-recursively | sort -u | grep -vE \
-        '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]'
+        '^org.gnome.shell (enabled-extensions|disabled-extensions|welcome-dialog-last-shown-version) |^org.gnome.desktop.interface color-scheme |^org.gnome.desktop.notifications application-children |^org.gnome.desktop.app-folders |^org.(gnome.nautilus|gtk)[.]'
 }
 
 if [[ -n "${KELP_FAKES:-}" ]]; then
@@ -247,7 +247,9 @@ js "Main.extensionManager.disableExtension('$UUID')"
 check "it disables" "Main.extensionManager.lookup('$UUID').state === 2 && Main.panel.visible"
 # The shortcuts come back a moment later, see lib/keybindings.js.
 sleep 2
-changed="$(diff <(settings GSETTINGS_BACKEND=memory) <(settings))" || true
+# An empty config folder gives the defaults of this machine: those of GNOME, with
+# the ones its distribution sets in /etc/dconf.
+changed="$(diff <(settings XDG_CONFIG_HOME=/nonexistent) <(settings))" || true
 if [[ -z "$changed" ]]; then
     echo "ok   GNOME's settings are back"
 else
