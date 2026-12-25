@@ -52,7 +52,7 @@ for source in "$REPO"/native/*.c; do
     # shellcheck disable=SC2046
     gcc -shared -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Wl,-z,now \
         -DKELP_GNOME="$VERSION" $(pkg-config --cflags gio-2.0) \
-        -o "$WORK/libkelp-$name.so" "$source"
+        ${CFLAGS:+"$CFLAGS"} -o "$WORK/libkelp-$name.so" "$source"
 done
 for module in "$WORK"/*.so; do
     mv -f "$module" "$OUT/"

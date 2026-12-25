@@ -1,5 +1,5 @@
 #!/bin/sh
-# Set Clutter's paint debug flags in the running shell (lib/paintdebug.js),
+# Set Clutter's paint debug flags in the running shell (paintdebug.js),
 # without a reload. With no arguments every flag is turned off.
 #
 #   dev/paint-debug.sh disable-clipped-redraws   repaint the whole screen each frame

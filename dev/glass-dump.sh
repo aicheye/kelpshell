@@ -1,5 +1,5 @@
 #!/bin/sh
-# Log what the live blur of the running shell shows (lib/glass.js, Glass._dump),
+# Log what the live blur of the running shell shows (glassdump.js),
 # without a reload, which would build it again. For a stale blur: run this
 # while it shows.
 f="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/kelpshell-glass-dump"
