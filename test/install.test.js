@@ -43,7 +43,7 @@ function setUp(t) {
     program('apt-get', 'exit 1');
     program('dpkg-query', 'case "$*" in *ddcutil|*gcc) exit 1;; esac; echo install ok installed');
 
-    for (const file of ['get.sh', 'install.sh', 'LICENSE', 'config.example.jsonc', 'dev/pack.sh', 'dev/scene.sh', 'extras/wireplumber'])
+    for (const file of ['get.sh', 'install.sh', 'uninstall.sh', 'LICENSE', 'config.example.jsonc', 'dev/pack.sh', 'dev/scene.sh', 'extras/wireplumber'])
         cpSync(join(REPO, file), join(dev, file), {recursive: true});
     writeFileSync(join(dev, 'dev/build-native.sh'),
         `#!/bin/sh\nmkdir -p "$(dirname "$0")/../${UUID}/native/50"\n`, {mode: 0o755});
@@ -114,7 +114,7 @@ test('get.sh copies the latest release, and updates it', t => {
     assert.throws(update);
     assert.equal(version(target), 'v0.2.0 51');
 
-    run(join(folder, 'install.sh'), '--uninstall');
+    run(join(folder, 'uninstall.sh'));
     for (const path of [target, folder, conf])
         assert.ok(!existsSync(path), path);
     assert.ok(existsSync(picture));
@@ -131,7 +131,7 @@ test('install.sh links its folder, in place of a copy', t => {
     assert.equal(version(target), 'v0.1.0 50');
     assert.ok(existsSync(join(dev, UUID, 'dev/loader.js')));
     run(join(dev, 'install.sh'));
-    run(join(dev, 'install.sh'), '--uninstall');
+    run(join(dev, 'uninstall.sh'));
     assert.ok(!existsSync(target));
     assert.ok(existsSync(join(dev, UUID, 'dev/loader.js')));
 });
@@ -142,7 +142,7 @@ test('an extension from another install stays', t => {
     writeFileSync(join(target, 'mine.js'), '');
     for (const script of ['get.sh', 'install.sh'])
         assert.throws(() => run(join(dev, script)), /is from another install/);
-    run(join(dev, 'install.sh'), '--uninstall');
+    run(join(dev, 'uninstall.sh'));
     assert.ok(existsSync(join(target, 'mine.js')));
 });
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Install Kelpshell from this folder, or remove it, for the current user.
+# Install Kelpshell from this folder, for the current user.
 #
 #   ./install.sh              install the programs some features need, build
 #                             the native modules, link the extension and
@@ -10,11 +10,10 @@
 #                             the headset's own microphone is never used
 #   ./install.sh --copy       copy the extension in place of the link; get.sh
 #                             uses this to install a release
-#   ./install.sh --uninstall  remove Kelpshell (the config file is kept)
 #
 # With the link, edits in this folder apply the next time the shell loads the
 # extension, and the folder has to stay where it is. get.sh installs a
-# release, and updates it.
+# release, and updates it. uninstall.sh removes either.
 set -euo pipefail
 
 UUID="kelpshell@aicheye"
@@ -36,7 +35,7 @@ if [[ -t 1 ]]; then
     bold=$'\e[1m' green=$'\e[1;32m' yellow=$'\e[33m' plain=$'\e[0m'
 fi
 usage() {
-    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # v0.1.1 could update by itself, with a timer.
@@ -182,10 +181,9 @@ finish() {
     echo
 }
 
-uninstall=no a2dp=no copy=no release=no
+a2dp=no copy=no release=no
 for arg in "$@"; do
     case "$arg" in
-    --uninstall) uninstall=yes ;;
     --a2dp-only) a2dp=yes ;;
     --copy) copy=yes ;;
     --auto-update) release=yes ;;   # what the timer of v0.1.1 runs
@@ -197,23 +195,6 @@ done
 if [[ "$(id -u)" == 0 && -n "${SUDO_USER:-}" ]]; then
     echo "Run this without sudo: it installs for the current user." >&2
     exit 1
-fi
-
-if [[ "$uninstall" == yes ]]; then
-    gnome-extensions disable "$UUID" 2>/dev/null || true
-    remove_timer
-    for path in "$TARGET" "$WIREPLUMBER"; do
-        if [[ -L "$path" || -e "$path/.release" ]]; then
-            rm -rf "$path"
-            echo "Removed $path"
-        fi
-    done
-    if [[ -e "$RELEASE/install.sh" ]]; then
-        rm -rf "$RELEASE"
-        echo "Removed $RELEASE"
-    fi
-    echo "Config kept at $CONFIG_DIR"
-    exit 0
 fi
 
 # The folder of the releases is not one to link: v0.1.1 did.

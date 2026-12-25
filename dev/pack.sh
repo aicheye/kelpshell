@@ -17,7 +17,7 @@ OUT="$(cd "${1:-.}" && pwd)"
 
 cd "$REPO"
 git archive --prefix=kelpshell/ -o "$OUT/kelpshell.tar.gz" HEAD \
-    LICENSE config.example.jsonc get.sh install.sh dev/build-native.sh dev/scene.sh native extras/wireplumber \
+    LICENSE config.example.jsonc get.sh install.sh uninstall.sh dev/build-native.sh dev/scene.sh native extras/wireplumber \
     "$UUID" ":!$UUID/dev"
 git archive --format=zip --add-file=LICENSE -o "$OUT/$UUID.shell-extension.zip" "HEAD:$UUID" . ':!dev'
 echo "$OUT/kelpshell.tar.gz"

@@ -127,6 +127,6 @@ get > /tmp/second.log 2>&1 || fail "get.sh installs over it" /tmp/second.log
 ! grep -q 'Install them now' /tmp/second.log || fail "every package was installed the first time" /tmp/second.log
 echo "ok   get.sh installs over it, with every package there"
 
-su - tester -c "'$DATA/kelpshell/release/install.sh' --uninstall" > /tmp/remove.log 2>&1 || fail "it uninstalls" /tmp/remove.log
+su - tester -c "'$DATA/kelpshell/release/uninstall.sh'" > /tmp/remove.log 2>&1 || fail "it uninstalls" /tmp/remove.log
 [[ ! -e "$TARGET" && ! -e "$DATA/kelpshell/release" ]] || fail "nothing is left" /tmp/remove.log
 echo "ok   it uninstalls"

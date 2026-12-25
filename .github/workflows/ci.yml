@@ -147,7 +147,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v5
       - name: Run ShellCheck
-        run: shellcheck get.sh install.sh dev/*.sh dev/fakes/ddcutil
+        run: shellcheck get.sh install.sh uninstall.sh dev/*.sh dev/fakes/ddcutil
 
   native-modules:
     name: Native modules

@@ -42,7 +42,7 @@ again, which also asks for the packages that the new release needs. Then log out
 To uninstall:
 
 ```sh
-~/.local/share/kelpshell/release/install.sh --uninstall
+~/.local/share/kelpshell/release/uninstall.sh
 ```
 
 ## Tile windows
@@ -111,7 +111,7 @@ dev/smoke-motion.sh
 dev/smoke-kept.sh
 dev/smoke-parity.sh
 dev/smoke-install.sh ubuntu:26.10 fedora:44   # in Docker
-shellcheck get.sh install.sh dev/*.sh dev/fakes/ddcutil
+shellcheck get.sh install.sh uninstall.sh dev/*.sh dev/fakes/ddcutil
 ```
 
 | To change | Look in |
