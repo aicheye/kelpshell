@@ -27,6 +27,11 @@ function setUp(t) {
         HOME: root,
         XDG_DATA_HOME: join(root, 'data'),
         XDG_CONFIG_HOME: join(root, 'config'),
+        XDG_STATE_HOME: join(root, 'state'),
+        XDG_CACHE_HOME: join(root, 'cache'),
+        // The settings of who runs the tests stay out of it.
+        GSETTINGS_BACKEND: 'memory',
+        DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent',
         GIT_CONFIG_GLOBAL: join(root, 'gitconfig'),
     };
     const run = (command, ...args) =>
@@ -38,6 +43,7 @@ function setUp(t) {
     writeFileSync(env.GIT_CONFIG_GLOBAL, '[user]\nname = test\nemail = test@example.com\n');
     program('systemctl', '');
     program('gnome-extensions', '');
+    program('gjs', '');
     program('gsettings', 'echo "[]"');
     program('gnome-shell', 'echo GNOME Shell 50.1');
     program('apt-get', 'exit 1');

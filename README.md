@@ -45,6 +45,8 @@ To uninstall:
 ~/.local/share/kelpshell/uninstall.sh
 ```
 
+This puts GNOME's settings back too. Your Kelpshell settings and the packages stay.
+
 ## Tile windows
 
 Windows open as columns on a strip that scrolls sideways, so none of them is

@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
-    name: Lint
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -30,19 +30,15 @@ jobs:
         run: npm ci
       - name: Run linter
         run: npm run lint
-
-  unit-test:
-    name: Unit test
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
       - name: Run unit tests
         run: npm test
+      - name: Run ShellCheck
+        run: shellcheck get.sh install.sh uninstall.sh dev/*.sh dev/fakes/ddcutil
+      # The committed stylesheets are what style/ makes.
+      - name: Compare stylesheets with style/
+        run: |
+          npm run css
+          git diff --exit-code kelpshell@aicheye/stylesheet-dark.css kelpshell@aicheye/stylesheet-light.css
 
   smoke-test:
     name: Smoke test (GNOME ${{ matrix.gnome }}, ${{ matrix.native }} native modules)
@@ -51,8 +47,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # What users have, on every version: each of the smoke tests has
+        # failed on some of them only. Without the native modules the oldest
+        # and the newest are enough.
         gnome: [46, 47, 48, 49, 50, 51]
         native: [with, without]
+        exclude:
+          - {gnome: 47, native: without}
+          - {gnome: 48, native: without}
+          - {gnome: 49, native: without}
+          - {gnome: 50, native: without}
         # The first Ubuntu with each GNOME.
         include:
           - {gnome: 46, ubuntu: '24.04'}
@@ -112,7 +116,7 @@ jobs:
           install -d -m 1777 /tmp/.X11-unix
       - name: Build native modules
         if: matrix.native == 'with'
-        run: su tester -c 'dev/build-native.sh'
+        run: su tester -c 'CFLAGS=-Werror dev/build-native.sh'
       # What a release has, see dev/pack.sh.
       - name: Remove developer tools of the extension
         run: rm -r kelpshell@aicheye/dev
@@ -132,61 +136,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # apt and dnf, each on the oldest and the newest that is supported.
-        image: ['ubuntu:24.04', 'ubuntu:26.10', 'fedora:43', 'fedora:44']
+        # One with apt and one with dnf: the installer is the same for every
+        # version of GNOME.
+        image: ['ubuntu:26.10', 'fedora:44']
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
-      - name: Install with get.sh
+      - name: Install with get.sh, and uninstall
         run: dev/smoke-install.sh ${{ matrix.image }}
-
-  shellcheck:
-    name: ShellCheck
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-      - name: Run ShellCheck
-        run: shellcheck get.sh install.sh uninstall.sh dev/*.sh dev/fakes/ddcutil
-
-  native-modules:
-    name: Native modules
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libglib2.0-dev
-      # Compiled, not linked: the modules call Mutter functions that only a
-      # running GNOME Shell provides.
-      - name: Compile native modules
-        run: |
-          for version in 46 47 48 49 50 51; do
-            for source in native/*.c; do
-              # As dev/build-native.sh: a number at the end is the last version.
-              if [[ "$source" =~ -([0-9]+)\.c$ ]] && (( version > BASH_REMATCH[1] )); then
-                continue
-              fi
-              gcc -c -fPIC -O2 -Wall -Wextra -Wno-unused-parameter -Werror -DKELP_GNOME="$version" \
-                $(pkg-config --cflags gio-2.0) -o /dev/null "$source"
-            done
-          done
-
-  stylesheets:
-    name: Stylesheets
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v5
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Build stylesheets
-        run: npm run css
-      # The committed stylesheets are what style/ makes.
-      - name: Compare with committed stylesheets
-        run: git diff --exit-code kelpshell@aicheye/stylesheet-dark.css kelpshell@aicheye/stylesheet-light.css
