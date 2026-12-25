@@ -66,15 +66,16 @@ function setUp(t) {
         run('git', '-C', dev, 'add', '-A');
         run('git', '-C', dev, 'commit', '-qm', version);
         run(join(dev, 'dev/pack.sh'), assets);
-        program('curl', `case "$*" in
+        program('curl', `args="$*"; out="\${args##* -o }"; out="\${out%% *}"
+            case "$args" in
             *releases/latest) echo https://github.com/aicheye/kelpshell/releases/tag/v${version};;
-            *releases/download/v${version}/kelpshell.tar.gz) cat ${assets}/kelpshell.tar.gz;;
+            *releases/download/v${version}/kelpshell.tar.gz*) cat "${assets}/\${args##*/}" > "$out";;
             *) exit 22;; esac`);
     };
     release('0.1.0');
 
     return {
-        root, dev, run, program, release,
+        root, dev, assets, run, program, release,
         target: join(root, `data/gnome-shell/extensions/${UUID}`),
         kept: join(root, 'data/kelpshell'),
         timer: join(root, 'config/systemd/user/kelpshell-update.timer'),
@@ -127,6 +128,30 @@ test('get.sh copies the latest release, and updates it', t => {
     for (const path of [target, conf])
         assert.ok(!existsSync(path), path);
     assert.ok(existsSync(picture));
+});
+
+test('get.sh installs nothing when the checksum is wrong or not there', t => {
+    const {dev, assets, run, release, target, kept} = setUp(t);
+    const get = () => run(join(dev, 'get.sh'));
+    get();
+    release('0.2.0');
+    const [archive, sum] = ['kelpshell.tar.gz', 'kelpshell.tar.gz.sha256'].map(name => join(assets, name));
+    const [bytes, line] = [readFileSync(archive), readFileSync(sum, 'utf8')];
+
+    // An archive that opens, but is another one.
+    run('sh', '-c', `cd ${dev} && tar -czf ${archive} --transform 's,^,kelpshell/,' install.sh`);
+    assert.throws(get, /does not match its checksum/);
+    writeFileSync(archive, bytes);
+    writeFileSync(sum, '');
+    assert.throws(get, /does not match its checksum/);
+    rmSync(sum);
+    assert.throws(get, /Could not download kelpshell\.tar\.gz\.sha256/);
+    assert.equal(version(target), 'v0.1.0 50');
+    assert.ok(!readdirSync(kept).some(name => name.startsWith('.')));
+
+    writeFileSync(sum, line);
+    get();
+    assert.equal(version(target), 'v0.2.0 50');
 });
 
 test('install.sh links its folder, in place of a copy', t => {

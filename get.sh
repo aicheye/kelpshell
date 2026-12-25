@@ -14,12 +14,12 @@ WORK=""
 
 # In a function, so that a download that stops halfway runs nothing.
 main() {
-    local tool tag
+    local tool tag file
     if [[ "$(id -u)" == 0 && -n "${SUDO_USER:-}" ]]; then
         echo "Run this without sudo: it installs for the current user." >&2
         exit 1
     fi
-    for tool in curl tar gzip; do
+    for tool in curl sha256sum tar gzip; do
         command -v "$tool" > /dev/null || { echo "$tool is missing" >&2; exit 1; }
     done
 
@@ -35,8 +35,17 @@ main() {
     mkdir -p "$DATA"
     WORK="$(mktemp -d "$DATA/.download.XXXXXX")"
     trap 'rm -rf "$WORK"' EXIT
-    curl -fsSL --retry 3 "$URL/releases/download/$tag/kelpshell.tar.gz" |
-        tar -xz --strip-components=1 -C "$WORK"
+    for file in kelpshell.tar.gz kelpshell.tar.gz.sha256; do
+        curl -fsSL --retry 3 -o "$WORK/$file" "$URL/releases/download/$tag/$file" || {
+            echo "Could not download $file. Nothing was installed." >&2
+            exit 1
+        }
+    done
+    if ! (cd "$WORK" && sha256sum --status -c kelpshell.tar.gz.sha256); then
+        echo "kelpshell.tar.gz does not match its checksum. Nothing was installed." >&2
+        exit 1
+    fi
+    tar -xzf "$WORK/kelpshell.tar.gz" --strip-components=1 -C "$WORK"
 
     # Piped from curl, the questions are answered on the terminal.
     if { : < /dev/tty; } 2>/dev/null; then
