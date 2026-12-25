@@ -19,6 +19,7 @@
 import Clutter from 'gi://Clutter';
 import GObject from 'gi://GObject';
 
+import * as BoxPointer from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as SwitcherPopup from 'resource:///org/gnome/shell/ui/switcherPopup.js';
 import * as IBusManager from 'resource:///org/gnome/shell/misc/ibusManager.js';
@@ -59,6 +60,19 @@ export class StockStyle {
                 if (shown && !this._switcherList.ownMaterial)
                     stock._underlay(this, this._switcherList);
                 return shown;
+            });
+        // The desktop's menu opens at the pointer on the sidebar too: the
+        // shell keeps it in the work area, which is beside the sidebar.
+        this._injections.overrideMethod(BoxPointer.BoxPointer.prototype, '_reposition',
+            original => function (...args) {
+                const layout = Main.layoutManager;
+                if (this.has_style_class_name('background-menu'))
+                    layout.getWorkAreaForMonitor = index => layout.monitors[index];
+                try {
+                    original.apply(this, args);
+                } finally {
+                    delete layout.getWorkAreaForMonitor;
+                }
             });
         /* eslint-enable no-invalid-this */
 
