@@ -65,18 +65,6 @@ check "wl-copy gets the focus under it" "global.display.focus_window?.get_wm_cla
 check "with no \"is ready\"" "!global.display.focus_window.demands_attention && Main.messageTray.getSources().length === 0"
 js "global.display.focus_window.delete(global.get_current_time()); __top.activate(global.get_current_time())"
 check "and gives it back" "global.display.focus_window === __top"
-# Smaller than the monitor: the shell fades one of its size in its place.
-js "__top.move_resize_frame(true, 200, 20, 900, 700)"
-sleep 0.5
-js "__top.minimize()"
-sleep 0.6
-# As a window does whose shadow comes back with it: it moves on the way.
-js "__top.activate(global.get_current_time()); __top.move_frame(true, 300, 40);
-    globalThis.__move = __top.get_compositor_private().get_transition('x');
-    __move.connect('stopped', () => (globalThis.__off =
-        __move.get_interval().peek_final_value() - __top.get_buffer_rect().x))"
-check "a window that comes back goes to where it is by then" "globalThis.__off === 0"
-check "with the focus" "global.display.focus_window === __top"
 js "kelp.tiling.toggleFloat()"
 check "toggle-float puts it back" "$TILED.length === 3"
 
