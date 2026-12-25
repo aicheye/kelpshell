@@ -19,17 +19,14 @@ Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
    gnome-shell --version
    ```
 
-2. Download and install Kelpshell. Keep the folder, because GNOME loads the
-   extension from it:
+2. Install the latest release:
 
    ```sh
-   git clone https://github.com/aicheye/kelpshell.git
-   cd kelpshell
-   ./install.sh
+   curl -fsSL https://github.com/aicheye/kelpshell/releases/latest/download/get.sh | bash
    ```
 
    It asks before it installs the [programs](docs/guide.md#other-programs) that some
-   features need.
+   features need, with `apt` or `dnf`.
 
 3. Log out and back in, then turn it on:
 
@@ -39,13 +36,16 @@ Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
 
 Press `Super+/` for every key.
 
-| Later | Run |
-|---|---|
-| get every release by itself | `./install.sh --auto-update` |
-| update by hand | `git pull` and `./install.sh`, then log out and back in |
-| uninstall | `./install.sh --uninstall` |
+A notification tells you when a new release is out. Its button runs the same command
+again, which also asks for the packages that the new release needs. Then log out and back in.
 
-An automatic update applies the next time you log in.
+To uninstall:
+
+```sh
+~/.local/share/kelpshell/uninstall.sh
+```
+
+This puts GNOME's settings back too. Your Kelpshell settings and the packages stay.
 
 ## Tile windows
 
@@ -93,6 +93,9 @@ The whole shell follows the style you choose in GNOME's settings.
 ## Develop
 
 ```sh
+git clone https://github.com/aicheye/kelpshell.git
+cd kelpshell
+./install.sh                        # run Kelpshell from this folder
 npm ci
 dev/headless.sh start               # run your version in a separate, hidden shell
 dev/headless.sh shot /tmp/kelp.png  # take a picture of it
@@ -109,7 +112,8 @@ dev/smoke.sh
 dev/smoke-motion.sh
 dev/smoke-kept.sh
 dev/smoke-parity.sh
-shellcheck install.sh dev/*.sh dev/fakes/ddcutil
+dev/smoke-install.sh ubuntu:26.10 fedora:44   # in Docker
+shellcheck get.sh install.sh uninstall.sh dev/*.sh dev/fakes/ddcutil
 ```
 
 | To change | Look in |
@@ -122,6 +126,7 @@ shellcheck install.sh dev/*.sh dev/fakes/ddcutil
 | colours and sizes | `style/`, then `npm run css` |
 | native modules | `native/`, then `dev/build-native.sh` |
 | one version of GNOME | `lib/gnome46.js` to `lib/gnome50.js`, see `lib/compat.js` |
+| reload and debug tools, which releases leave out | `kelpshell@aicheye/dev/` |
 | tests | `test/` for functions, `dev/smoke*.sh` for the shell |
 
 `lib/` and `prefs/` are in `kelpshell@aicheye/`.
@@ -134,7 +139,7 @@ such as `fix(launcher): keep the chosen row in view`.
 
 To release, set the same version in `package.json`, `package-lock.json` and
 `metadata.json` (`version-name`), then push a tag that matches it, such as `v0.1.0`.
-GitHub then runs every check and publishes the packed extension.
+GitHub then runs every check and publishes `get.sh` and what it installs.
 
 ## More
 

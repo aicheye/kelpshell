@@ -4,9 +4,9 @@
 #
 #   dev/reload.sh          build the stylesheets, then reload lib/ and them
 #
-# extension.js copies lib/ to a new folder and runs it in place of the old
-# code (see the top of that file). A change to extension.js itself, or to a
-# native module, still needs a new login. For a test shell of
+# kelpshell@aicheye/dev/loader.js copies lib/ to a new folder and runs it in
+# place of the old code (see the top of that file). A change to extension.js,
+# to that folder or to a native module still needs a new login. For a test shell of
 # dev/headless.sh, which has its own bus: dev/headless.sh run dev/reload.sh
 set -euo pipefail
 

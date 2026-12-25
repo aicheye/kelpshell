@@ -27,7 +27,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 const FILE = 'kelpshell-paint-debug';
 
 export class PaintDebug {
-    constructor() {
+    /** tiling() gives the tiling of now, or nothing at a lock. */
+    constructor(tiling) {
+        this._tiling = tiling;
         this._set = 0;
         this._traceId = 0;
         this._topics = 0;
@@ -106,7 +108,7 @@ export class PaintDebug {
 
     /** How lib/corners.js cuts the window: its shape, its mask and the clip of its actor. */
     _cutOf(win, actor) {
-        const masked = this.tiling?.corners?._masked?.get(win);
+        const masked = this._tiling()?.corners?._masked?.get(win);
         const clip = actor.has_clip ? `clip ${actor.get_clip().join(',')}` : 'no clip';
         const surface = masked?._surface;
         if (!masked)

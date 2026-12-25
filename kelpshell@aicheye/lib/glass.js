@@ -83,7 +83,6 @@
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Graphene from 'gi://Graphene';
@@ -418,7 +417,7 @@ function overlap(a, b) {
  * actor, as the shell slides them between workspaces: where the copy is
  * drawn. null for an actor that is neither.
  */
-function drawnFrame(actor) {
+export function drawnFrame(actor) {
     const win = actor.meta_window ?? actor.source?.meta_window;
     if (!win)
         return null;
@@ -949,9 +948,6 @@ const MOVES = ['notify::allocation', 'notify::translation-x', 'notify::translati
 // The same for a window's actor, and what else its clone copies.
 const WINDOW_MOVES = [...MOVES, 'notify::pivot-point', 'notify::visible', 'notify::opacity'];
 
-// The file in the runtime directory that has the state logged, see _dump().
-const DUMP_FILE = 'kelpshell-glass-dump';
-
 export class Glass {
     constructor() {
         this._layers = new Set();
@@ -1006,50 +1002,9 @@ export class Glass {
         // A window was opened, closed or raised.
         global.display.connectObject('restacked', stale, this);
         global.window_manager.connectObject('map', stale, 'destroy', stale, this);
-        // dev/glass-dump.sh: a file made here has the state logged, without
-        // the reload that would rebuild it (lib/ is reloaded by dev/reload.sh).
-        try {
-            const file = Gio.File.new_for_path(GLib.build_filenamev([GLib.get_user_runtime_dir(), DUMP_FILE]));
-            this._dumpMonitor = file.monitor_file(Gio.FileMonitorFlags.NONE, null);
-            this._dumpMonitor.connectObject('changed', (_m, _f, _o, event) => {
-                if (event === Gio.FileMonitorEvent.CREATED)
-                    this._dump();
-            }, this);
-        } catch (e) {
-            console.warn(`kelpshell: glass dump: ${e.message}`);
-        }
-    }
-
-    /** Log what each picture shows and where its layers are. */
-    _dump() {
-        const name = actor => actor.meta_window?.get_wm_class() ?? actor.constructor.name;
-        console.log(`kelpshell glass: active ${this.active} slides ${this._slides} stale ${this._stale} ` +
-            `layersDirty ${this._layersDirty} windowsDirty ${this._windowsDirty} used ${this._used.size}`);
-        for (const {group} of this._sliding) {
-            console.log(`kelpshell glass: slide group ${group.constructor.name} visible ${group.visible} mapped ${group.mapped} ` +
-                `parent ${group.get_parent()?.constructor.name} switchData ${!!Main.wm._workspaceAnimation?._switchData}`);
-        }
-        for (const picture of this._all) {
-            const shown = mirrors => [...mirrors._clones]
-                .filter(c => c.clone.visible)
-                .map(c => `${name(c.source)}(src vis ${c.source.visible} ws ${c.source.meta_window?.get_workspace()?.index()})`);
-            console.log(`kelpshell glass: picture ${picture.area.x},${picture.area.y} ${picture.area.width}x${picture.area.height} ` +
-                `used ${this._used.has(picture)} windows shown [${shown(picture.windows).join(', ')}] ` +
-                `sliding ${picture.sliding.actor.visible} [${shown(picture.sliding).join(', ')}] ` +
-                `under ${picture.under.map(u => `${Math.round(u.x1)},${Math.round(u.y1)}..${Math.round(u.x2)},${Math.round(u.y2)}`).join(' ')}`);
-        }
-        for (const actor of global.get_window_actors()) {
-            if (!actor.visible)
-                continue;
-            const frame = drawnFrame(actor);
-            console.log(`kelpshell glass: window ${name(actor)} frame ${frame ? `${Math.round(frame.x1)},${Math.round(frame.y1)}..${Math.round(frame.x2)},${Math.round(frame.y2)}` : 'none'}`);
-        }
     }
 
     disable() {
-        this._dumpMonitor?.disconnectObject(this);
-        this._dumpMonitor?.cancel();
-        this._dumpMonitor = null;
         Main.layoutManager.disconnectObject(this);
         global.display.disconnectObject(this);
         global.window_manager.disconnectObject(this);
