@@ -34,6 +34,25 @@ REST="$TILES.every(t => t.actor.opacity === 255 && t.x.atRest && t.w.atRest && !
     (!t._sized || Math.abs(t.w.value - t.target.width) < 1))"
 check "the windows come to rest" "$REST"
 
+# A window that moves while the shell animates it back from minimized, as one
+# does whose shadow comes back with it. Smaller than the monitor: the shell
+# fades one of its size.
+js "globalThis.__b = kelp.tiling.focusTile.win; kelp.tiling.toggleFloat()"
+js "__b.move_resize_frame(true, 200, 20, 900, 700)"
+check "a window floats" "$TILES.length === 2 && __b.get_frame_rect().width === 900"
+js "__b.minimize()"
+check "it is minimized" "__b.minimized && !Main.wm._minimizing.size"
+js "globalThis.__back = global.window_manager.connect('unminimize', (wm, actor) => {
+    wm.disconnect(__back);
+    const move = actor.get_transition('x');
+    __b.move_frame(true, 300, 40);
+    move.connect('stopped', () => (globalThis.__off =
+        move.get_interval().peek_final_value() - __b.get_buffer_rect().x));
+}); __b.activate(global.get_current_time())"
+check "it comes back to where it is by then" "globalThis.__off === 0 && __b.get_frame_rect().x === 300"
+js "kelp.tiling.toggleFloat()"
+check "and to its place on the strip" "$TILES.length === 3 && kelp.tiling.focusTile.win === __b && $REST"
+
 # A program that answers late: stopped while its window gets another width.
 js "kelp.keys._actions['maximize-column'].run()"
 check "a window fills the view" "kelp.tiling.focusTile.target.width > 1500 && $REST"

@@ -84,6 +84,10 @@ js "kelp.clipboard.toggle('emoji')"
 check "the emoji open" "kelp.clipboard.isOpen"
 js "kelp.clipboard.toggle('emoji')"
 check "and close" "!kelp.clipboard.isOpen"
+js "globalThis.__menu = Main.layoutManager._bgManagers[0].backgroundActor._backgroundMenu;
+    Main.layoutManager.setDummyCursorGeometry(70, 500, 0, 0); __menu.open(0)"
+check "the desktop's menu opens at the pointer on the sidebar" "__menu.isOpen && __menu.actor.x === 70"
+js "__menu.close(0)"
 headless key Super_L
 check "the Super key opens the launcher" "kelp.launcher.isOpen"
 for query in "2+2" "5 km in miles" "time in tokyo" "calc" "!gh kelp" ":smile" "volume 40"; do
