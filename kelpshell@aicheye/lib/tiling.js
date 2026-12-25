@@ -84,6 +84,8 @@ function appNames(win) {
 // the clipboard this way: a transparent window that closes a few
 // milliseconds later. Tiled, it would take a column and give it back, and
 // every window on the strip would move over and return.
+// Up to version 2.2.1 its window has this title and no class.
+const HELPER_TITLE = 'wl-clipboard';
 const HELPER_CLASSES = ['io.github.bugaevc.wl-clipboard'];
 
 // Clutter recomputes the transform and queues a redraw at every write of
@@ -102,8 +104,8 @@ function setPivot(actor, x, y) {
 }
 
 export function isHelper(win) {
-    const cls = (win.get_wm_class() ?? '').toLowerCase();
-    return HELPER_CLASSES.includes(cls);
+    const cls = win.get_wm_class();
+    return cls ? HELPER_CLASSES.includes(cls.toLowerCase()) : win.get_title() === HELPER_TITLE;
 }
 
 // WM_WINDOW_ROLE values that toolkits give to popups and dialogs.
