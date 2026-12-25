@@ -60,7 +60,8 @@ in place of `W` `A` `S` `D`.
 You can also drag a window onto another one to stack them, or beside it to make a new
 column.
 
-After a login, your apps open again in the columns they had.
+Your windows keep their places through a lock. To have your apps open again after a login
+too, turn on **Restore the session** in the settings.
 
 ### Choose a window
 
