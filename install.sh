@@ -1,121 +1,93 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Install or remove Kelpshell for the current user.
+# Install Kelpshell from this folder, or remove it, for the current user.
 #
-#   ./install.sh              link the extension, offer to install the
-#                             programs some features need, build the native
-#                             modules and create a config file
+#   ./install.sh              install the programs some features need, build
+#                             the native modules, link the extension and
+#                             create a config file
 #   ./install.sh --a2dp-only  also keep every Bluetooth headset out of the
 #                             hands-free profile: better sound in calls, but
 #                             the headset's own microphone is never used
-#   ./install.sh --auto-update
-#                             run the latest release on GitHub instead of this
-#                             folder, and look for a newer one every day
-#   ./install.sh --uninstall  remove the links and the updates (the config
-#                             file is kept)
+#   ./install.sh --copy       copy the extension in place of the link; get.sh
+#                             uses this to install a release
+#   ./install.sh --uninstall  remove Kelpshell (the config file is kept)
 #
-# The extension is linked, not copied, so edits in this repository apply the
-# next time the shell loads it, and the repository has to stay where it is.
-# The releases are in a folder of their own, so --auto-update never changes
-# this one. A later install without --auto-update turns the updates off.
+# With the link, edits in this folder apply the next time the shell loads the
+# extension, and the folder has to stay where it is. get.sh installs a
+# release, and updates it.
 set -euo pipefail
 
 UUID="kelpshell@aicheye"
 REPO="$(cd "$(dirname "$0")" && pwd)"
-TARGET="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+TARGET="$DATA/gnome-shell/extensions/$UUID"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/kelpshell"
 WIREPLUMBER="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d/51-kelpshell-no-handsfree.conf"
 
 URL="https://github.com/aicheye/kelpshell"
-# Beside the pictures of AirPods, which are the user's own.
-RELEASES="${XDG_DATA_HOME:-$HOME/.local/share}/kelpshell/release"
+# From get.sh. Beside the pictures of AirPods, which are the user's own.
+RELEASE="$DATA/kelpshell/release"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
+# shellcheck source=dev/scene.sh
+source "$REPO/dev/scene.sh"
+show=no bold="" green="" yellow="" plain=""
+if [[ -t 1 ]]; then
+    bold=$'\e[1m' green=$'\e[1;32m' yellow=$'\e[33m' plain=$'\e[0m'
+fi
 usage() {
-    sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-stop_updates() {
+# v0.1.1 could update by itself, with a timer.
+remove_timer() {
     [[ -e "$UNITS/kelpshell-update.timer" ]] || return 0
     systemctl --user disable --now kelpshell-update.timer 2>/dev/null || true
     rm -f "$UNITS"/kelpshell-update.{timer,service}
     systemctl --user daemon-reload || true
-    echo "Automatic updates are off"
 }
 
-# Put the latest release in $RELEASES and look for the next one every day.
-# The timer runs this too, from $RELEASES.
-auto_update() {
-    local tag current major
-    # GitHub sends this address on to .../releases/tag/<tag>.
-    tag="$(python3 -c 'import sys, urllib.request as r
-print(r.urlopen(sys.argv[1], timeout=30).url.rsplit("/", 1)[1])' "$URL/releases/latest")"
-    if [[ ! "$tag" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
-        echo "No release found at $URL/releases" >&2
-        exit 1
+# Put the extension in place: a link to this folder, or a copy of it. The copy
+# is complete before it replaces the old one, which the shell may be using.
+place() {
+    local work
+    mkdir -p "$(dirname "$TARGET")" "$DATA/kelpshell" || return
+    if [[ "$copy" == no ]]; then
+        [[ -L "$TARGET" ]] || rm -rf "$TARGET"
+        ln -sfn "$REPO/$UUID" "$TARGET"
+        return
     fi
-
-    current="$(git -C "$RELEASES" describe --tags --exact-match 2>/dev/null || true)"
-    if [[ ! -d "$RELEASES/.git" ]]; then
-        git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$URL.git" "$RELEASES"
-    elif [[ "$current" != "$tag" ]]; then
-        git -C "$RELEASES" fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
-        git -C "$RELEASES" checkout -q --force --detach "$tag"
+    work="$(mktemp -d "$DATA/kelpshell/.copy.XXXXXX")" || return
+    # rm: for developers, see dev/pack.sh.
+    if cp -a "$REPO/$UUID" "$work/new" && rm -rf "$work/new/dev" &&
+        echo "v$(version) $major" > "$work/new/.release" &&
+        { [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || mv -T "$TARGET" "$work/old"; }; then
+        mv -T "$work/new" "$TARGET" && rm -rf "$work" && return
+        # The old one goes back.
+        [[ ! -e "$work/old" ]] || mv -T "$work/old" "$TARGET"
     fi
+    rm -rf "$work"
+    return 1
+}
 
-    mkdir -p "$UNITS"
-    cat > "$UNITS/kelpshell-update.service" <<EOF
-[Unit]
-Description=Update Kelpshell to the latest release
-
-[Service]
-Type=oneshot
-ExecStart="$RELEASES/install.sh" --auto-update
-# Such as without a network.
-Restart=on-failure
-RestartSec=30min
-EOF
-    cat > "$UNITS/kelpshell-update.timer" <<EOF
-[Unit]
-Description=Look for a new release of Kelpshell every day
-
-[Timer]
-OnCalendar=daily
-RandomizedDelaySec=1h
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-EOF
-    systemctl --user daemon-reload
-    systemctl --user enable -q --now kelpshell-update.timer
-
-    # A new version of GNOME needs the native modules built again.
-    major="$(gnome-shell --version 2>/dev/null | grep -o '[0-9]\+' | head -1 || true)"
-    if [[ "$current" == "$tag" && "$TARGET" -ef "$RELEASES/$UUID" && -d "$RELEASES/$UUID/native/$major" ]]; then
-        echo "Kelpshell $tag is the latest release"
-        exit 0
-    fi
-    echo "Installing Kelpshell $tag"
-    [[ "$a2dp" == no ]] || exec "$RELEASES/install.sh" --a2dp-only
-    exec "$RELEASES/install.sh"
+version() {
+    sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$REPO/$UUID/metadata.json"
 }
 
 # The programs in the table of docs/guide.md#other-programs, as packages. Asks
-# before it installs those that are missing. Without a terminal, as from the
-# timer, it only names them.
-install_programs() {
-    local package answer install missing=()
+# about those that are missing. Without a terminal it only names them.
+missing=() install=()
+ask_programs() {
+    local package answer
     if command -v apt-get > /dev/null; then
         install=(sudo apt-get install -y)
-        set -- gcc pkg-config libglib2.0-dev pulseaudio-utils gjs python3 iw ddcutil tesseract-ocr \
-            gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-{good,bad,ugly}
+        set -- gcc libglib2.0-dev pulseaudio-utils gjs ddcutil tesseract-ocr \
+            gstreamer1.0-tools gstreamer1.0-plugins-good
     elif command -v dnf > /dev/null; then
         install=(sudo dnf install -y)
-        set -- gcc pkgconf-pkg-config glib2-devel pulseaudio-utils gjs python3 iw ddcutil tesseract \
-            gstreamer1 pipewire-gstreamer gstreamer1-plugins-{good,bad-free}
+        set -- gcc glib2-devel pulseaudio-utils ddcutil tesseract
     else
-        echo "For every feature, install the programs in $URL/blob/main/docs/guide.md#other-programs"
+        warn "For every feature, install the programs in $URL/blob/main/docs/guide.md#other-programs"
         return
     fi
     for package in "$@"; do
@@ -127,23 +99,96 @@ install_programs() {
     done
     [[ ${#missing[@]} -gt 0 ]] || return 0
 
-    echo "Some features need packages that are not installed: ${missing[*]}"
     if [[ -t 0 && -t 1 ]]; then
-        read -r -p "Install them now? [Y/n] " answer || answer=n
-        if [[ ! "$answer" =~ ^[Nn] ]]; then
-            "${install[@]}" "${missing[@]}" && return
-            echo "They were not installed. Kelpshell works without them." >&2
+        printf 'Some features need packages that are not installed:\n\n'
+        printf '  • %s\n' "${missing[@]}"
+        read -r -p $'\n'"Install them now? [Y/n] " answer || answer=n
+        echo
+        # The password now, and not in the middle of the scene.
+        if [[ ! "$answer" =~ ^[Nn] ]] && sudo -v; then
+            sudo -n true 2>/dev/null || show=no
+            return
         fi
     fi
-    echo "To install them later: ${install[*]} ${missing[*]}"
+    later
 }
 
-uninstall=no a2dp=no update=no
+later() {
+    warn "To install them later: ${install[*]} ${missing[*]}"
+    missing=()
+}
+
+install_programs() {
+    local package found=()
+    if [[ "${install[1]}" == apt-get ]]; then
+        # apt-get installs nothing when it does not know one of them.
+        sudo apt-get update < /dev/null || true
+        for package in "${missing[@]}"; do
+            if apt-cache show "$package" > /dev/null 2>&1; then found+=("$package"); fi
+        done
+        [[ ${#found[@]} -gt 0 ]] || return 1
+        sudo env DEBIAN_FRONTEND=noninteractive "${install[@]:1}" "${found[@]}" < /dev/null
+    else
+        "${install[@]}" "${missing[@]}" < /dev/null
+    fi
+}
+
+# What is said at the end, below the scene.
+notes=()
+note() { notes+=("${green}✓${plain} $1"); }
+warn() { notes+=("${yellow}!${plain} $1"); }
+
+# work CAP LABEL COMMAND...: with the kelp growing to CAP percent, and what the
+# command says in $LOG. Without the scene it says it here.
+work() {
+    local cap=$1 label=$2 status=0
+    shift 2
+    if [[ "$show" == yes ]]; then
+        scene_start "$cap" "$label"
+        "$@" > "$LOG" 2>&1 || status=$?
+        scene_stop
+    else
+        echo "$label"
+        "$@" || status=$?
+    fi
+    return "$status"
+}
+
+# Say that it is done, and what is left to do: only the steps that this
+# computer still needs.
+finish() {
+    local enabled other step=0
+    enabled="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || true)"
+    next() {
+        step=$((step + 1))
+        printf '  %s. %s\n' "$step" "$1"
+        [[ -z "${2:-}" ]] || printf '     %s%s%s\n' "$bold" "$2" "$plain"
+    }
+
+    echo
+    [[ ${#notes[@]} -eq 0 ]] || printf '  %s\n' "${notes[@]}"
+    printf '\n%s🌿 Kelpshell %s is installed. Welcome aboard!%s\n\nNext:\n' "$green" "$(version)" "$plain"
+    for other in tiling-assistant@ubuntu.com tilingshell@ferrarodomenico.com forge@jmmaranan.com \
+        paperwm@paperwm.github.com pop-shell@system76.com; do
+        if [[ "$enabled" == *"'$other'"* ]]; then
+            next "Turn off ${other%@*}, which moves the same windows:" "gnome-extensions disable $other"
+        fi
+    done
+    next "Save your work, then log out and back in:" "gnome-session-quit --logout"
+    if [[ "$enabled" != *"'$UUID'"* ]]; then
+        next "Turn Kelpshell on:" "gnome-extensions enable $UUID"
+    fi
+    next "Press Super+/ to see every key."
+    echo
+}
+
+uninstall=no a2dp=no copy=no release=no
 for arg in "$@"; do
     case "$arg" in
     --uninstall) uninstall=yes ;;
     --a2dp-only) a2dp=yes ;;
-    --auto-update) update=yes ;;
+    --copy) copy=yes ;;
+    --auto-update) release=yes ;;   # what the timer of v0.1.1 runs
     -h | --help) usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
     esac
@@ -156,48 +201,91 @@ fi
 
 if [[ "$uninstall" == yes ]]; then
     gnome-extensions disable "$UUID" 2>/dev/null || true
-    for link in "$TARGET" "$WIREPLUMBER"; do
-        if [[ -L "$link" ]]; then
-            rm "$link"
-            echo "Removed $link"
+    remove_timer
+    for path in "$TARGET" "$WIREPLUMBER"; do
+        if [[ -L "$path" || -e "$path/.release" ]]; then
+            rm -rf "$path"
+            echo "Removed $path"
         fi
     done
-    stop_updates
-    # Only what --auto-update made.
-    if [[ -d "$RELEASES/.git" ]]; then
-        rm -rf "$RELEASES"
-        echo "Removed $RELEASES"
+    if [[ -e "$RELEASE/install.sh" ]]; then
+        rm -rf "$RELEASE"
+        echo "Removed $RELEASE"
     fi
     echo "Config kept at $CONFIG_DIR"
     exit 0
 fi
 
-if [[ -e "$TARGET" && ! -L "$TARGET" ]]; then
-    echo "$TARGET exists and is not a link. Move it away first." >&2
+# The folder of the releases is not one to link: v0.1.1 did.
+if [[ "$copy" == no ]] && [[ "$release" == yes || "$REPO" -ef "$RELEASE" ]]; then
+    [[ "$a2dp" == no ]] || exec "$REPO/get.sh" --a2dp-only
+    exec "$REPO/get.sh"
+fi
+
+if [[ -e "$TARGET" && ! -L "$TARGET" && ! -e "$TARGET/.release" ]]; then
+    echo "$TARGET is from another install. Remove it first: gnome-extensions uninstall $UUID" >&2
     exit 1
 fi
 
-if [[ "$update" == yes ]]; then
-    auto_update
-elif [[ ! "$REPO" -ef "$RELEASES" ]]; then
-    stop_updates
-fi
+remove_timer
 
+LOG="$(mktemp)"
+trap 'scene_end; rm -f "$LOG"' EXIT
+
+printf '%s' "$green"
+cat <<'EOF'
+
+   _       _         _        _ _
+  | |_____| |_ __ __| |_  ___| | |
+  | / / -_) | '_ (_-< ' \/ -_) | |
+  |_\_\___|_| .__/__/_||_\___|_|_|
+            |_|
+EOF
+printf '%s\n' "$plain"
+! scene_fits || show=yes
+
+major=""
 if command -v gnome-shell > /dev/null; then
     major="$(gnome-shell --version | grep -o '[0-9]\+' | head -1)"
     if ! grep -q "\"shell-version\".*\"$major\"" "$REPO/$UUID/metadata.json"; then
-        echo "Warning: Kelpshell does not support GNOME Shell $major, so GNOME will not load it." >&2
+        warn "Kelpshell does not support GNOME Shell $major, so GNOME will not load it."
     fi
 else
-    echo "Warning: GNOME Shell is not installed." >&2
+    warn "GNOME Shell is not installed."
 fi
 
-mkdir -p "$(dirname "$TARGET")" "$CONFIG_DIR"
-ln -sfn "$REPO/$UUID" "$TARGET"
-echo "Linked $TARGET -> $REPO/$UUID"
+ask_programs
+if [[ ${#missing[@]} -gt 0 ]]; then
+    count="${#missing[@]} package$([[ ${#missing[@]} == 1 ]] || echo s)"
+    if work 60 "Installing $count" install_programs; then
+        note "$count"
+    else
+        [[ "$show" == no ]] || tail -n 5 "$LOG" >&2
+        later
+        show=no
+    fi
+fi
+
+# Kelpshell runs without the native modules, with less smooth drawing and
+# without what only they can do, see dev/build-native.sh.
+if work 90 "Building the native modules" "$REPO/dev/build-native.sh"; then
+    note "Native modules for GNOME $major"
+else
+    [[ "$show" == no ]] || tail -n 5 "$LOG" >&2
+    warn "Native modules not built. Kelpshell works without them. To add them, install the packages and run this again."
+    show=no
+fi
+
+if ! work 100 "Putting Kelpshell in place" place; then
+    [[ "$show" == no ]] || cat "$LOG" >&2
+    echo "Could not write $TARGET" >&2
+    exit 1
+fi
+note "The extension, in ${TARGET/#"$HOME"/\~}"
 
 # Only what the user changes goes in the file: a copy of every option would
 # keep today's defaults for good.
+mkdir -p "$CONFIG_DIR"
 if [[ ! -e "$CONFIG_DIR/config.jsonc" ]]; then
     cat > "$CONFIG_DIR/config.jsonc" <<EOF
 // Kelpshell configuration. Every option, with its default, is in
@@ -205,28 +293,13 @@ if [[ ! -e "$CONFIG_DIR/config.jsonc" ]]; then
 {
 }
 EOF
-    echo "Created $CONFIG_DIR/config.jsonc"
-fi
-
-install_programs
-
-# Kelpshell runs without the native modules, with less smooth drawing and
-# without what only they can do, see dev/build-native.sh.
-if ! "$REPO/dev/build-native.sh" | sed 's/^/Built /'; then
-    echo "Native modules not built. Kelpshell works without them; to add them, install the packages" \
-        "named above and run this again." >&2
+    note "Your settings, in ${CONFIG_DIR/#"$HOME"/\~}/config.jsonc"
 fi
 
 if [[ "$a2dp" == yes ]]; then
     mkdir -p "$(dirname "$WIREPLUMBER")"
     ln -sfn "$REPO/extras/wireplumber/51-kelpshell-no-handsfree.conf" "$WIREPLUMBER"
-    echo "Linked $WIREPLUMBER. It applies at the next login."
+    note "Bluetooth headsets keep their better sound, from the next login"
 fi
 
-cat <<EOF
-
-Next:
-  1. Log out and back in (a Wayland session only finds new extensions at login).
-  2. Disable other tiling extensions: they move the same windows.
-  3. gnome-extensions enable $UUID
-EOF
+finish

@@ -22,6 +22,7 @@ import {Decorations} from './decorations.js';
 import {Dialogs} from './dialogs.js';
 import {StockStyle} from './stock.js';
 import {Tweaks} from './tweaks.js';
+import {Updates} from './updates.js';
 import {Sidebar} from './sidebar.js';
 import {Launcher} from './launcher.js';
 import {Clipboard} from './clipboard.js';
@@ -48,7 +49,6 @@ import {Dropdown} from './dropdown.js';
 import {ScreenTools} from './screentools.js';
 import {X11Size} from './x11size.js';
 import {PowerSaver} from './saver.js';
-import {PaintDebug} from './paintdebug.js';
 import {TextPadding} from './textpad.js';
 import {HeapTrim} from './heap.js';
 import {loadNative} from './native.js';
@@ -394,8 +394,6 @@ export default class Kelpshell extends Extension {
         this.privacy.enable();
         this.shot = new Shot(this.config, this.backdrop, this.privacy, this.tiling);
         this.shot.enable();
-        this.paintDebug = new PaintDebug();
-        this.paintDebug.tiling = this.tiling;
 
         this.sidebar = new Sidebar(this);
         this.sidebar.launcher = this.launcher;
@@ -422,6 +420,9 @@ export default class Kelpshell extends Extension {
 
         this.keys = new Keybindings(this.config, this._actions());
         this.keys.enable();
+
+        this.updates = new Updates(this.path, () => this._terminal());
+        this.updates.enable();
 
         this.config.onChanged(() => this._reload());
         this._reportConfigError();
@@ -480,7 +481,7 @@ export default class Kelpshell extends Extension {
         }
     }
 
-    /** reload: new code takes over at once (extension.js), with what is kept for it. */
+    /** reload: new code takes over at once (dev/loader.js), with what is kept for it. */
     disable(reload = false) {
         // The shell is ending, and _end() has stopped everything.
         if (this._ended)
@@ -546,13 +547,13 @@ export default class Kelpshell extends Extension {
             // The sidebar gives the status icons back to the top bar, so it
             // goes before the tweaks that show the bar again.
             () => this.keys?.disable(),
+            () => this.updates?.disable(),
             () => this.saver?.disable(),
             () => this.blank?.disable(),
             () => this.sidebar?.disable(),
             // The actors it took off the stage and has not destroyed yet.
             () => discardAll(),
             () => this.shot?.disable(),
-            () => this.paintDebug?.destroy(),
             () => this.privacy?.disable(),
             () => this.cheatsheet?.disable(),
             () => this.overview?.disable(),
@@ -595,11 +596,11 @@ export default class Kelpshell extends Extension {
         }
         this._kept = kept;
         this.rehearsal = null;
-        this.keys = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
+        this.keys = this.updates = this.saver = this.blank = this.sidebar = this.launcher = this.tiling = this.switcher = null;
         this.overview = this.dropdown = this.screenTools = null;
         this.cheatsheet = this.decorations = this.clipboard = null;
         this.tweaks = this.backdrop = this.lockPicture = this.animator = this.config = null;
-        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.paintDebug = this.textPadding = this.heapTrim = null;
+        this.dialogs = this.stock = this.scroll = this.privacy = this.shot = this.textPadding = this.heapTrim = null;
     }
 
     _reportConfigError() {

@@ -1,0 +1,132 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Install the last commit with get.sh in new containers, as a user does from
+# the README, load it in GNOME Shell, install it again and remove it:
+#
+#   dev/smoke-install.sh ubuntu:24.04 fedora:43
+#
+# The packages are the real ones. Only curl is a stand-in, which gives the
+# files of dev/pack.sh in place of those on GitHub.
+set -euo pipefail
+
+URL=https://github.com/aicheye/kelpshell
+UUID=kelpshell@aicheye
+
+if [[ "${1:-}" != --inside ]]; then
+    [[ $# -gt 0 ]] || { sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+    REPO="$(cd "$(dirname "$0")/.." && pwd)"
+    WORK="$(mktemp -d)"
+    trap 'rm -rf "$WORK"' EXIT
+    chmod 755 "$WORK"
+    "$REPO/dev/pack.sh" "$WORK" > /dev/null
+    cp "$REPO/get.sh" "$REPO/dev/smoke-install.sh" "$WORK/"
+    failed=0 pids=()
+    for image in "$@"; do
+        docker run --rm -v "$WORK:/release:ro" "$image" bash /release/smoke-install.sh --inside 2>&1 |
+            sed -u "s/^/[$image] /" &
+        pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    exit "$failed"
+fi
+
+fail() { echo "FAIL $1"; [[ ! -f "${2:-}" ]] || tail -n 40 "$2"; exit 1; }
+
+echo "Installing GNOME Shell"
+if command -v apt-get > /dev/null; then
+    export DEBIAN_FRONTEND=noninteractive
+    { apt-get update && apt-get install -y --no-install-recommends gnome-shell sudo python3-dbusmock python3-gi \
+        dbus dbus-daemon libgl1-mesa-dri libegl1 adwaita-icon-theme; } > /tmp/packages.log 2>&1 ||
+        fail "GNOME Shell installs" /tmp/packages.log
+    rm -rf /var/lib/apt/lists/*   # get.sh has to look for packages itself
+else
+    dnf install -y --setopt=install_weak_deps=False gnome-shell sudo tar gzip python3-dbusmock python3-gobject \
+        dbus-daemon mesa-dri-drivers adwaita-icon-theme > /tmp/packages.log 2>&1 ||
+        fail "GNOME Shell installs" /tmp/packages.log
+fi
+
+useradd -m tester
+echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+TAG="v$(tar -xzOf /release/kelpshell.tar.gz "kelpshell/$UUID/metadata.json" | sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p')"
+cat > /usr/local/bin/curl <<EOF
+#!/bin/sh
+case "\$*" in
+*$URL/releases/latest) echo $URL/releases/tag/$TAG ;;
+*$URL/releases/download/$TAG/kelpshell.tar.gz) cat /release/kelpshell.tar.gz ;;
+*$URL/releases/latest/download/get.sh) cat /release/get.sh ;;
+*) echo "curl: \$*" >&2; exit 22 ;;
+esac
+EOF
+chmod +x /usr/local/bin/curl
+
+# Run a command on a terminal of its own, and answer yes to the question.
+cat > /tmp/answer.py <<'EOF'
+import fcntl, os, pty, struct, sys, termios
+pid, fd = pty.fork()
+if pid == 0:
+    # With room for the scene.
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 100, 0, 0))
+    os.environ['TERM'] = 'xterm'
+    os.execvp('bash', ['bash', '-c', sys.argv[1]])
+seen, answered = b'', False
+while True:
+    try:
+        data = os.read(fd, 4096)
+    except OSError:
+        break
+    if not data:
+        break
+    seen += data
+    sys.stdout.buffer.write(data)
+    if not answered and b'[Y/n]' in seen:
+        os.write(fd, b'y\n')
+        answered = True
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+EOF
+get() { su - tester -c "python3 /tmp/answer.py 'set -o pipefail; curl -fsSL $URL/releases/latest/download/get.sh | bash'"; }
+
+DATA=/home/tester/.local/share
+TARGET="$DATA/gnome-shell/extensions/$UUID"
+
+get > /tmp/first.log 2>&1 || fail "get.sh installs" /tmp/first.log
+grep -q 'Install them now' /tmp/first.log || fail "get.sh asks for the packages" /tmp/first.log
+grep -q 'Building the native modules' /tmp/first.log || fail "the kelp grows" /tmp/first.log
+grep -q "Kelpshell ${TAG#v} is installed" /tmp/first.log || fail "get.sh says that it is done" /tmp/first.log
+echo "ok   get.sh installs $TAG"
+[[ -d "$TARGET" && ! -L "$TARGET" && ! -e "$TARGET/dev" ]] || fail "it is a copy without the developer tools"
+echo "ok   it is a copy without the developer tools"
+major="$(gnome-shell --version | grep -o '[0-9]\+' | head -1)"
+[[ -n "$(ls "$TARGET/native/$major" 2>/dev/null)" ]] || fail "the native modules are built" /tmp/first.log
+echo "ok   the native modules are built"
+
+# A container has no logind, which the shell asks about the session.
+mkdir -p /run/dbus
+dbus-daemon --system --fork 2>/dev/null
+setsid python3 -m dbusmock --system --template logind > /dev/null 2>&1 &
+gdbus wait --system --timeout 30 org.freedesktop.login1
+install -d -o tester -m 700 "/run/user/$(id -u tester)"
+install -d -m 1777 /tmp/.X11-unix
+cat > /tmp/shell.sh <<EOF
+gsettings set org.gnome.shell disable-user-extensions false
+gsettings set org.gnome.shell enabled-extensions "['$UUID']"
+gnome-shell --headless --virtual-monitor 1920x1080 --wayland-display kelp-test > /tmp/shell.log 2>&1 &
+for _ in \$(seq 60); do
+    sleep 0.5
+    info="\$(gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \\
+        -m org.gnome.Shell.Extensions.GetExtensionInfo $UUID 2>/dev/null)" || continue
+    [[ "\$info" != *"'state': <1.0>"* ]] || { kill %1; exit 0; }
+done
+kill %1
+exit 1
+EOF
+su - tester -c "XDG_RUNTIME_DIR=/run/user/$(id -u tester) dbus-run-session bash /tmp/shell.sh" > /tmp/session.log 2>&1 ||
+    fail "GNOME Shell $major loads it" /tmp/shell.log
+echo "ok   GNOME Shell $major loads it"
+
+get > /tmp/second.log 2>&1 || fail "get.sh installs over it" /tmp/second.log
+! grep -q 'Install them now' /tmp/second.log || fail "every package was installed the first time" /tmp/second.log
+echo "ok   get.sh installs over it, with every package there"
+
+su - tester -c "'$DATA/kelpshell/release/install.sh' --uninstall" > /tmp/remove.log 2>&1 || fail "it uninstalls" /tmp/remove.log
+[[ ! -e "$TARGET" && ! -e "$DATA/kelpshell/release" ]] || fail "nothing is left" /tmp/remove.log
+echo "ok   it uninstalls"

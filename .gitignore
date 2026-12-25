@@ -4,7 +4,8 @@
 # Development tools
 /node_modules/
 
-# Packed extension
+# Packed release
+/kelpshell.tar.gz
 *.shell-extension.zip
 
 # Claude Code session files

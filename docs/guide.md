@@ -253,22 +253,20 @@ the default.
 
 ## Other programs
 
-Kelpshell works without these, and each one adds something. `./install.sh` finds the ones
+Kelpshell works without these, and each one adds something. The installer finds the ones
 you do not have and asks before it installs them.
 
 | For | Ubuntu packages | Fedora packages |
 |---|---|---|
-| no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `pkg-config` `libglib2.0-dev` | `gcc` `pkgconf-pkg-config` `glib2-devel` |
-| how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` `gjs` |
+| no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `libglib2.0-dev` | `gcc` `glib2-devel` |
+| how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` |
 | copying text from the screen | `tesseract-ocr` | `tesseract` |
 | the brightness of external monitors | `ddcutil` | `ddcutil` |
-| recording a window | `gstreamer1.0-tools` `gstreamer1.0-pipewire` `gstreamer1.0-plugins-good` `-bad` `-ugly` | `gstreamer1` `pipewire-gstreamer` `gstreamer1-plugins-good` `-bad-free` |
-| your Firefox history in the launcher, and `--auto-update` | `python3` | `python3` |
-| the hotspot icon for an iPhone's Wi-Fi | `iw` | `iw` |
+| recording a window | `gstreamer1.0-tools` `gstreamer1.0-plugins-good` | comes with GNOME |
 
 On GNOME 49 and before, the first row also adds the smallest width of a window; on 47 and
 before, new windows that open at their final size. After you install it by hand, run
-`./install.sh` again.
+the [`curl` command](../README.md#install) again.
 
 The installer leaves these to you:
 
@@ -276,6 +274,9 @@ The installer leaves these to you:
 |---|---|
 | copying text in another language | install it, such as `tesseract-ocr-fra` (Ubuntu) or `tesseract-langpack-fra` (Fedora), and set `copyText.languages` to `eng+fra` |
 | an EasyEffects preset for each output | install `easyeffects` |
+| recording a window as MP4 in place of WebM | install `gstreamer1.0-plugins-bad` and `-ugly` (Ubuntu) or `gstreamer1-plugin-openh264` (Fedora) |
+| the hotspot icon for an iPhone's Wi-Fi | install `iw` |
+| your Firefox history in the launcher | install `python3`, which most systems have |
 
 ## Troubleshooting
 
@@ -283,9 +284,9 @@ The installer leaves these to you:
 |---|---|
 | `gnome-extensions enable` does not find Kelpshell | log out and back in |
 | windows jump around | turn off your other tiling extensions |
-| drawing is less smooth after an upgrade of GNOME | run `./install.sh` again, then log out and back in |
+| drawing is less smooth after an upgrade of GNOME | run the [`curl` command](../README.md#install) again, then log out and back in |
 | an app should not tile | press `Super+T`, or add it to `layout.float` |
-| a headset sounds bad in calls | run `./install.sh --a2dp-only`; the headset's own microphone is then never used |
+| a headset sounds bad in calls | run `~/.local/share/kelpshell/release/install.sh --a2dp-only`; the headset's own microphone is then never used |
 | something else | look for errors with `journalctl --user -b -g kelpshell` |
 
 When you turn Kelpshell off, GNOME's own keys and settings come back.
@@ -299,7 +300,7 @@ Kelpshell has no telemetry. It goes online by itself in three cases:
 |---|---|
 | you type a conversion between currencies | open.er-api.com, for the exchange rates |
 | a player gives its cover as a web address | that address |
-| every day, after `./install.sh --auto-update` | github.com, for a new release |
+| every day, unless you installed from a clone | github.com, to see whether there is a new release |
 
 The launcher reads your Firefox history on this computer and sends it nowhere.
 `launcher.browserHistory` turns that off.
@@ -314,7 +315,8 @@ The launcher reads your Firefox history on this computer and sends it nowhere.
 | settings | `~/.config/kelpshell/config.jsonc` |
 | widths, the last session, what you choose in the launcher | `~/.local/state/kelpshell` |
 | exchange rates | `~/.cache/kelpshell` |
-| the release that `./install.sh --auto-update` runs | `~/.local/share/kelpshell/release` |
+| the extension | `~/.local/share/gnome-shell/extensions/kelpshell@aicheye` |
+| the installer of the release | `~/.local/share/kelpshell/release` |
 | clipboard history | in memory only |
 
 </details>
