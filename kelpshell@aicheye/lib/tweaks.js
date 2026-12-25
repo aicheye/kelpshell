@@ -717,7 +717,21 @@ export class Tweaks {
     _stopOverviewOpening() {
         const controls = Main.overview._overview?.controls;
         for (const actor of [controls, controls?._searchEntryBin, controls?.dash])
-            actor?.remove_all_transitions();
+            this._stopTransitions(actor);
+    }
+
+    /**
+     * A transition removed during its delay never says that it stopped, and
+     * the shell waits for the dash's. So it is started without the delay first.
+     */
+    _stopTransitions(actor) {
+        const waiting = actor?.get_transition('translation-y');
+        if (waiting?.delay && !waiting.is_playing()) {
+            waiting.stop();
+            waiting.delay = 0;
+            waiting.start();
+        }
+        actor?.remove_all_transitions();
     }
 
     /**
@@ -741,20 +755,27 @@ export class Tweaks {
         // What waited goes on after this handler, before any idle.
         later(0, () => {
             delete entry.get_transformed_position;
-            this._stopOverviewOpening();
-            controls.opacity = 255;
-            entry.translation_y = 0;
-            controls.dash.translation_y = 0;
+            this._settleOverview();
         }, {flush: true, priority: GLib.PRIORITY_HIGH});
     }
 
     _showOverviewGroup() {
         Main.overview.disconnectObject(this);
         Main.layoutManager.overviewGroup.opacity = 255;
-        if (Main.layoutManager._startingUp) {
-            this._stopOverviewOpening();
+        this._settleOverview();
+        if (Main.layoutManager._startingUp)
             this._endOverviewWait();
-        }
+    }
+
+    /** The parts are where the opening animation ends, for a later overview. */
+    _settleOverview() {
+        this._stopOverviewOpening();
+        const controls = Main.overview._overview?.controls;
+        if (!controls)
+            return;
+        controls.opacity = 255;
+        controls._searchEntryBin.translation_y = 0;
+        controls.dash.translation_y = 0;
     }
 
     _restoreStartupOverview() {
