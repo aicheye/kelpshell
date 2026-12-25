@@ -38,8 +38,11 @@ Press `Super+/` for every key.
 
 | Later | Run |
 |---|---|
-| update | `git pull` and `./install.sh`, then log out and back in |
+| get every release by itself | `./install.sh --auto-update` |
+| update by hand | `git pull` and `./install.sh`, then log out and back in |
 | uninstall | `./install.sh --uninstall` |
+
+An automatic update applies the next time you log in.
 
 Some features need [other programs](docs/guide.md#other-programs).
 

@@ -282,12 +282,13 @@ When you turn Kelpshell off, GNOME's own keys and settings come back.
 <details>
 <summary>What goes online</summary>
 
-Kelpshell has no telemetry. It goes online by itself in two cases:
+Kelpshell has no telemetry. It goes online by itself in three cases:
 
 | When | To |
 |---|---|
 | you type a conversion between currencies | open.er-api.com, for the exchange rates |
 | a player gives its cover as a web address | that address |
+| every day, after `./install.sh --auto-update` | github.com, for a new release |
 
 The launcher reads your Firefox history on this computer and sends it nowhere.
 `launcher.browserHistory` turns that off.
@@ -302,6 +303,7 @@ The launcher reads your Firefox history on this computer and sends it nowhere.
 | settings | `~/.config/kelpshell/config.jsonc` |
 | widths, the last session, what you choose in the launcher | `~/.local/state/kelpshell` |
 | exchange rates | `~/.cache/kelpshell` |
+| the release that `./install.sh --auto-update` runs | `~/.local/share/kelpshell/release` |
 | clipboard history | in memory only |
 
 </details>
