@@ -51,9 +51,11 @@ echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
 TAG="v$(tar -xzOf /release/kelpshell.tar.gz "kelpshell/$UUID/metadata.json" | sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p')"
 cat > /usr/local/bin/curl <<EOF
 #!/bin/sh
-case "\$*" in
+args="\$*" out=/dev/stdout
+case "\$args" in *" -o /home/"*) out="\${args##* -o }" out="\${out%% *}" ;; esac
+case "\$args" in
 *$URL/releases/latest) echo $URL/releases/tag/$TAG ;;
-*$URL/releases/download/$TAG/kelpshell.tar.gz) cat /release/kelpshell.tar.gz ;;
+*$URL/releases/download/$TAG/kelpshell.tar.gz*) cat "/release/\${args##*/}" > "\$out" ;;
 *$URL/releases/latest/download/get.sh) cat /release/get.sh ;;
 *) echo "curl: \$*" >&2; exit 22 ;;
 esac
@@ -105,14 +107,20 @@ state=\$HOME/.local/state/kelpshell
 gnome-shell --headless --virtual-monitor 1920x1080 --wayland-display kelp-test > /tmp/shell.log 2>&1 &
 gdbus wait --session --timeout 30 org.gnome.Shell || exit 1
 sleep 2
+# Kelpshell runs, and has changed settings of GNOME: both files are there. The
+# shell is asked, since gnome-extensions info needs a display on GNOME 46.
+changed() {
+    [[ "\$(gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell \\
+        -m org.gnome.Shell.Extensions.GetExtensionInfo $UUID)" == *"'state': <1.0>"* &&
+        -e \$state/settings.json && -e \$state/keybindings.json ]]
+}
 if [[ -e \$HOME/${TARGET#/home/tester/} ]]; then
     gnome-extensions enable $UUID || exit 1
-    # Kelpshell has changed settings of GNOME once both files are there.
     for _ in \$(seq 60); do
         sleep 0.5
-        [[ "\$(gnome-extensions info $UUID)" == *ACTIVE* && -e \$state/settings.json && -e \$state/keybindings.json ]] && break
+        ! changed || break
     done
-    [[ "\$(gnome-extensions info $UUID)" == *ACTIVE* && -e \$state/settings.json && -e \$state/keybindings.json ]] || exit 1
+    changed || exit 1
     # The files that Kelpshell writes a moment later.
     sleep 5
 fi

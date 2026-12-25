@@ -25,8 +25,8 @@ Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
    curl -fsSL https://github.com/aicheye/kelpshell/releases/latest/download/get.sh | bash
    ```
 
-   It asks before it installs the [programs](docs/guide.md#other-programs) that some
-   features need, with `apt` or `dnf`.
+   It checks the download against its SHA-256 checksum. It asks before it installs
+   the [programs](docs/guide.md#other-programs) that some features need, with `apt` or `dnf`.
 
 3. Log out and back in, then turn it on:
 
@@ -139,7 +139,7 @@ such as `fix(launcher): keep the chosen row in view`.
 
 To release, set the same version in `package.json`, `package-lock.json` and
 `metadata.json` (`version-name`), then push a tag that matches it, such as `v0.1.0`.
-GitHub then runs every check and publishes `get.sh` and what it installs.
+GitHub then runs every check and publishes `get.sh`, what it installs, and checksums.
 
 ## More
 
