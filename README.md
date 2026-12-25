@@ -42,7 +42,7 @@ again, which also asks for the packages that the new release needs. Then log out
 To uninstall:
 
 ```sh
-~/.local/share/kelpshell/release/uninstall.sh
+~/.local/share/kelpshell/uninstall.sh
 ```
 
 ## Tile windows

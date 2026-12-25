@@ -20,12 +20,16 @@ UUID="kelpshell@aicheye"
 REPO="$(cd "$(dirname "$0")" && pwd)"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 TARGET="$DATA/gnome-shell/extensions/$UUID"
+HANDSFREE="51-kelpshell-no-handsfree.conf"
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/kelpshell"
-WIREPLUMBER="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d/51-kelpshell-no-handsfree.conf"
+WIREPLUMBER="${XDG_CONFIG_HOME:-$HOME/.config}/wireplumber/wireplumber.conf.d/$HANDSFREE"
 
 URL="https://github.com/aicheye/kelpshell"
-# From get.sh. Beside the pictures of AirPods, which are the user's own.
-RELEASE="$DATA/kelpshell/release"
+# What a copy leaves for later: uninstall.sh and the files that are named to
+# the user. Beside the pictures of AirPods, which are the user's own.
+KEPT="$DATA/kelpshell"
+# v0.1.1 put a clone here.
+OLD_RELEASE="$KEPT/release"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
 # shellcheck source=dev/scene.sh
@@ -34,6 +38,7 @@ show=no bold="" green="" yellow="" plain=""
 if [[ -t 1 ]]; then
     bold=$'\e[1m' green=$'\e[1;32m' yellow=$'\e[33m' plain=$'\e[0m'
 fi
+
 usage() {
     sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
 }
@@ -50,23 +55,28 @@ remove_timer() {
 # is complete before it replaces the old one, which the shell may be using.
 place() {
     local work
-    mkdir -p "$(dirname "$TARGET")" "$DATA/kelpshell" || return
+    mkdir -p "$(dirname "$TARGET")" "$KEPT" || return
     if [[ "$copy" == no ]]; then
         [[ -L "$TARGET" ]] || rm -rf "$TARGET"
         ln -sfn "$REPO/$UUID" "$TARGET"
         return
     fi
-    work="$(mktemp -d "$DATA/kelpshell/.copy.XXXXXX")" || return
+    work="$(mktemp -d "$KEPT/.copy.XXXXXX")" || return
     # rm: for developers, see dev/pack.sh.
     if cp -a "$REPO/$UUID" "$work/new" && rm -rf "$work/new/dev" &&
         echo "v$(version) $major" > "$work/new/.release" &&
         { [[ ! -e "$TARGET" && ! -L "$TARGET" ]] || mv -T "$TARGET" "$work/old"; }; then
-        mv -T "$work/new" "$TARGET" && rm -rf "$work" && return
+        mv -T "$work/new" "$TARGET" && rm -rf "$work" && keep && return
         # The old one goes back.
         [[ ! -e "$work/old" ]] || mv -T "$work/old" "$TARGET"
     fi
     rm -rf "$work"
     return 1
+}
+
+keep() {
+    cp "$REPO/uninstall.sh" "$REPO/config.example.jsonc" "$REPO/extras/wireplumber/$HANDSFREE" "$KEPT/" || return
+    [[ ! -e "$OLD_RELEASE/install.sh" ]] || rm -rf "$OLD_RELEASE"
 }
 
 version() {
@@ -198,7 +208,7 @@ if [[ "$(id -u)" == 0 && -n "${SUDO_USER:-}" ]]; then
 fi
 
 # The folder of the releases is not one to link: v0.1.1 did.
-if [[ "$copy" == no ]] && [[ "$release" == yes || "$REPO" -ef "$RELEASE" ]]; then
+if [[ "$copy" == no ]] && [[ "$release" == yes || "$REPO" -ef "$OLD_RELEASE" ]]; then
     [[ "$a2dp" == no ]] || exec "$REPO/get.sh" --a2dp-only
     exec "$REPO/get.sh"
 fi
@@ -270,16 +280,18 @@ mkdir -p "$CONFIG_DIR"
 if [[ ! -e "$CONFIG_DIR/config.jsonc" ]]; then
     cat > "$CONFIG_DIR/config.jsonc" <<EOF
 // Kelpshell configuration. Every option, with its default, is in
-// $REPO/config.example.jsonc
+// $([[ "$copy" == yes ]] && echo "$KEPT" || echo "$REPO")/config.example.jsonc
 {
 }
 EOF
     note "Your settings, in ${CONFIG_DIR/#"$HOME"/\~}/config.jsonc"
 fi
 
-if [[ "$a2dp" == yes ]]; then
+# An update of a copy keeps it on.
+if [[ "$a2dp" == yes || ( "$copy" == yes && -L "$WIREPLUMBER" ) ]]; then
+    if [[ "$copy" == yes ]]; then from="$KEPT"; else from="$REPO/extras/wireplumber"; fi
     mkdir -p "$(dirname "$WIREPLUMBER")"
-    ln -sfn "$REPO/extras/wireplumber/51-kelpshell-no-handsfree.conf" "$WIREPLUMBER"
+    ln -sfn "$from/$HANDSFREE" "$WIREPLUMBER"
     note "Bluetooth headsets keep their better sound, from the next login"
 fi
 

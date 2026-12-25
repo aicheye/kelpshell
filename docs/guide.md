@@ -217,6 +217,75 @@ a bud out pauses your music.
 AirPods also move between this computer, your iPhone and your Mac: the device that starts
 playing gets them.
 
+### Add your own pictures
+
+Kelpshell comes without pictures of the devices, and shows a headphones icon. To show yours:
+
+1. Find the file name of your model in the table below.
+2. Save a square PNG with a transparent background under that name. 600 × 600 px is enough.
+3. Put it in `~/.local/share/kelpshell/airpods`:
+
+   ```sh
+   mkdir -p ~/.local/share/kelpshell/airpods
+   cp picture.png ~/.local/share/kelpshell/airpods/airpods-pro-2.png
+   ```
+
+The card shows it the next time it opens. If you replace a picture, log out and back in.
+
+Where the table has colours, put yours in place of `COLOUR`, such as
+`airpods-max-2024-blue.png`, and set the same colour in
+`~/.config/kelpshell/config.jsonc`. Without one, Kelpshell looks for the first colour:
+
+```jsonc
+{
+  "airpods": {
+    "maxColor": "blue",   // AirPods Max
+    "color": "navy"       // Beats
+  }
+}
+```
+
+<details>
+<summary>File names</summary>
+
+| Model | Number on it | File | Colours |
+|---|---|---|---|
+| AirPods 1 and 2 | A1523, A1722, A2032, A2031 | `airpods-2.png` |  |
+| AirPods 3 | A2565, A2564 | `airpods-3.png` |  |
+| AirPods 4 | A3053, A3050, A3054 | `airpods-4.png` |  |
+| AirPods 4 with noise cancellation | A3056, A3055, A3057 | `airpods-4-anc.png` |  |
+| AirPods 5 | A3531, A3532, A3533 | `airpods-5.png` |  |
+| AirPods 5 | A3439, A3440, A3441 | `airpods-5-wcc.png` |  |
+| AirPods Pro | A2084, A2083 | `airpods-pro-1.png` |  |
+| AirPods Pro 2 (Lightning) | A2931, A2699, A2698, A2618, A2619 | `airpods-pro-2.png` |  |
+| AirPods Pro 2 (USB-C) | A3047, A3048, A3049 | `airpods-pro-2-usbc.png` |  |
+| AirPods Pro 3 | A3063, A3064, A3065 | `airpods-pro-3.png` |  |
+| AirPods Max (Lightning) | A2096 | `airpods-max-2020-COLOUR.png` | `spacegray`, `silver`, `skyblue`, `pink`, `green` |
+| AirPods Max (USB-C) and Max 2 | A3184, A3454 | `airpods-max-2024-COLOUR.png` | `midnight`, `starlight`, `blue`, `purple`, `orange`, `red` (Max 2) |
+| Beats Flex | A2295 | `beats-flex-COLOUR.png` | `black`, `yellow`, `gray`, `blue` |
+| Beats Fit Pro | A2576, A2577 | `beats-fit-pro.png` |  |
+| Beats Studio Buds + | A2871, A2872, A2952 | `beats-studio-buds-plus-COLOUR.png` | `black`, `ivory`, `transparent` |
+| Beats Studio Pro | A2924 | `beats-studio-pro-COLOUR.png` | `black`, `navy`, `sandstone`, `brown` |
+| Powerbeats Pro 2 | A3157, A3158, A3159 | `powerbeats-pro-2-COLOUR.png` | `black`, `sand`, `orange`, `purple` |
+| Beats Solo 4 | A3140 | `beats-solo-4-COLOUR.png` | `black`, `pink`, `blue` |
+| Beats Solo Buds | A3150, A3151, A3153 | `beats-solo-buds-COLOUR.png` | `black`, `purple`, `gray`, `red` |
+| Powerbeats Fit | A3476, A3477 | `powerbeats-fit-COLOUR.png` | `black`, `gray`, `pink`, `orange` |
+| Beats 360 | A3577 | `beats-360-COLOUR.png` | `black`, `cloud`, `sky`, `pink` |
+
+</details>
+
+<details>
+<summary>An animation when they connect, and your own icons</summary>
+
+- **Animation:** add a second file with `-turn` in its name, such as `airpods-pro-2-turn.png`.
+  It is one square PNG with 100 pictures in 10 rows of 10, which play once at 60 a second.
+- **Icons:** put SVG files in `~/.local/share/kelpshell/airpods/symbols`, such as
+  `kelp-airpods-symbolic.svg`. The other names replace `airpods` with `airpods-max`,
+  `airpods-case`, `airpods-left`, `airpods-right`, `airpods-off`, `airpods-anc`,
+  `airpods-adaptive`, `airpods-transparency` and `airpods-conversation`.
+
+</details>
+
 ## Settings
 
 ```sh
@@ -286,7 +355,7 @@ The installer leaves these to you:
 | windows jump around | turn off your other tiling extensions |
 | drawing is less smooth after an upgrade of GNOME | run the [`curl` command](../README.md#install) again, then log out and back in |
 | an app should not tile | press `Super+T`, or add it to `layout.float` |
-| a headset sounds bad in calls | run `~/.local/share/kelpshell/release/install.sh --a2dp-only`; the headset's own microphone is then never used |
+| a headset sounds bad in calls | run the [`curl` command](../README.md#install) with `bash -s -- --a2dp-only` at its end; the headset's own microphone is then never used |
 | something else | look for errors with `journalctl --user -b -g kelpshell` |
 
 When you turn Kelpshell off, GNOME's own keys and settings come back.
@@ -316,7 +385,8 @@ The launcher reads your Firefox history on this computer and sends it nowhere.
 | widths, the last session, what you choose in the launcher | `~/.local/state/kelpshell` |
 | exchange rates | `~/.cache/kelpshell` |
 | the extension | `~/.local/share/gnome-shell/extensions/kelpshell@aicheye` |
-| the installer of the release | `~/.local/share/kelpshell/release` |
+| `uninstall.sh`, and every option with its default | `~/.local/share/kelpshell` |
+| your [pictures of AirPods](#add-your-own-pictures) | `~/.local/share/kelpshell/airpods` |
 | clipboard history | in memory only |
 
 </details>

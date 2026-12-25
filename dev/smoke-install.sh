@@ -95,6 +95,9 @@ grep -q "Kelpshell ${TAG#v} is installed" /tmp/first.log || fail "get.sh says th
 echo "ok   get.sh installs $TAG"
 [[ -d "$TARGET" && ! -L "$TARGET" && ! -e "$TARGET/dev" ]] || fail "it is a copy without the developer tools"
 echo "ok   it is a copy without the developer tools"
+kept="$(find "$DATA/kelpshell" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | xargs)"
+[[ "$kept" == "51-kelpshell-no-handsfree.conf config.example.jsonc uninstall.sh" ]] || fail "only what is needed is kept: $kept"
+echo "ok   only what is needed is kept"
 major="$(gnome-shell --version | grep -o '[0-9]\+' | head -1)"
 [[ -n "$(ls "$TARGET/native/$major" 2>/dev/null)" ]] || fail "the native modules are built" /tmp/first.log
 echo "ok   the native modules are built"
@@ -127,6 +130,6 @@ get > /tmp/second.log 2>&1 || fail "get.sh installs over it" /tmp/second.log
 ! grep -q 'Install them now' /tmp/second.log || fail "every package was installed the first time" /tmp/second.log
 echo "ok   get.sh installs over it, with every package there"
 
-su - tester -c "'$DATA/kelpshell/release/uninstall.sh'" > /tmp/remove.log 2>&1 || fail "it uninstalls" /tmp/remove.log
-[[ ! -e "$TARGET" && ! -e "$DATA/kelpshell/release" ]] || fail "nothing is left" /tmp/remove.log
+su - tester -c "'$DATA/kelpshell/uninstall.sh'" > /tmp/remove.log 2>&1 || fail "it uninstalls" /tmp/remove.log
+[[ ! -e "$TARGET" && ! -e "$DATA/kelpshell" ]] || fail "nothing is left" /tmp/remove.log
 echo "ok   it uninstalls"

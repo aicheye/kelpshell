@@ -9,7 +9,8 @@
 set -euo pipefail
 
 URL="https://github.com/aicheye/kelpshell"
-RELEASE="${XDG_DATA_HOME:-$HOME/.local/share}/kelpshell/release"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kelpshell"
+WORK=""
 
 # In a function, so that a download that stops halfway runs nothing.
 main() {
@@ -31,18 +32,17 @@ main() {
     fi
 
     echo "Downloading Kelpshell $tag"
-    rm -rf "$RELEASE.new"
-    mkdir -p "$RELEASE.new"
+    mkdir -p "$DATA"
+    WORK="$(mktemp -d "$DATA/.download.XXXXXX")"
+    trap 'rm -rf "$WORK"' EXIT
     curl -fsSL --retry 3 "$URL/releases/download/$tag/kelpshell.tar.gz" |
-        tar -xz --strip-components=1 -C "$RELEASE.new"
-    rm -rf "$RELEASE"
-    mv "$RELEASE.new" "$RELEASE"
+        tar -xz --strip-components=1 -C "$WORK"
 
     # Piped from curl, the questions are answered on the terminal.
     if { : < /dev/tty; } 2>/dev/null; then
-        "$RELEASE/install.sh" --copy "$@" < /dev/tty
+        "$WORK/install.sh" --copy "$@" < /dev/tty
     else
-        "$RELEASE/install.sh" --copy "$@"
+        "$WORK/install.sh" --copy "$@"
     fi
 }
 

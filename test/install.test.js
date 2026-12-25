@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
-    cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+    cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -70,7 +70,7 @@ function setUp(t) {
     return {
         root, dev, run, program, release,
         target: join(root, `data/gnome-shell/extensions/${UUID}`),
-        folder: join(root, 'data/kelpshell/release'),
+        kept: join(root, 'data/kelpshell'),
         timer: join(root, 'config/systemd/user/kelpshell-update.timer'),
     };
 }
@@ -78,7 +78,7 @@ function setUp(t) {
 const version = target => readFileSync(join(target, '.release'), 'utf8').trim();
 
 test('get.sh copies the latest release, and updates it', t => {
-    const {root, dev, run, program, release, target, folder} = setUp(t);
+    const {root, dev, run, program, release, target, kept} = setUp(t);
     const picture = join(root, 'data/kelpshell/airpods/airpods-4.png');
     mkdirSync(join(picture, '..'), {recursive: true});
     writeFileSync(picture, '');
@@ -114,8 +114,11 @@ test('get.sh copies the latest release, and updates it', t => {
     assert.throws(update);
     assert.equal(version(target), 'v0.2.0 51');
 
-    run(join(folder, 'uninstall.sh'));
-    for (const path of [target, folder, conf])
+    assert.deepEqual(readdirSync(kept).sort(),
+        ['51-kelpshell-no-handsfree.conf', 'airpods', 'config.example.jsonc', 'uninstall.sh']);
+    run(join(kept, 'uninstall.sh'));
+    assert.deepEqual(readdirSync(kept), ['airpods']);
+    for (const path of [target, conf])
         assert.ok(!existsSync(path), path);
     assert.ok(existsSync(picture));
 });
@@ -149,7 +152,8 @@ test('an extension from another install stays', t => {
 test('the timer of v0.1.1 leaves a copy, and goes', t => {
     // It linked a clone, and ran install.sh --auto-update there.
     for (const args of [[], ['--auto-update']]) {
-        const {dev, run, target, folder, timer} = setUp(t);
+        const {dev, run, target, kept, timer} = setUp(t);
+        const folder = join(kept, 'release');
         for (const path of [folder, target, timer])
             mkdirSync(join(path, '..'), {recursive: true});
         run('git', 'clone', '-q', dev, folder);
@@ -158,7 +162,7 @@ test('the timer of v0.1.1 leaves a copy, and goes', t => {
         run(join(folder, 'install.sh'), ...args);
         assert.equal(version(target), 'v0.1.0 50');
         assert.ok(!lstatSync(target).isSymbolicLink());
-        assert.ok(!existsSync(join(folder, '.git')));
+        assert.ok(!existsSync(folder));
         assert.ok(!existsSync(timer));
     }
 });

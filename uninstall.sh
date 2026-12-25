@@ -7,7 +7,7 @@ set -euo pipefail
 UUID="kelpshell@aicheye"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
-RELEASE="$DATA/kelpshell/release"
+KEPT="$DATA/kelpshell"
 
 if [[ "$(id -u)" == 0 && -n "${SUDO_USER:-}" ]]; then
     echo "Run this without sudo: it uninstalls for the current user." >&2
@@ -31,8 +31,9 @@ for path in "$DATA/gnome-shell/extensions/$UUID" \
         echo "Removed $path"
     fi
 done
-if [[ -e "$RELEASE/install.sh" ]]; then
-    rm -rf "$RELEASE"
-    echo "Removed $RELEASE"
-fi
+# This script too. The pictures of AirPods there are the user's own.
+rm -f "$KEPT"/{uninstall.sh,config.example.jsonc,51-kelpshell-no-handsfree.conf}
+# v0.1.1 put a clone there.
+[[ ! -e "$KEPT/release/install.sh" ]] || rm -rf "$KEPT/release"
+rmdir "$KEPT" 2>/dev/null || true
 echo "Your settings are still in $CONFIG/kelpshell"
