@@ -4391,7 +4391,8 @@ export class Tiling {
             this);
         // After the shell's own handler, which was connected first.
         global.window_manager.connectObject(
-            'map', (_wm, actor) => this._onMapped(actor), this);
+            'map', (_wm, actor) => this._onMapped(actor),
+            'unminimize', (_wm, actor) => this._followPlace(actor), this);
         global.workspace_manager.connectObject(
             'workspace-removed', () => this._pruneStrips(),
             'workspaces-reordered', () => this._changed(),
@@ -7045,6 +7046,24 @@ export class Tiling {
             this._arriveFrom(win, fromKey, key);
         }
         this._changed();
+    }
+
+    /**
+     * Keep the shell's animation of a window that comes back going to where
+     * the window is. The shell reads that place once, as it starts. A
+     * Chromium window under Xwayland (Discord) has no shadow while it is
+     * minimized: its buffer grows by the shadow a frame later, and the
+     * window would jump by that, 16 px and 10 px, as the animation ends.
+     */
+    _followPlace(actor) {
+        const moves = ['x', 'y'].map(axis => [axis, actor.get_transition(axis)]);
+        moves[0][1]?.connect('new-frame', () => {
+            const buffer = actor.meta_window?.get_buffer_rect();
+            for (const [axis, move] of buffer ? moves : []) {
+                if (move && move.get_interval().peek_final_value() !== buffer[axis])
+                    move.set_to(buffer[axis]);
+            }
+        });
     }
 
     _onMinimized(win) {

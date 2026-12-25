@@ -65,6 +65,18 @@ check "wl-copy gets the focus under it" "global.display.focus_window?.get_wm_cla
 check "with no \"is ready\"" "!global.display.focus_window.demands_attention && Main.messageTray.getSources().length === 0"
 js "global.display.focus_window.delete(global.get_current_time()); __top.activate(global.get_current_time())"
 check "and gives it back" "global.display.focus_window === __top"
+# Smaller than the monitor: the shell fades one of its size in its place.
+js "__top.move_resize_frame(true, 200, 20, 900, 700)"
+sleep 0.5
+js "__top.minimize()"
+sleep 0.6
+# As a window does whose shadow comes back with it: it moves on the way.
+js "__top.activate(global.get_current_time()); __top.move_frame(true, 300, 40);
+    globalThis.__move = __top.get_compositor_private().get_transition('x');
+    __move.connect('stopped', () => (globalThis.__off =
+        __move.get_interval().peek_final_value() - __top.get_buffer_rect().x))"
+check "a window that comes back goes to where it is by then" "globalThis.__off === 0"
+check "with the focus" "global.display.focus_window === __top"
 js "kelp.tiling.toggleFloat()"
 check "toggle-float puts it back" "$TILED.length === 3"
 
@@ -84,6 +96,10 @@ js "kelp.clipboard.toggle('emoji')"
 check "the emoji open" "kelp.clipboard.isOpen"
 js "kelp.clipboard.toggle('emoji')"
 check "and close" "!kelp.clipboard.isOpen"
+js "globalThis.__menu = Main.layoutManager._bgManagers[0].backgroundActor._backgroundMenu;
+    Main.layoutManager.setDummyCursorGeometry(70, 500, 0, 0); __menu.open(0)"
+check "the desktop's menu opens at the pointer on the sidebar" "__menu.isOpen && __menu.actor.x === 70"
+js "__menu.close(0)"
 headless key Super_L
 check "the Super key opens the launcher" "kelp.launcher.isOpen"
 for query in "2+2" "5 km in miles" "time in tokyo" "calc" "!gh kelp" ":smile" "volume 40"; do
