@@ -6,8 +6,7 @@
 
 # Packed release
 /kelpshell.tar.gz
-*.shell-extension.zip
-/*.sha256
+/kelpshell.tar.gz.sha256
 
 # Claude Code session files
 /.claude/
