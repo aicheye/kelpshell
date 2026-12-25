@@ -128,6 +128,9 @@ $row-title-x: $row-padding-x + $icon-body + $row-spacing;
 $track: fg(0.14);
 $track-fill: fg(0.85);
 
+// The microphone: its chip while an app records, and how loud it is.
+$microphone: #e66100;
+
 // Scroll bar handles, as libadwaita's: still, under the pointer, dragged.
 $scroll-handle: fg(0.25);
 $scroll-handle-hover: fg(0.35);

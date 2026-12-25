@@ -1448,6 +1448,11 @@
   width: 3px;
 }
 
+/* How loud the microphone is, over the filled part of its bar. */
+.kelp-mic-slider {
+  -kelp-level-color: #e66100;
+}
+
 .kelp-slider-row .kelp-tile-more {
   padding: 6px;
 }

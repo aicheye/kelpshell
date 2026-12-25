@@ -12,6 +12,7 @@
 #   native/opaque.c        the opaque region of a masked window, without its corners
 #   native/shapes.c        the shapes, outlines and shades of windows and cards, drawn in C
 #   native/layout.c        the layouts of the cards' bins and their soft shadows
+#   native/ports.c         the port of a headset in a call, which libgvc crashes on
 #   native/minsize-49.c    the smallest size of a window, on GNOME 49 and before
 #   native/configure-47.c  the first size of a new window, on GNOME 47 and before
 #
