@@ -28,6 +28,9 @@ Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
    ./install.sh
    ```
 
+   It asks before it installs the [programs](docs/guide.md#other-programs) that some
+   features need.
+
 3. Log out and back in, then turn it on:
 
    ```sh
@@ -43,8 +46,6 @@ Press `Super+/` for every key.
 | uninstall | `./install.sh --uninstall` |
 
 An automatic update applies the next time you log in.
-
-Some features need [other programs](docs/guide.md#other-programs).
 
 ## Tile windows
 

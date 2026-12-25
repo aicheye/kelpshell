@@ -121,6 +121,9 @@ until the time you choose.
 `Super+I` opens Wi-Fi, Bluetooth, sound, brightness and power. The arrow on a tile opens
 its page.
 
+The microphone's slider also shows how loud you are: the orange part of its bar moves as
+you speak. Kelpshell listens only while Control Center is open, and keeps none of it.
+
 ## Launcher
 
 ![The launcher with results for "cal"](screenshots/launcher.png)
@@ -249,22 +252,29 @@ the default.
 
 ## Other programs
 
-Kelpshell works without these. Each one adds something:
+Kelpshell works without these, and each one adds something. `./install.sh` finds the ones
+you do not have and asks before it installs them.
 
-| Program | Adds |
+| For | Ubuntu packages | Fedora packages |
+|---|---|---|
+| no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `pkg-config` `libglib2.0-dev` | `gcc` `pkgconf-pkg-config` `glib2-devel` |
+| how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` `gjs` |
+| copying text from the screen | `tesseract-ocr` | `tesseract` |
+| the brightness of external monitors | `ddcutil` | `ddcutil` |
+| recording a window | `gstreamer1.0-tools` `gstreamer1.0-pipewire` `gstreamer1.0-plugins-good` `-bad` `-ugly` | `gstreamer1` `pipewire-gstreamer` `gstreamer1-plugins-good` `-bad-free` |
+| your Firefox history in the launcher, and `--auto-update` | `python3` | `python3` |
+| the hotspot icon for an iPhone's Wi-Fi | `iw` | `iw` |
+
+On GNOME 49 and before, the first row also adds the smallest width of a window; on 47 and
+before, new windows that open at their final size. After you install it by hand, run
+`./install.sh` again.
+
+The installer leaves these to you:
+
+| For | Do this |
 |---|---|
-| `gcc`, `pkg-config` and the GLib headers | smoother drawing and scrolling, and the glow around a recording. On GNOME 49 and before, also the smallest width of a window; on 47 and before, new windows that open at their final size |
-| `tesseract` | copying text from the screen |
-| `ddcutil` | the brightness of external monitors |
-| `python3` | your Firefox history in the launcher |
-| GStreamer with its PipeWire plugin | recording a window |
-
-For the first row, install the packages and run `./install.sh` again:
-
-| System | Command |
-|---|---|
-| Fedora | `sudo dnf install gcc glib2-devel` |
-| Ubuntu | `sudo apt install gcc pkg-config libglib2.0-dev` |
+| copying text in another language | install it, such as `tesseract-ocr-fra` (Ubuntu) or `tesseract-langpack-fra` (Fedora), and set `copyText.languages` to `eng+fra` |
+| an EasyEffects preset for each output | install `easyeffects` |
 
 ## Troubleshooting
 

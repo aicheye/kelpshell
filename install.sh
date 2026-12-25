@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install or remove Kelpshell for the current user.
 #
-#   ./install.sh              link the extension, build its native modules
-#                             and create a config file
+#   ./install.sh              link the extension, offer to install the
+#                             programs some features need, build the native
+#                             modules and create a config file
 #   ./install.sh --a2dp-only  also keep every Bluetooth headset out of the
 #                             hands-free profile: better sound in calls, but
 #                             the headset's own microphone is never used
@@ -31,7 +32,7 @@ RELEASES="${XDG_DATA_HOME:-$HOME/.local/share}/kelpshell/release"
 UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 
 usage() {
-    sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 stop_updates() {
@@ -98,6 +99,43 @@ EOF
     echo "Installing Kelpshell $tag"
     [[ "$a2dp" == no ]] || exec "$RELEASES/install.sh" --a2dp-only
     exec "$RELEASES/install.sh"
+}
+
+# The programs in the table of docs/guide.md#other-programs, as packages. Asks
+# before it installs those that are missing. Without a terminal, as from the
+# timer, it only names them.
+install_programs() {
+    local package answer install missing=()
+    if command -v apt-get > /dev/null; then
+        install=(sudo apt-get install -y)
+        set -- gcc pkg-config libglib2.0-dev pulseaudio-utils gjs python3 iw ddcutil tesseract-ocr \
+            gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-{good,bad,ugly}
+    elif command -v dnf > /dev/null; then
+        install=(sudo dnf install -y)
+        set -- gcc pkgconf-pkg-config glib2-devel pulseaudio-utils gjs python3 iw ddcutil tesseract \
+            gstreamer1 pipewire-gstreamer gstreamer1-plugins-{good,bad-free}
+    else
+        echo "For every feature, install the programs in $URL/blob/main/docs/guide.md#other-programs"
+        return
+    fi
+    for package in "$@"; do
+        if [[ "${install[1]}" == apt-get ]]; then
+            [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" == *" installed" ]]
+        else
+            rpm -q --whatprovides "$package" > /dev/null 2>&1
+        fi || missing+=("$package")
+    done
+    [[ ${#missing[@]} -gt 0 ]] || return 0
+
+    echo "Some features need packages that are not installed: ${missing[*]}"
+    if [[ -t 0 && -t 1 ]]; then
+        read -r -p "Install them now? [Y/n] " answer || answer=n
+        if [[ ! "$answer" =~ ^[Nn] ]]; then
+            "${install[@]}" "${missing[@]}" && return
+            echo "They were not installed. Kelpshell works without them." >&2
+        fi
+    fi
+    echo "To install them later: ${install[*]} ${missing[*]}"
 }
 
 uninstall=no a2dp=no update=no
@@ -170,11 +208,13 @@ EOF
     echo "Created $CONFIG_DIR/config.jsonc"
 fi
 
+install_programs
+
 # Kelpshell runs without the native modules, with less smooth drawing and
 # without what only they can do, see dev/build-native.sh.
 if ! "$REPO/dev/build-native.sh" | sed 's/^/Built /'; then
-    echo "Native modules not built. Kelpshell works without them; to add them, install gcc," \
-        "pkg-config and the GLib headers and run this again." >&2
+    echo "Native modules not built. Kelpshell works without them; to add them, install the packages" \
+        "named above and run this again." >&2
 fi
 
 if [[ "$a2dp" == yes ]]; then
