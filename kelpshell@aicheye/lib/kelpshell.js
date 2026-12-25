@@ -122,7 +122,7 @@ export default class Kelpshell extends Extension {
 
         // In both modes too: a speaker can go away while the screen is locked.
         try {
-            this.outputs = new Outputs(() => (this.config ?? this.lockConfig)?.values.sound);
+            this.outputs = new Outputs(() => (this.config ?? this.lockConfig)?.values.sound, this.path);
             this.outputs.enable();
         } catch (e) {
             console.warn(`kelpshell: output devices: ${e.message}`);
