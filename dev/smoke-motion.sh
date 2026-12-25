@@ -25,10 +25,10 @@ check "animations are on" "imports.gi.St.Settings.get().enable_animations"
 # A session start waits for each opening animation it stops, also for one
 # still in its delay, as the dash's is when the extension is enabled early.
 js "const a = new imports.gi.Clutter.Actor({width: 1, height: 1}); Main.layoutManager.uiGroup.add_child(a);
-    globalThis.__settled = false; a.easeAsync({translation_y: 9, delay: 60000, duration: 100})
-        .catch(() => {}).then(() => { __settled = true; a.destroy(); });
-    globalThis.__delayed = !!a.get_transition('translation-y'); kelp.tweaks._stopTransitions(a)"
-check "an animation stopped in its delay is over" "__delayed && __settled"
+    globalThis.__stopped = false;
+    a.ease({translation_y: 9, delay: 60000, duration: 100, onStopped: () => { __stopped = true; }});
+    globalThis.__delayed = !!a.get_transition('translation-y'); kelp.tweaks._stopTransitions(a); a.destroy()"
+check "an animation stopped in its delay is over" "__delayed && __stopped"
 
 TILES="[...kelp.tiling.tiles.values()]"
 for n in 1 2 3; do
