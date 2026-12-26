@@ -3,6 +3,3 @@ contact_links:
   - name: Guide
     url: https://github.com/aicheye/kelpshell/blob/main/docs/guide.md
     about: Every feature, key and setting
-  - name: Security problem
-    url: https://github.com/aicheye/kelpshell/security/advisories/new
-    about: Report it in private, not in an issue
