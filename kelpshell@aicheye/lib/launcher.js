@@ -20,9 +20,9 @@
 // Trash. Tab goes through them before the next row (Right and Left too,
 // with the text cursor at the end), and Enter does the one chosen.
 //
-// An app, a site or a system action picked for a text moves up the next
-// time that text or a similar one is typed, and a pick that was a mistake
-// is taken back (lib/picks.js).
+// The order of the rows is made by lib/rank.js. An app, a site or a system
+// action picked for a text moves up the next time that text or the start of
+// it is typed, and a pick that was a mistake is taken back (lib/picks.js).
 //
 // The rows are in three parts, in this order: local results, the web search,
 // provider results. Provider results arrive after the others, and each
@@ -48,6 +48,7 @@ import {Rates, arithmetic, convertCurrency, convertUnits, currencyQuery, timeAns
 import {namedSymbols} from './glyphs.js';
 import {History} from './history.js';
 import {Picks} from './picks.js';
+import {appScore, matchScore, nameScore, usedScore} from './rank.js';
 import {easeSettled} from './settle.js';
 import {EXACT, Verbs, bangQuery, bangs} from './verbs.js';
 import {endRehearsal} from './warm.js';
@@ -81,8 +82,10 @@ const SKIPPED_PROVIDERS = [
 ];
 // Rows of the browser history, one for each site.
 const HISTORY_ROWS = 3;
-// Pages match the query at least as a piece of their text (matchScore).
+// Pages match the query as a piece of their address, or as the start of a
+// word of their title: weighed, a piece inside a word is below this.
 const HISTORY_MIN_SCORE = 40;
+const HISTORY_TITLE_WEIGHT = 0.66;
 // Score added for the most visited page, less down to none for the last read.
 const HISTORY_RANK_BONUS = 15;
 // Answers and the verbs typed whole go over everything else, a bare date or
@@ -129,39 +132,6 @@ function fileOf(id) {
     if (id.startsWith('file://'))
         return Gio.File.new_for_uri(id);
     return id.startsWith('/') ? Gio.File.new_for_path(id) : null;
-}
-
-/** Score how well text matches query (both lower case). 0 means no match. */
-function matchScore(query, text) {
-    if (!text)
-        return 0;
-    if (text === query)
-        return 120;
-    if (text.startsWith(query))
-        return 100 - Math.min(20, text.length - query.length) * 0.5;
-    const wordStart = text.search(new RegExp(`(^|[\\s\\-_./])${escapeRegExp(query)}`));
-    if (wordStart >= 0)
-        return 80 - Math.min(20, wordStart) * 0.5;
-    const at = text.indexOf(query);
-    if (at >= 0)
-        return 60 - Math.min(20, at) * 0.5;
-    // Letters in order, not adjacent: "gte" matches "gnome text editor".
-    let i = 0, gaps = 0, last = -1;
-    for (let j = 0; j < text.length && i < query.length; j++) {
-        if (text[j] === query[i]) {
-            if (last >= 0)
-                gaps += j - last - 1;
-            last = j;
-            i++;
-        }
-    }
-    if (i === query.length && query.length >= 2)
-        return Math.max(5, 35 - gaps);
-    return 0;
-}
-
-function escapeRegExp(s) {
-    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export class Launcher {
@@ -1028,19 +998,11 @@ export class Launcher {
 
         const ranks = this._usageRanks();
         for (const entry of this._loadApps()) {
-            let score = Math.max(
-                matchScore(q, entry.name),
-                matchScore(q, entry.generic) * 0.7,
-                matchScore(q, entry.exec) * 0.7,
-                ...entry.keywords.map(k => matchScore(q, k) * 0.6));
+            const score = appScore(q, entry);
             if (score <= 0)
                 continue;
-            const rank = ranks.get(entry.app.get_id());
-            if (rank !== undefined)
-                score += Math.max(0, 12 - rank);
-            if (entry.app.get_n_windows() > 0)
-                score += 3;
-            scored.push({score, result: this._appResult(entry)});
+            const used = usedScore(ranks.get(entry.app.get_id()), entry.app.get_n_windows() > 0);
+            scored.push({score: score + used, result: this._appResult(entry)});
         }
 
         const tracker = Shell.WindowTracker.get_default();
@@ -1071,7 +1033,7 @@ export class Launcher {
             // A verb typed whole ("lock", "sleep") goes first.
             const exact = action.title.toLowerCase() === q || action.words.split(' ').includes(q);
             const score = exact ? EXACT : Math.max(...action.words.split(' ').map(w => matchScore(q, w)),
-                matchScore(q, action.title.toLowerCase())) * 0.8;
+                nameScore(q, action.title.toLowerCase())) * 0.8;
             if (score <= 0)
                 continue;
             scored.push({
@@ -1096,7 +1058,7 @@ export class Launcher {
             scored.push({score: symbol.score * weight, result: this._glyphResult(symbol, 'Symbol')});
         }
 
-        // What was picked before for this text or a similar one goes up.
+        // What was picked before goes up.
         const picked = this._picks.scores(raw);
         for (const s of scored)
             s.score += picked.get(s.result.key) ?? 0;
@@ -1287,7 +1249,7 @@ export class Launcher {
         for (const page of pages) {
             const score = Math.max(
                 matchScore(q, page.host),
-                matchScore(q, page.title.toLowerCase()) * 0.7,
+                matchScore(q, page.title.toLowerCase()) * HISTORY_TITLE_WEIGHT,
                 page.url.toLowerCase().includes(q) ? 40 : 0);
             // Letters in order but apart are too loose for pages.
             if (score < HISTORY_MIN_SCORE)

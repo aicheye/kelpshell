@@ -4,12 +4,16 @@
 //
 // Each Enter on a row with a key (an app, a site of the browser history, a
 // system action) counts one pick of that key for the typed text. A search
-// for q then adds to a row's score for the picks of its key, by how close
-// the text of each pick is to q (similarity()): the same text counts most,
-// then a text that starts the other ("1" and "1pa"), then one that shares
-// its first letters or holds the other ("pass" and "1pass"). Any pick of
-// the key counts a little for every search that shows it. Picks count less
-// as they get older.
+// for q adds to a row's score (lib/rank.js) for the picks of its key:
+//
+// - Those made with q, and those made with a longer text that starts with q,
+//   the less the longer it is: after a few picks with "firefox", "fi" and
+//   then "f" are enough. These lift a row over one that fits q better.
+// - All others only order rows that fit q equally well, those for a similar
+//   text more. A pick with a shorter text is one of these: "obsi" is for
+//   Obsidian also when "obs" was always for OBS.
+//
+// Each pick counts half after HALF_LIFE_MS.
 //
 // A pick that was a mistake is taken back. When a row is picked, and less
 // than CORRECTION_MS later another row is picked for a similar text, the
@@ -19,17 +23,23 @@
 // mistake: both were wanted.
 //
 // The file is $XDG_STATE_HOME/kelpshell/launcher-picks.json: an object that
-// maps a typed text to an object of key -> {n: picks, at: last pick in ms}.
+// maps a typed text to an object of key -> {n: picks, at: last pick in ms},
+// n being what the picks counted at that time.
 
 import GLib from 'gi://GLib';
 
+import {PICKED_ANY} from './rank.js';
+
 const SAVE_DELAY_MS = 1000;
-// Score added for one pick made with the text typed now, times
-// similarity(). A first-letter match scores 80 to 100 (matchScore), so one
-// pick moves a row over the others that match as well.
-const PICK_SCORE = 25;
-// Score added for one pick of the key with any text.
-const PICK_ANY = 4;
+// Picks for the text typed now add up to LEARNED_MAX, half of it at
+// LEARNED_HALF picks: 25 for one, which is a class of matches, and 53 for
+// four. It always grows, so the one picked more stays first.
+const LEARNED_MAX = 80;
+const LEARNED_HALF = 2.2;
+// As many other picks as this add half of PICKED_ANY, and one for a text that
+// is not similar counts as this much of one.
+const ANY_HALF = 1;
+const ANY_OTHER = 0.2;
 // similarity() of texts where one starts the other, that share this many
 // first letters, and where one holds the other.
 const SIMILAR_START = 0.7;
@@ -38,8 +48,6 @@ const SIMILAR_PREFIX_LETTERS = 2;
 const SIMILAR_HOLDS = 0.4;
 // A second pick for a similar text this soon after the first undoes it.
 const CORRECTION_MS = 60 * 1000;
-// The most a row gains from picks.
-const PICK_MAX = 80;
 // A pick counts half after this long.
 const HALF_LIFE_MS = 30 * 24 * 3600 * 1000;
 // The longest text and the most texts kept; the least used go first.
@@ -64,6 +72,9 @@ export function similarity(a, b) {
         return SIMILAR_HOLDS;
     return 0;
 }
+
+/** What picks count at the time now, of an entry {n, at}. */
+const left = ({n, at}, now) => n * 0.5 ** (Math.max(0, now - at) / HALF_LIFE_MS);
 
 export class Picks {
     constructor() {
@@ -140,7 +151,7 @@ export class Picks {
             this._texts.set(text, keys);
         }
         const had = keys.get(key);
-        keys.set(key, {n: (had?.n ?? 0) + 1, at: now});
+        keys.set(key, {n: (had ? left(had, now) : 0) + 1, at: now});
         return had;
     }
 
@@ -164,12 +175,19 @@ export class Picks {
         if (!text)
             return out;
         const now = Date.now();
+        const sums = new Map();   // key -> [for this text, others]
         for (const [typed, keys] of this._texts) {
-            const each = PICK_ANY + PICK_SCORE * similarity(typed, text);
-            for (const [key, {n, at}] of keys) {
-                const age = 0.5 ** (Math.max(0, now - at) / HALF_LIFE_MS);
-                out.set(key, Math.min(PICK_MAX, (out.get(key) ?? 0) + each * n * age));
+            const learned = typed.startsWith(text) ? text.length / typed.length : 0;
+            const other = learned ? 0 : Math.max(ANY_OTHER, similarity(typed, text));
+            for (const [key, picks] of keys) {
+                const sum = sums.get(key) ?? [0, 0];
+                const n = left(picks, now);
+                sums.set(key, [sum[0] + n * learned, sum[1] + n * other]);
             }
+        }
+        for (const [key, [learned, other]] of sums) {
+            out.set(key, LEARNED_MAX * learned / (learned + LEARNED_HALF) +
+                PICKED_ANY * other / (other + ANY_HALF));
         }
         return out;
     }
