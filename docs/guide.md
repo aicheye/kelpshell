@@ -149,7 +149,9 @@ workspace.
 `Enter` opens the result, or copies an answer. `Ctrl+Enter` opens a new window of an app
 that already runs.
 
-The launcher puts what you choose often first.
+The launcher learns what you choose. After you open Firefox a few times with `firefox`,
+`fi` and then `f` are enough. The first letters of the words find an app too, such as
+`vsc` for Visual Studio Code.
 
 ## Clipboard and emoji
 
