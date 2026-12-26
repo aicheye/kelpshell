@@ -50,6 +50,7 @@ else
 fi
 
 useradd -m tester
+echo 'export LANGUAGE=fr_CA:en' > /etc/profile.d/kelp-test.sh
 echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
 TAG="v$(tar -xzOf /release/kelpshell.tar.gz "kelpshell/$UUID/metadata.json" | sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p')"
 cat > /usr/local/bin/curl <<EOF
@@ -156,6 +157,12 @@ grep -q 'Install them now' /tmp/first.log || fail "get.sh asks for the packages"
 grep -q 'Building the native modules' /tmp/first.log || fail "the kelp grows" /tmp/first.log
 grep -q "Kelpshell ${TAG#v} is installed" /tmp/first.log || fail "get.sh says that it is done" /tmp/first.log
 echo "ok   get.sh installs $TAG"
+[[ " $(tesseract --list-langs 2>&1 | xargs) " == *" fra "* ]] || fail "it installs the language of the user"
+for element in pipewiresrc h264parse mp4mux; do
+    gst-inspect-1.0 --exists "$element" || fail "windows are recorded, as MP4: no $element"
+done
+gst-inspect-1.0 --exists openh264enc || gst-inspect-1.0 --exists x264enc || fail "windows are recorded as MP4"
+echo "ok   it installs what copies French text and records MP4"
 [[ -d "$TARGET" && ! -L "$TARGET" && ! -e "$TARGET/dev" ]] || fail "it is a copy without the developer tools"
 echo "ok   it is a copy without the developer tools"
 kept="$(find "$DATA/kelpshell" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | xargs)"

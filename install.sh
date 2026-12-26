@@ -83,25 +83,51 @@ version() {
     sed -n 's/.*"version-name": *"\([^"]*\)".*/\1/p' "$REPO/$UUID/metadata.json"
 }
 
+# The languages of the session but English, by the names of tesseract. As
+# languagesOf() of lib/languages.js, which then reads with them.
+languages() {
+    local locale key name seen=" en " list="${LANGUAGE:-}"
+    for locale in ${list//:/ } "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"; do
+        [[ "$locale" =~ ^([a-z]+)(_[A-Z]+)?(\.[^@]*)?(@.*)?$ ]] || continue
+        [[ "$seen" != *" ${BASH_REMATCH[1]} "* ]] || continue
+        for key in "${BASH_REMATCH[1]}${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}${BASH_REMATCH[4]}" "${BASH_REMATCH[1]}"; do
+            name="$(sed -n "s/^$key //p" "$REPO/$UUID/data/languages.txt")"
+            [[ -z "$name" ]] || break
+        done
+        seen+="${BASH_REMATCH[1]} "
+        [[ -z "$name" ]] || echo "$name"
+    done
+}
+
 # The programs in the table of docs/guide.md#other-programs, as packages. Asks
 # about those that are missing. Without a terminal it only names them.
 missing=() install=()
 ask_programs() {
-    local package answer
+    local package answer language
     if command -v apt-get > /dev/null; then
         install=(sudo apt-get install -y)
         set -- gcc libglib2.0-dev pulseaudio-utils gjs ddcutil tesseract-ocr \
-            gstreamer1.0-tools gstreamer1.0-plugins-good
+            gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+        language=tesseract-ocr-
     elif command -v dnf > /dev/null; then
         install=(sudo dnf install -y)
-        set -- gcc glib2-devel pulseaudio-utils ddcutil tesseract
+        set -- gcc glib2-devel pulseaudio-utils ddcutil tesseract \
+            gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-openh264
+        language=tesseract-langpack-
     elif command -v pacman > /dev/null; then
         install=(sudo pacman -S --needed --noconfirm)
-        set -- gcc pkgconf ddcutil tesseract tesseract-data-eng gst-plugins-good gst-plugin-pipewire
+        set -- gcc pkgconf ddcutil tesseract tesseract-data-eng \
+            gst-plugins-good gst-plugins-bad gst-plugin-pipewire
+        language=tesseract-data-
     else
         warn "For every feature, install the programs in $URL/blob/main/docs/guide.md#other-programs"
         return
     fi
+    for package in $(languages); do
+        # Debian has them with a dash: chi-sim.
+        [[ "${install[1]}" != apt-get ]] || package="${package//_/-}"
+        set -- "$@" "$language$package"
+    done
     for package in "$@"; do
         if [[ "${install[1]}" == apt-get ]]; then
             [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" == *" installed" ]]
@@ -144,6 +170,9 @@ install_programs() {
         done
         [[ ${#found[@]} -gt 0 ]] || return 1
         sudo env DEBIAN_FRONTEND=noninteractive "${install[@]:1}" "${found[@]}" < /dev/null
+    elif [[ "${install[1]}" == dnf ]]; then
+        # Not strict: one that it does not know does not stop the others.
+        "${install[@]}" --setopt=strict=0 "${missing[@]}" < /dev/null
     else
         "${install[@]}" "${missing[@]}" < /dev/null
     fi

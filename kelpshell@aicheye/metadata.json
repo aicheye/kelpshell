@@ -5,5 +5,5 @@
   "url": "https://github.com/aicheye/kelpshell",
   "shell-version": ["46", "47", "48", "49", "50", "51"],
   "session-modes": ["user", "unlock-dialog"],
-  "version-name": "0.1.0-beta.5"
+  "version-name": "0.1.0"
 }
