@@ -1,0 +1,16 @@
+name: Feature request
+description: Something Kelpshell could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Goal
+      description: What you are trying to get done, and what is in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: How it could work, or another app that does it well.
