@@ -1,7 +1,8 @@
 name: Release
 
 # A tag such as v0.1.0 makes a release, once every check has passed. get.sh
-# downloads kelpshell.tar.gz from it, and checks it with its .sha256.
+# downloads kelpshell.tar.gz from it, and checks it with its .sha256. A tag with
+# a dash, such as v0.2.0-beta.1, makes a pre-release, which get.sh never installs.
 on:
   push:
     tags: ['v*']
@@ -29,6 +30,7 @@ jobs:
       - name: Pack extension
         run: dev/pack.sh
       - name: Create release
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes get.sh kelpshell.tar.gz kelpshell.tar.gz.sha256
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --prerelease="$PRERELEASE" get.sh kelpshell.tar.gz kelpshell.tar.gz.sha256
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
