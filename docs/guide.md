@@ -301,13 +301,13 @@ the default.
 Kelpshell works without these, and each one adds something. The installer finds the ones
 you do not have and asks before it installs them.
 
-| For | Ubuntu packages | Fedora packages |
-|---|---|---|
-| no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `libglib2.0-dev` | `gcc` `glib2-devel` |
-| how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` |
-| copying text from the screen | `tesseract-ocr` | `tesseract` |
-| the brightness of external monitors | `ddcutil` | `ddcutil` |
-| recording a window | `gstreamer1.0-tools` `gstreamer1.0-plugins-good` | comes with GNOME |
+| For | Ubuntu and Debian | Fedora | Arch |
+|---|---|---|---|
+| no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `libglib2.0-dev` | `gcc` `glib2-devel` | `gcc` `pkgconf` |
+| how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` | comes with GNOME |
+| copying text from the screen | `tesseract-ocr` | `tesseract` | `tesseract` `tesseract-data-eng` |
+| the brightness of external monitors | `ddcutil` | `ddcutil` | `ddcutil` |
+| recording a window | `gstreamer1.0-tools` `gstreamer1.0-plugins-good` | comes with GNOME | `gst-plugins-good` `gst-plugin-pipewire` |
 
 On GNOME 49 and before, the first row also adds the smallest width of a window; on 47 and
 before, new windows that open at their final size. After you install it by hand, run
@@ -317,7 +317,7 @@ The installer leaves these to you:
 
 | For | Do this |
 |---|---|
-| copying text in another language | install it, such as `tesseract-ocr-fra` (Ubuntu) or `tesseract-langpack-fra` (Fedora), and set `copyText.languages` to `eng+fra` |
+| copying text in another language | install it, such as `tesseract-ocr-fra` (Ubuntu), `tesseract-langpack-fra` (Fedora) or `tesseract-data-fra` (Arch), and set `copyText.languages` to `eng+fra` |
 | an EasyEffects preset for each output | install `easyeffects` |
 | recording a window as MP4 in place of WebM | install `gstreamer1.0-plugins-bad` and `-ugly` (Ubuntu) or `gstreamer1-plugin-openh264` (Fedora) |
 | the hotspot icon for an iPhone's Wi-Fi | install `iw` |
