@@ -13,6 +13,14 @@ Sidebar and scrolling WM for GNOME Shell
 
 Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
 
+| Distribution | GNOME | Extra packages | Checked for each change |
+|---|---|---|---|
+| Ubuntu 24.04 to 26.10 | 46 to 51 | installed with `apt` | every version, and the install on 26.10 |
+| Debian 13 | 48 | installed with `apt` | the install |
+| Fedora 44 and 45 | 50 and 51 | installed with `dnf` | the install on 44 |
+| Arch | 51 | installed with `pacman` | the install |
+| others with GNOME 46 to 51 | | [by hand](docs/guide.md#other-programs) | no |
+
 1. Check your version of GNOME:
 
    ```sh
@@ -26,7 +34,7 @@ Kelpshell runs on GNOME Shell 46 to 51 with Wayland.
    ```
 
    It checks the download against its SHA-256 checksum. It asks before it installs
-   the [programs](docs/guide.md#other-programs) that some features need, with `apt` or `dnf`.
+   the [programs](docs/guide.md#other-programs) that some features need.
 
 3. Log out and back in, then turn it on:
 

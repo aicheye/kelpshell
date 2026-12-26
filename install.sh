@@ -95,6 +95,9 @@ ask_programs() {
     elif command -v dnf > /dev/null; then
         install=(sudo dnf install -y)
         set -- gcc glib2-devel pulseaudio-utils ddcutil tesseract
+    elif command -v pacman > /dev/null; then
+        install=(sudo pacman -S --needed --noconfirm)
+        set -- gcc pkgconf ddcutil tesseract tesseract-data-eng gst-plugins-good gst-plugin-pipewire
     else
         warn "For every feature, install the programs in $URL/blob/main/docs/guide.md#other-programs"
         return
@@ -102,6 +105,8 @@ ask_programs() {
     for package in "$@"; do
         if [[ "${install[1]}" == apt-get ]]; then
             [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null)" == *" installed" ]]
+        elif [[ "${install[1]}" == pacman ]]; then
+            pacman -T "$package" > /dev/null
         else
             rpm -q --whatprovides "$package" > /dev/null 2>&1
         fi || missing+=("$package")
@@ -123,6 +128,8 @@ ask_programs() {
 }
 
 later() {
+    # Arch supports new packages only together with an upgrade of the others.
+    [[ "${install[1]}" != pacman ]] || install=(sudo pacman -Syu --needed)
     warn "To install them later: ${install[*]} ${missing[*]}"
     missing=()
 }

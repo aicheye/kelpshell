@@ -136,9 +136,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One with apt and one with dnf: the installer is the same for every
-        # version of GNOME.
-        image: ['ubuntu:26.10', 'fedora:44']
+        # Each distribution that is supported, once: the installer is the same
+        # for every version of GNOME.
+        image: ['ubuntu:26.10', 'debian:13', 'fedora:44', 'archlinux:latest']
     steps:
       - name: Check out repository
         uses: actions/checkout@v5

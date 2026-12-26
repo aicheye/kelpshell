@@ -40,6 +40,9 @@ if command -v apt-get > /dev/null; then
         dbus dbus-daemon libgl1-mesa-dri libegl1 adwaita-icon-theme; } > /tmp/packages.log 2>&1 ||
         fail "GNOME Shell installs" /tmp/packages.log
     rm -rf /var/lib/apt/lists/*   # get.sh has to look for packages itself
+elif command -v pacman > /dev/null; then
+    pacman -Syu --noconfirm gnome-shell sudo python-dbusmock python-gobject mesa adwaita-icon-theme \
+        > /tmp/packages.log 2>&1 || fail "GNOME Shell installs" /tmp/packages.log
 else
     dnf install -y --setopt=install_weak_deps=False gnome-shell sudo tar gzip python3-dbusmock python3-gobject \
         dbus-daemon mesa-dri-drivers adwaita-icon-theme > /tmp/packages.log 2>&1 ||
@@ -144,7 +147,7 @@ clean() {
     done
     [[ -z "$left" ]] || { echo "$left"; return 1; }
 }
-NOT_OURS='^/home/tester/([.]config/kelpshell(/config.jsonc)?|[.]local/state|[.]local/share/(gvfs-metadata|evolution)/.*|[.]cache/(dconf|ddcutil|fontconfig|gstreamer|mesa_shader_cache).*)$'
+NOT_OURS='^/home/tester/([.]config/kelpshell(/config.jsonc)?|[.]local/state|[.]local/share/(gvfs-metadata|evolution)/.*|[.]cache/(dconf|ddcutil|fontconfig|gstreamer|ibus|mesa_shader_cache).*)$'
 
 session before true || fail "GNOME Shell starts" /tmp/shell.log
 
