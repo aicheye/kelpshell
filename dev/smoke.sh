@@ -115,6 +115,23 @@ for i in $(seq 0 "$(($(headless js "__names.length" | tr -dc 0-9) - 1))"); do
     js "__close()"
 done
 check "every action runs" "__names.length > 50 && __errors.length === 0"
+
+# A stand-in for tesseract, which has English and French.
+mkdir -p "$ROOT/bin"
+cat > "$ROOT/bin/tesseract" <<'EOF'
+#!/bin/sh
+if [ "$1" = --list-langs ]; then printf 'List of available languages (2):\neng\nfra\n'; exit; fi
+cat > /dev/null
+printf '5\t1\t1\t1\t1\t1\t10\t10\t50\t20\t96\t%s\n' "$4"
+EOF
+chmod +x "$ROOT/bin/tesseract"
+js "const {GdkPixbuf, GLib} = imports.gi; globalThis.__path = GLib.getenv('PATH'); globalThis.__read = '';
+    GLib.setenv('PATH', '$ROOT/bin:' + __path, true);
+    const cutOut = () => { const p = GdkPixbuf.Pixbuf.new(0, false, 8, 100, 40); p.fill(0); return p; };
+    kelp.screenTools._read({scale: 1, cutOut}, {x: 0, y: 0, width: 100, height: 40})
+        .then(lines => (__read = lines[0].text), e => (__read = e.message))"
+check "text is read in the languages of the session" "__read === 'eng'"
+js "imports.gi.GLib.setenv('PATH', __path, true)"
 check "and the windows are still there" "kelp.tiling.tiles.size === 3"
 check "with nothing left open" "Main.modalCount === 0"
 js "kelp.tiling.activeStrip().columns.length || global.workspace_manager.get_workspace_by_index(0).activate(0)"

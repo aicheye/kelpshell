@@ -18,10 +18,12 @@ if [[ "$(id -u)" == 0 && -n "${SUDO_USER:-}" ]]; then
 fi
 
 # Kelpshell puts GNOME's settings back a second after it is turned off, and
-# then removes the files that have them.
+# then removes the files that have them. GNOME writes the name to its list a
+# moment later, on a slow disk more than a second: it is taken off below.
 if gnome-extensions disable "$UUID" 2>/dev/null; then
-    for _ in {1..30}; do
-        [[ -e "$STATE/settings.json" || -e "$STATE/keybindings.json" ]] || break
+    for _ in {1..50}; do
+        [[ -e "$STATE/settings.json" || -e "$STATE/keybindings.json" ||
+            "$(gsettings get org.gnome.shell disabled-extensions 2>/dev/null)" != *"'$UUID'"* ]] || break
         sleep 0.1
     done
 fi

@@ -25,6 +25,10 @@ function setUp(t) {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         HOME: root,
+        LANG: 'C',
+        LANGUAGE: '',
+        LC_ALL: '',
+        LC_MESSAGES: '',
         XDG_DATA_HOME: join(root, 'data'),
         XDG_CONFIG_HOME: join(root, 'config'),
         XDG_STATE_HOME: join(root, 'state'),
@@ -42,12 +46,13 @@ function setUp(t) {
         mkdirSync(folder, {recursive: true});
     writeFileSync(env.GIT_CONFIG_GLOBAL, '[user]\nname = test\nemail = test@example.com\n');
     program('systemctl', '');
-    program('gnome-extensions', '');
+    // As outside of GNOME.
+    program('gnome-extensions', 'exit 1');
     program('gjs', '');
     program('gsettings', 'echo "[]"');
     program('gnome-shell', 'echo GNOME Shell 50.1');
     program('apt-get', 'exit 1');
-    program('dpkg-query', 'case "$*" in *ddcutil|*gcc) exit 1;; esac; echo install ok installed');
+    program('dpkg-query', 'case "$*" in *ddcutil|*gcc|*tesseract-ocr-*) exit 1;; esac; echo install ok installed');
 
     for (const file of ['get.sh', 'install.sh', 'uninstall.sh', 'LICENSE', 'config.example.jsonc', 'dev/pack.sh', 'dev/scene.sh', 'extras/wireplumber'])
         cpSync(join(REPO, file), join(dev, file), {recursive: true});
@@ -56,6 +61,7 @@ function setUp(t) {
     writeFileSync(join(dev, 'native/heap.c'), '');
     writeFileSync(join(dev, UUID, 'dev/loader.js'), '');
     writeFileSync(join(dev, UUID, 'lib/kelpshell.js'), '');
+    cpSync(join(REPO, UUID, 'data/languages.txt'), join(dev, UUID, 'data/languages.txt'));
     run('git', '-C', dev, 'init', '-q');
 
     const release = version => {
@@ -75,7 +81,7 @@ function setUp(t) {
     release('0.1.0');
 
     return {
-        root, dev, assets, run, program, release,
+        root, dev, assets, env, run, program, release,
         target: join(root, `data/gnome-shell/extensions/${UUID}`),
         kept: join(root, 'data/kelpshell'),
         timer: join(root, 'config/systemd/user/kelpshell-update.timer'),
@@ -196,4 +202,21 @@ test('the timer of v0.1.1 leaves a copy, and goes', t => {
         assert.ok(!existsSync(folder));
         assert.ok(!existsSync(timer));
     }
+});
+
+test('the languages of the session are installed for tesseract', t => {
+    const {dev, env, run} = setUp(t);
+    const packages = locale => {
+        for (const name of ['LANG', 'LANGUAGE', 'LC_ALL', 'LC_MESSAGES'])
+            delete env[name];
+        Object.assign(env, locale);
+        return run(join(dev, 'install.sh')).match(/tesseract-ocr-[\w-]+/g) ?? [];
+    };
+    assert.deepEqual(packages({LANG: 'en_CA.UTF-8', LANGUAGE: 'en_CA:en'}), []);
+    assert.deepEqual(packages({LANG: 'C.UTF-8'}), []);
+    assert.deepEqual(packages({}), []);
+    assert.deepEqual(packages({LANG: 'fr_CA.UTF-8'}), ['tesseract-ocr-fra']);
+    assert.deepEqual(packages({LANG: 'en_CA.UTF-8', LANGUAGE: 'de_AT:fr:en'}), ['tesseract-ocr-deu', 'tesseract-ocr-fra']);
+    assert.deepEqual(packages({LANG: 'zh_TW.UTF-8', LANGUAGE: 'zh_TW:zh'}), ['tesseract-ocr-chi-tra']);
+    assert.deepEqual(packages({LANG: 'sr_RS.UTF-8@latin'}), ['tesseract-ocr-srp-latn']);
 });

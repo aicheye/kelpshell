@@ -62,7 +62,7 @@ export const DEFAULTS = {
         height: 0.6,
     },
     copyText: {
-        languages: 'eng',     // tesseract's names, joined with +: 'eng+fra'
+        languages: '',        // tesseract's names, joined with +: 'eng+fra'; empty: the session's
     },
     animation: {
         stiffness: 800,       // spring stiffness; omega = sqrt(stiffness)

@@ -83,7 +83,8 @@
   },
 
   "copyText": {
-    "languages": "eng"       // of the text on the screen, by tesseract's names: "eng+fra"
+    "languages": ""          // of the text on the screen, by tesseract's names: "eng+fra".
+                             // Empty: the languages of GNOME, and English
   },
 
   "animation": {

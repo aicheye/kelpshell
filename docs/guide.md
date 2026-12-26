@@ -125,6 +125,19 @@ its page.
 The microphone's slider also shows how loud you are: the orange part of its bar moves as
 you speak. Kelpshell listens only while Control Center is open, and keeps none of it.
 
+### Sound presets
+
+Kelpshell can change the [EasyEffects](https://github.com/wwmm/easyeffects) preset with
+the output: one for your speakers, another for your headphones.
+
+1. Install `easyeffects` from your distribution. The Flatpak does not work for this.
+2. Start it, and set it to start at login in its preferences.
+3. Choose an output in Control Center, then load a preset for it in EasyEffects.
+4. Do the same with your other outputs.
+
+From then on, choosing an output or connecting a headset loads its preset. To turn this
+off, set `sound.presetPerOutput` to `false`.
+
 ## Launcher
 
 ![The launcher with results for "cal"](screenshots/launcher.png)
@@ -221,8 +234,19 @@ playing gets them.
 
 ### Pictures
 
-Kelpshell comes without pictures of the devices, and shows an icon. It uses a file of your
-own at one of these paths:
+Kelpshell comes without pictures of the devices, and shows an icon. To add your own:
+
+1. Find your model in the list below, such as `airpods-pro-3.png`.
+2. Save a square PNG with a transparent background under that name:
+
+   ```sh
+   mkdir -p ~/.local/share/kelpshell/airpods
+   cp my-picture.png ~/.local/share/kelpshell/airpods/airpods-pro-3.png
+   ```
+
+3. Connect the AirPods or Beats again.
+
+These are all the paths it looks at:
 
 | Path | Format |
 |---|---|
@@ -305,9 +329,12 @@ you do not have and asks before it installs them.
 |---|---|---|---|
 | no crash of GNOME when a Bluetooth headset changes to its microphone, smoother drawing and scrolling, and the glow around a recording | `gcc` `libglib2.0-dev` | `gcc` `glib2-devel` | `gcc` `pkgconf` |
 | how loud your microphone is, and AirPods that move between your devices | `pulseaudio-utils` `gjs` | `pulseaudio-utils` | comes with GNOME |
-| copying text from the screen | `tesseract-ocr` | `tesseract` | `tesseract` `tesseract-data-eng` |
+| copying text from the screen | `tesseract-ocr`, and `tesseract-ocr-fra` for French | `tesseract`, and `tesseract-langpack-fra` | `tesseract` `tesseract-data-eng`, and `tesseract-data-fra` |
 | the brightness of external monitors | `ddcutil` | `ddcutil` | `ddcutil` |
-| recording a window | `gstreamer1.0-tools` `gstreamer1.0-plugins-good` | comes with GNOME | `gst-plugins-good` `gst-plugin-pipewire` |
+| recording a window | `gstreamer1.0-tools` `gstreamer1.0-plugins-good` `gstreamer1.0-plugins-bad` | `gstreamer1-plugins-good` `gstreamer1-plugins-bad-free` `gstreamer1-plugin-openh264` | `gst-plugins-good` `gst-plugins-bad` `gst-plugin-pipewire` |
+
+The installer picks the languages of text from those of GNOME. Without the last row's
+`-bad` or `openh264` package, recordings are WebM in place of MP4.
 
 On GNOME 49 and before, the first row also adds the smallest width of a window; on 47 and
 before, new windows that open at their final size. After you install it by hand, run
@@ -317,9 +344,8 @@ The installer leaves these to you:
 
 | For | Do this |
 |---|---|
-| copying text in another language | install it, such as `tesseract-ocr-fra` (Ubuntu), `tesseract-langpack-fra` (Fedora) or `tesseract-data-fra` (Arch), and set `copyText.languages` to `eng+fra` |
-| an EasyEffects preset for each output | install `easyeffects` |
-| recording a window as MP4 in place of WebM | install `gstreamer1.0-plugins-bad` and `-ugly` (Ubuntu) or `gstreamer1-plugin-openh264` (Fedora) |
+| copying text in a language that GNOME is not set to | install it, such as `tesseract-ocr-spa`, and set `copyText.languages` to `eng+spa` |
+| a [sound preset](#sound-presets) for each speaker and headset | install `easyeffects` |
 | the hotspot icon for an iPhone's Wi-Fi | install `iw` |
 | your Firefox history in the launcher | install `python3`, which most systems have |
 

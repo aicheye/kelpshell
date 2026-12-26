@@ -26,6 +26,7 @@ import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import {cancelLater, later} from './cleanup.js';
 import {CardCorners} from './corners.js';
+import {languagesOf, parseInstalled, parseTable} from './languages.js';
 import {Surround} from './privacy.js';
 
 const FADE_MS = 150;
@@ -83,9 +84,13 @@ function monitorAt(x, y) {
         primaryMonitor;
 }
 
-/** Run a program with bytes as its input: its output as text. Cancelled, it is ended. */
+/**
+ * Run a program with bytes as its input, or null: its output as text.
+ * Cancelled, it is ended. A pipe for no input ends the shell: GLib asserts
+ * that there is something to write to it.
+ */
 function run(argv, input, cancellable) {
-    const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDIN_PIPE |
+    const proc = Gio.Subprocess.new(argv, (input ? Gio.SubprocessFlags.STDIN_PIPE : Gio.SubprocessFlags.NONE) |
         Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
     return new Promise((resolve, reject) => {
         proc.communicate_async(input, cancellable, (_p, result) => {
@@ -621,6 +626,16 @@ export class ScreenTools {
         });
     }
 
+    /** The languages of the session that tesseract has, as it takes them: "fra+eng". */
+    async _sessionLanguages(cancellable) {
+        const file = Gio.File.new_for_uri(import.meta.url).get_parent().get_parent()
+            .get_child('data').get_child('languages.txt');
+        const [, bytes] = GLib.file_get_contents(file.get_path());
+        const installed = parseInstalled(await run(['tesseract', '--list-langs'], null, cancellable));
+        return languagesOf(GLib.get_language_names(), parseTable(new TextDecoder().decode(bytes)))
+            .filter(name => installed.includes(name)).join('+');
+    }
+
     /** The lines of text in an area, the runs as {x, y, width, height} on the stage. */
     async _read(sheet, area) {
         const by = [area.x, area.y, area.width, area.height].map(v => Math.round(v * sheet.scale));
@@ -632,9 +647,10 @@ export class ScreenTools {
                 GdkPixbuf.InterpType.BILINEAR);
         }
         const png = await toPng(picture);
-        const languages = String(this._config.values.copyText.languages);
-        const args = /^[A-Za-z0-9_/+]+$/.test(languages) ? ['-l', languages] : [];
         const reading = this._reading = new Gio.Cancellable();
+        const chosen = String(this._config.values.copyText.languages).trim();
+        const languages = chosen || await this._sessionLanguages(reading);
+        const args = /^[A-Za-z0-9_/+]+$/.test(languages) ? ['-l', languages] : [];
         const pass = async mode => linesOf(
             await run(['tesseract', 'stdin', 'stdout', ...args, '--psm', mode, 'tsv'], png, reading));
         // 3: find the blocks of text. It finds none in a few short words,

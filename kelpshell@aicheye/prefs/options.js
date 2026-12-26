@@ -214,7 +214,7 @@ export const PAGES = [
                 title: 'Commands', rows: [
                     ['commands.terminal', 'Terminal (empty: the first one installed)', 'text'],
                     ['commands.files', 'Files (empty: the default file manager)', 'text'],
-                    ['copyText.languages', 'Languages of copied text, by tesseract’s names (eng+fra)', 'text'],
+                    ['copyText.languages', 'Languages of copied text, as eng+fra (empty: those of GNOME)', 'text'],
                 ],
             },
         ],
