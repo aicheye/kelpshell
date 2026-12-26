@@ -393,4 +393,4 @@ The launcher reads your Firefox history on this computer and sends it nowhere.
 
 </details>
 
-To work on Kelpshell itself, see [Develop](../README.md#develop).
+To work on Kelpshell itself, see [CONTRIBUTING.md](../CONTRIBUTING.md).

@@ -1,0 +1,49 @@
+name: Bug report
+description: Something is broken or looks wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Look at [Troubleshooting](https://github.com/aicheye/kelpshell/blob/main/docs/guide.md#troubleshooting) first: it may have the fix.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What happens, and what you expected. You can drop a screenshot or a recording here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open two windows
+        2. Press Super+R
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: |
+        What this prints:
+        ```sh
+        (. /etc/os-release; echo "$PRETTY_NAME"); gnome-shell --version; gnome-extensions info kelpshell@aicheye | grep -i version
+        ```
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Errors
+      description: |
+        The last lines of `journalctl --user -b -g kelpshell`. Issues are public, so take out anything private.
+      render: text
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup
+      description: If it may matter, such as your graphics card, your monitors and their scale, other extensions, or what you changed in the settings.
