@@ -108,6 +108,7 @@ Report a bug or ask for a feature in an
 
 - [Guide](docs/guide.md): all features, keys and settings
 - [Extras](extras/README.md): a matching Firefox theme and a Ghostty fix
+- [Privacy policy](PRIVACY.md): what goes online and what stays on your computer
 
 ## License
 

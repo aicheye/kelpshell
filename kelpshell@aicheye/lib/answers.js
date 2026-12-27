@@ -18,6 +18,7 @@ import GLib from 'gi://GLib';
 import Soup from 'gi://Soup?version=3.0';
 
 import {onDisable} from './cleanup.js';
+import {privateFolder} from './private.js';
 
 // ---- arithmetic ----
 
@@ -434,7 +435,7 @@ export class Rates {
 
     _save() {
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             GLib.file_set_contents(this._path, JSON.stringify(this._data));
         } catch (e) {
             console.warn(`kelpshell: ${this._path}: ${e.message}`);

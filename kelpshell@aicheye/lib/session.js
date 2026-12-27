@@ -24,6 +24,7 @@ import Shell from 'gi://Shell';
 
 import {onDisable} from './cleanup.js';
 import {kept} from './kept.js';
+import {privateFolder} from './private.js';
 
 const SAVE_DELAY_MS = 2000;
 const QUIET_MS = 5000;
@@ -247,7 +248,7 @@ export class Session {
         if (text === this._written)
             return;
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             GLib.file_set_contents(this.path, text);
             this._written = text;
         } catch (e) {

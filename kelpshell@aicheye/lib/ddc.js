@@ -40,6 +40,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {cancelLater, later} from './cleanup.js';
 import {shell} from './compat.js';
+import {privateFolder} from './private.js';
 
 const PROGRAM = 'ddcutil';
 const BRIGHTNESS = '10';
@@ -408,7 +409,7 @@ export class Displays {
 
     _write() {
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             GLib.file_set_contents(this._path, `${JSON.stringify({linked: this._linked}, null, 2)}\n`);
         } catch (e) {
             console.warn(`kelpshell: could not write ${this._path}: ${e.message}`);

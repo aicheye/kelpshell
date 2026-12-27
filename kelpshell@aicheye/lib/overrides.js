@@ -10,6 +10,8 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {privateFolder} from './private.js';
+
 export class Overrides {
     constructor() {
         this._path = GLib.build_filenamev(
@@ -38,7 +40,7 @@ export class Overrides {
         // Write the backup before touching anything. A setting that cannot
         // be put back later is left as it is.
         try {
-            GLib.mkdir_with_parents(GLib.path_get_dirname(this._path), 0o755);
+            privateFolder(GLib.path_get_dirname(this._path));
             GLib.file_set_contents(this._path, JSON.stringify(backup, null, 2));
         } catch (e) {
             console.warn(`kelpshell: settings left unchanged, no backup at ${this._path}: ${e.message}`);

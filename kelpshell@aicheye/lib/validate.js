@@ -39,6 +39,7 @@ export const LIMITS = {
     'launcher.maxResults': [1, 100],
     'scroll.speed': [0.01, 100],
     'clipboard.size': [1, 1000],
+    'clipboard.forgetAfter': [0, 100000],
     'powerSaver.animationTime': [0.1, 1],
     'airpods.conversationVolume': [0, 1],
     'gestures.sensitivity': [0.1, 10],

@@ -62,6 +62,7 @@ import * as Volume from 'resource:///org/gnome/shell/ui/status/volume.js';
 
 import {DEFAULTS} from './config.js';
 import {loadNative, nativeObject} from './native.js';
+import {privateFolder} from './private.js';
 
 const EFFECTS_SINK = 'easyeffects_sink';
 const EFFECTS_PROGRAM = 'easyeffects';
@@ -380,7 +381,7 @@ export class Outputs {
 
     _write() {
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             const keys = [...this._map.keys()].sort();
             const text = JSON.stringify({
                 last: this._owner,

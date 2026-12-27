@@ -28,6 +28,7 @@
 
 import GLib from 'gi://GLib';
 
+import {privateFolder} from './private.js';
 import {PICKED_ANY} from './rank.js';
 
 const SAVE_DELAY_MS = 1000;
@@ -212,7 +213,7 @@ export class Picks {
 
     _write() {
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             const obj = {};
             for (const [text, keys] of this._texts)
                 obj[text] = Object.fromEntries(keys);

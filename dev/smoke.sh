@@ -85,6 +85,18 @@ js "kelp.clipboard.toggle('emoji')"
 check "the emoji open" "kelp.clipboard.isOpen"
 js "kelp.clipboard.toggle('emoji')"
 check "and close" "!kelp.clipboard.isOpen"
+js "kelp.config.values.clipboard.forgetAfter = 60;
+    for (const text of ['old', 'new']) kelp.clipboard._add({kind: 'text', key: 't:' + text, text});
+    kelp.clipboard.entries.find(e => e.text === 'old').at -= 3600000; kelp.clipboard.toggle()"
+check "the clipboard forgets what is too old" "kelp.clipboard.isOpen &&
+    kelp.clipboard.entries.some(e => e.text === 'new') && !kelp.clipboard.entries.some(e => e.text === 'old')"
+js "kelp.clipboard.toggle(); kelp.config.values.clipboard.forgetAfter = 0"
+js "globalThis.__state = imports.gi.GLib.get_user_state_dir() + '/kelpshell';
+    globalThis.__mode = () => imports.gi.Gio.File.new_for_path(__state)
+        .query_info('unix::mode', 0, null).get_attribute_uint32('unix::mode') & 0o777"
+check "other users cannot open the state folder" "__mode() === 0o700"
+js "imports.gi.GLib.chmod(__state, 0o755); kelp.launcher._picks._write()"
+check "also one that was open to them" "__mode() === 0o700"
 js "globalThis.__menu = Main.layoutManager._bgManagers[0].backgroundActor._backgroundMenu;
     Main.layoutManager.setDummyCursorGeometry(70, 500, 0, 0); __menu.open(0)"
 check "the desktop's menu opens at the pointer on the sidebar" "__menu.isOpen && __menu.actor.x === 70"

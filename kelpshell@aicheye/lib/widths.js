@@ -12,6 +12,8 @@
 
 import GLib from 'gi://GLib';
 
+import {privateFolder} from './private.js';
+
 const SAVE_DELAY_MS = 1000;
 
 export class Widths {
@@ -79,7 +81,7 @@ export class Widths {
 
     _write() {
         try {
-            GLib.mkdir_with_parents(this._dir, 0o755);
+            privateFolder(this._dir);
             const keys = [...this._map.keys()].sort();
             const text = JSON.stringify(
                 Object.fromEntries(keys.map(k => [k, this._map.get(k)])), null, 2);

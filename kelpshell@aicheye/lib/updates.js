@@ -15,6 +15,8 @@ import Soup from 'gi://Soup?version=3.0';
 import * as ShellConfig from 'resource:///org/gnome/shell/misc/config.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
+import {privateFolder} from './private.js';
+
 const LATEST = 'https://github.com/aicheye/kelpshell/releases/latest';
 const INSTALL = `curl -fsSL ${LATEST}/download/get.sh | bash`;
 const DAY = 24 * 60 * 60;
@@ -91,7 +93,7 @@ export class Updates {
         if (since >= 0 && since < DAY)
             return;
         const latest = await this._latest();
-        GLib.mkdir_with_parents(this._dir, 0o755);
+        privateFolder(this._dir);
         GLib.file_set_contents(this._file, `${now}`);
 
         // Read now: the installer can have run since the login.

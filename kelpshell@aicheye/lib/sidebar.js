@@ -45,6 +45,7 @@ import {sidebarSettled} from './peel.js';
 import {afterSettle, easeSettled, holdTransitions} from './settle.js';
 import {discard} from './discard.js';
 import {picture} from './picture.js';
+import {privateFolder, siteOf} from './private.js';
 import {Spring} from './spring.js';
 import {stackAt} from './stack.js';
 import {steadyLine} from './text.js';
@@ -4887,13 +4888,13 @@ class MediaCard {
                 const bytes = load(result);
                 if (cancellable.is_cancelled())
                     return;
-                GLib.mkdir_with_parents(dir, 0o755);
+                privateFolder(dir);
                 file.replace_contents(bytes, null, false,
                     Gio.FileCreateFlags.REPLACE_DESTINATION, null);
             } catch (e) {
                 if (cancellable.is_cancelled())
                     return;
-                console.warn(`kelpshell: media cover ${url}: ${e.message}`);
+                console.warn(`kelpshell: media cover of ${siteOf(url)}: ${e.message}`);
                 saved = null;
             }
             const callbacks = this._coverFetches.get(url) ?? [];
