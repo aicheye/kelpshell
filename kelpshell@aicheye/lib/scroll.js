@@ -76,6 +76,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 
+import {privateFolder} from './private.js';
+
 // The preferences of Firefox this file follows. Velocities are in px of the
 // monitor (not of the page) for each ms, as in Firefox.
 const FIREFOX = {
@@ -509,7 +511,7 @@ export class Scroll {
         if (!this._log)
             return;
         const dir = GLib.build_filenamev([GLib.get_user_cache_dir(), 'kelpshell']);
-        GLib.mkdir_with_parents(dir, 0o755);
+        privateFolder(dir);
         const round = v => typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
         const text = JSON.stringify(this._log.map(gesture => gesture.map(row => row.map(round))));
         Gio.File.new_for_path(GLib.build_filenamev([dir, 'scroll-log.json'])).replace_contents_bytes_async(

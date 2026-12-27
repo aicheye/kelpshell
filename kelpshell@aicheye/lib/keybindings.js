@@ -24,6 +24,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {onDisable} from './cleanup.js';
 import {kept as keptStore} from './kept.js';
+import {privateFolder} from './private.js';
 
 // ms after a disable before the settings are put back.
 const RESTORE_WAIT_MS = 1000;
@@ -253,7 +254,7 @@ export class Keybindings {
         // Write the backup before touching anything. Shortcuts that cannot
         // be put back later are left with the apps that have them.
         try {
-            GLib.mkdir_with_parents(GLib.path_get_dirname(this._backupPath), 0o755);
+            privateFolder(GLib.path_get_dirname(this._backupPath));
             GLib.file_set_contents(this._backupPath, JSON.stringify(backup, null, 2));
         } catch (e) {
             console.warn('kelpshell: conflicting shortcuts left unchanged, ' +

@@ -179,7 +179,8 @@ The launcher learns what you choose. After you open Firefox a few times with `fi
 | `Delete` | remove the entry |
 
 The history keeps the last 25 texts and pictures until you log out. It leaves out what a
-password manager marks as a password.
+password manager marks as a password. `clipboard.forgetAfter` forgets each entry after that
+many minutes, such as 60.
 
 ![The emoji page](screenshots/emoji.png)
 
@@ -362,21 +363,8 @@ The installer leaves these to you:
 
 When you turn Kelpshell off, GNOME's own keys and settings come back.
 
-<details>
-<summary>What goes online</summary>
-
-Kelpshell has no telemetry. It goes online by itself in three cases:
-
-| When | To |
-|---|---|
-| you type a conversion between currencies | open.er-api.com, for the exchange rates |
-| a player gives its cover as a web address | that address |
-| every day, unless you installed from a clone | github.com, to see whether there is a new release |
-
-The launcher reads your Firefox history on this computer and sends it nowhere.
-`launcher.browserHistory` turns that off.
-
-</details>
+Kelpshell has no telemetry. The [privacy policy](../PRIVACY.md) lists what goes online and
+what stays on your computer.
 
 <details>
 <summary>Where Kelpshell keeps its data</summary>

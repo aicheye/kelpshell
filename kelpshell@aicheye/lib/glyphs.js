@@ -23,6 +23,7 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import {KineticScroll} from './kinetic.js';
+import {privateFolder} from './private.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
@@ -459,7 +460,7 @@ export class Glyphs {
 
     _save() {
         try {
-            GLib.mkdir_with_parents(this._stateDir, 0o755);
+            privateFolder(this._stateDir);
             const bytes = new TextEncoder().encode(JSON.stringify(this._recent));
             Gio.File.new_for_path(this._statePath).replace_contents_bytes_async(
                 new GLib.Bytes(bytes), null, false, Gio.FileCreateFlags.REPLACE_DESTINATION,

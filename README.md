@@ -153,6 +153,7 @@ GitHub then runs every check and publishes `get.sh`, what it installs, and check
 
 - [Guide](docs/guide.md): all features, keys and settings
 - [Extras](extras/README.md): a matching Firefox theme and a Ghostty fix
+- [Privacy policy](PRIVACY.md): what goes online and what stays on your computer
 
 ## License
 

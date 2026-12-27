@@ -53,6 +53,7 @@ import {TextPadding} from './textpad.js';
 import {HeapTrim} from './heap.js';
 import {loadNative} from './native.js';
 import {kept as keptStore} from './kept.js';
+import {privateFolder} from './private.js';
 
 // The error of the config file that was shown last.
 const reported = keptStore('config', () => ({text: ''}));
@@ -86,6 +87,8 @@ export default class Kelpshell extends Extension {
 
         if (GLib.getenv('KELPSHELL_DEBUG'))
             globalThis.kelp = this;
+        for (const dir of [GLib.get_user_state_dir(), GLib.get_user_cache_dir()])
+            privateFolder(GLib.build_filenamev([dir, 'kelpshell']));
         // What this version of GNOME lacks, before anything uses it.
         enableCompat(this.path);
         // The native modules, before any card is made: the cards are laid

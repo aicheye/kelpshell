@@ -25,7 +25,8 @@
 // Text and images are kept, the newest first. An entry that is copied again
 // moves to the top. Nothing is written to disk: the list lasts until the
 // extension is disabled, and it is kept across the lock screen, which
-// takes this part of the extension down.
+// takes this part of the extension down. With clipboard.forgetAfter an entry
+// goes that many minutes after it was copied, also behind the lock screen.
 //
 // What a password manager copies is left out. Such a program marks its
 // selection with the type x-kde-passwordManagerHint.
@@ -98,15 +99,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ensureActorVisibleInScrollView} from 'resource:///org/gnome/shell/misc/animationUtils.js';
 
 import {CaretBar} from './caret.js';
-import {onDisable} from './cleanup.js';
+import {cancelLater, later, onDisable} from './cleanup.js';
 import {GlyphGrid, Glyphs, PAGES, SECTION_ICONS} from './glyphs.js';
 import {KineticScroll} from './kinetic.js';
-import {picture} from './picture.js';
+import {forgetPicture, picture} from './picture.js';
 import {easeSettled} from './settle.js';
 import {endRehearsal} from './warm.js';
 import {kept} from './kept.js';
 import {NaturalColumn} from './menu.js';
 import {SLIDE} from './motion.js';
+import {fresh} from './private.js';
 
 const VERTICAL = Clutter.Orientation.VERTICAL;
 
@@ -123,6 +125,7 @@ const WIDTH = 340;                  // px
 const GAP = 8;                      // px between the text cursor and the list
 const PAGE_MS = 200;                // a change of page, as in lib/menu.js
 const PASTE_DELAY_MS = 40;
+const AGE_MS = 60000;               // between looks for entries that are too old
 // How often the pointer is read while the list is open, for a press
 // outside it.
 const WATCH_MS = 50;
@@ -162,7 +165,7 @@ const TERMINALS = ['ghostty', 'kitty', 'alacritty', 'foot', 'wezterm', 'ptyxis',
     'gnome-terminal', 'console', 'tilix', 'konsole', 'terminator', 'blackbox', 'xterm'];
 
 // Kept across disable and enable.
-const clipStore = kept('clipboard', () => ({saved: []}));
+const clipStore = kept('clipboard', () => ({saved: [], ageId: 0}));
 onDisable(() => (clipStore.saved = []));
 
 // What tells two entries apart. For an image it is a checksum of its data.
@@ -369,6 +372,8 @@ export class Clipboard {
         // over the text cursor.
         this._box.connect('notify::height', () => this._place());
         this._launcher.guest = this;
+        this._config.onChanged(() => this._forgetOld());
+        this._forgetOld();
     }
 
     disable() {
@@ -563,10 +568,35 @@ export class Clipboard {
         this._secret = null;
     }
 
+    /** Make entries the history, and forget the pictures of those that left it. */
+    _keep(entries) {
+        const keys = new Set(entries.map(e => e.key));
+        this._entries.filter(e => !keys.has(e.key)).forEach(e => forgetPicture(e.key));
+        this._entries = clipStore.saved = entries;
+    }
+
+    /**
+     * Drop the entries that are too old, and look again while there are any.
+     * An open list keeps its rows until it is closed. The timer is not
+     * stopped by disable(): it goes on while the screen is locked.
+     */
+    _forgetOld() {
+        cancelLater(clipStore.ageId);
+        const minutes = this._config.values.clipboard.forgetAfter;
+        const entries = this.isOpen ? this._entries : fresh(this._entries, minutes);
+        if (entries.length < this._entries.length) {
+            this._keep(entries);
+            // The rows of the closed list hold the texts too.
+            this._list?.destroy_all_children();
+        }
+        clipStore.ageId = minutes > 0 && entries.length > 0
+            ? later(AGE_MS, () => this._forgetOld()) : 0;
+    }
+
     _add(entry) {
-        this._entries = [entry, ...this._entries.filter(e => e.key !== entry.key)]
-            .slice(0, this._max());
-        clipStore.saved = this._entries;
+        entry.at = Date.now();
+        this._keep([entry, ...this._entries.filter(e => e.key !== entry.key)].slice(0, this._max()));
+        this._forgetOld();
         if (this.isOpen)
             this._render(0);
     }
@@ -574,13 +604,12 @@ export class Clipboard {
     _remove(index) {
         if (!this._entries[index])
             return;
-        this._entries = this._entries.filter((_e, i) => i !== index);
-        clipStore.saved = this._entries;
+        this._keep(this._entries.filter((_e, i) => i !== index));
         this._turn(0, () => this._render(Math.min(index, this._entries.length - 1)));
     }
 
     _clear() {
-        this._entries = clipStore.saved = [];
+        this._keep([]);
         this._turn(0, () => this._render(0));
     }
 
@@ -668,6 +697,7 @@ export class Clipboard {
         if (!monitor)
             return;
         endRehearsal(this._box);
+        this._forgetOld();
         this.isOpen = true;
         this._at = {anchor, monitor};
 

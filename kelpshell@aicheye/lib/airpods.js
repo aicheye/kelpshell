@@ -89,6 +89,7 @@ import {DEFAULTS} from './config.js';
 import {debug} from './debug.js';
 import {Handoff, HANDOFF_LOST_MS, isOutputOf, Owner, PodsVolume, Tipi} from './handoff.js';
 import {kept} from './kept.js';
+import {privateFolder} from './private.js';
 
 export const AAP_UUID = '74ec2172-0bad-4d01-8f77-997b2be0722a';
 const PNP_UUID = '00001200-0000-1000-8000-00805f9b34fb';
@@ -1823,9 +1824,7 @@ export class AirPods {
             return;
         this._keys[pods.address] = keys;
         const file = Gio.File.new_for_path(KEYS_FILE);
-        try {
-            file.get_parent().make_directory_with_parents(null);
-        } catch {}
+        privateFolder(file.get_parent().get_path());
         // Readable by the user alone: the keys tell the AirPods' advertisements apart.
         file.replace_contents_bytes_async(new GLib.Bytes(new TextEncoder().encode(JSON.stringify(this._keys))),
             null, false, Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null,

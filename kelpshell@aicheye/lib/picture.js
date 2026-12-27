@@ -26,6 +26,11 @@ export function clearPictures() {
     cache.clear();
 }
 
+/** Forget the decoded picture of that key. */
+export function forgetPicture(key) {
+    cache.delete(key);
+}
+
 function remember(key, content) {
     cache.delete(key);
     cache.set(key, content);

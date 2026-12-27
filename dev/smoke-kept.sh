@@ -111,8 +111,13 @@ if [[ -n "${KELP_FAKES:-}" ]]; then
         kelp.tiling.tiles.get(__p[0]).target.x < kelp.tiling.tiles.get(__p[1]).target.x && $REST"
     js "__p[0].minimize(); __p[1].minimize(); __p[0].unminimize(); __p[0].minimize()"
     check "two windows are minimized" "__p.every(w => w.minimized)"
+    js "kelp.config.values.clipboard.forgetAfter = 60; globalThis.__clipboard = kelp.clipboard;
+        __clipboard._add({kind: 'text', key: 't:old', text: 'old'})"
     js "Main.screenShield.lock(true)"
     check "the screen locks again" "Main.sessionMode.isLocked && kelp._lockOn && !kelp._locking"
+    check "the clipboard history is kept" "__kelpshellKept.clipboard.saved.some(e => e.text === 'old')"
+    js "__kelpshellKept.clipboard.saved.forEach(e => (e.at -= 3600000)); __clipboard._forgetOld()"
+    check "and forgets behind the lock screen" "__kelpshellKept.clipboard.saved.length === 0"
     js "Main.screenShield.deactivate(true)"
     check "and unlocks again" "!Main.sessionMode.isLocked && kelp._userOn"
     js "kelp.tiling.unminimizeWindow()"

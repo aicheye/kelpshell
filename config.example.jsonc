@@ -118,6 +118,7 @@
 
   "clipboard": {
     "size": 25,              // entries the Super+V list keeps
+    "forgetAfter": 0,        // minutes an entry is kept after it was copied. 0: until you log out
     "paste": true            // paste the chosen entry into the focused window. false: only copy it
   },
 

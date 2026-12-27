@@ -41,6 +41,7 @@ import {isLight} from './config.js';
 import {Glass, HAVE_GLASS, restingPosition} from './glass.js';
 import {liveBlurOn} from './saver.js';
 import {nativeObject} from './native.js';
+import {privateFolder} from './private.js';
 
 const BASE_DIVISOR = 4;   // the stored image is 1/4 of the monitor size
 const CACHE_KEEP = 6;     // pictures kept in the cache that are not shown now
@@ -684,7 +685,7 @@ export class Backdrop {
     }
 
     enable() {
-        GLib.mkdir_with_parents(this._dir, 0o755);
+        privateFolder(this._dir);
         this._bgSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
         this._ifaceSettings = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
         this._bgSettings.connectObject('changed', () => this.refreshSoon(1500), this);

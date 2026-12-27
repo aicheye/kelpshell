@@ -102,6 +102,7 @@ export const DEFAULTS = {
     },
     clipboard: {
         size: 25,             // entries kept
+        forgetAfter: 0,       // minutes an entry is kept after it was copied; 0 = until the logout
         paste: true,          // paste the chosen entry into the focused window; false: only copy it
     },
     notifications: {

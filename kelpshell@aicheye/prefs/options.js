@@ -200,6 +200,7 @@ export const PAGES = [
             {
                 title: 'Clipboard', rows: [
                     ['clipboard.size', 'Entries kept', 'number', {min: 1, max: 200, step: 1, digits: 0}],
+                    ['clipboard.forgetAfter', 'Forget entries after', 'number', {min: 0, max: 1440, step: 5, digits: 0, subtitle: 'In minutes. 0: when you log out'}],
                     ['clipboard.paste', 'Paste the chosen entry', 'bool', {subtitle: 'Off: only copy it'}],
                 ],
             },
